@@ -59,8 +59,11 @@ im [Katalog-Audit](./medical-documentation-catalog-audit.md) dokumentiert.
 Zusätzlich hält die
 [Phase-5-Fortschrittsliste](./medical-documentation-phase5-progress.md)
 die einzelnen Checks und deren Status fest. Der produktive Next.js-Build
-kompiliert die geschützte Entwicklungsvorschau; es gibt keine Produktiv-
-freischaltung, Migration oder Deployment.
+kompiliert die geschützte Entwicklungsvorschau. Seit Release-Commit
+`f4d5f90` ist sie in der bestehenden Vercel-Production-Umgebung erreichbar,
+aber weiterhin nur nach der vorhandenen internen Zugriffsprüfung. Die
+reguläre Assistenzroute bleibt auf den synthetischen Pilotkatalog beschränkt;
+es gab keine Datenbankmigration oder Infrastrukturänderung.
 
 ## Systematische Qualitätsinventur
 
@@ -138,13 +141,15 @@ und Abdominalregionen können wiederholt erfasst werden.
 
 ## Entwicklungszugang und Datennutzung
 
-In einer nicht-produktiven Umgebung ist die Vorschau über
-`/cases/internal-documentation/medical-assistant-preview` erreichbar. Sie
-verwendet den bestehenden Zugriffsschutz der internen Dokumentation und
-leitet in `production` zur Startseite um. Die Produktivroute bleibt auf den
-synthetischen Pilotkatalog beschränkt. Eingaben werden im Browserzustand
-gehalten; es gibt keine Speicherung oder automatische Übermittlung. In der
-Vorschau keine echten Patientendaten eingeben.
+Die Vorschau ist unter
+`/cases/internal-documentation/medical-assistant-preview` auch in der
+bestehenden Production-Umgebung erreichbar, sofern die vorhandene interne
+Dokumentationsberechtigung und Praxiszuordnung vorliegen. Sie zeigt weiterhin
+ausschließlich den zentralen Entwurf mit Prüfstatus `not_reviewed`; die
+reguläre Assistenzroute bleibt auf den synthetischen Pilotkatalog beschränkt.
+Eingaben werden im Browserzustand gehalten; es gibt keine Speicherung oder
+automatische Übermittlung. In der Vorschau keine echten Patientendaten
+eingeben.
 
 ## Quellenstand
 
