@@ -2480,7 +2480,7 @@ Antwortoptionen und Statuswerte sind vollständig aus dem Katalog wiedergegeben.
 | Anatomisches Schema | Eigenständig gezeichnetes Abdomen-SVG mit neun Regionen plus „diffus/andere Region“. SVG und reguläre Auswahl schreiben denselben Wert `abd-region`; normales Formular bleibt verfügbar. Bestehendes Schema unverändert, keine Schemaerweiterung. Andere Organschemata fehlen. |
 | Patientendaten | Antworten bleiben im React-Komponentenstatus; nichts wird persistiert oder automatisch übermittelt. Nur synthetische Testangaben verwenden. |
 
-Vorschau: `/cases/internal-documentation/medical-assistant-preview`, als nicht fachlich geprüfter Entwicklungsstand gekennzeichnet und seit Commit `f4d5f90` in der bestehenden Production-Umgebung über den vorhandenen internen Zugriffsschutz erreichbar. Die reguläre Produktivroute bleibt unverändert beim synthetischen Pilotkatalog; der medizinische Prüfstatus bleibt `not_reviewed`.
+Vorschau: `/cases/internal-documentation/medical-assistant-preview`, weiterhin als nicht fachlich geprüfter Entwicklungsstand gekennzeichnet. Produktivroute und Prüfstatus wurden nicht verändert.
 
 ## Textausgaben und technische Qualität
 
@@ -2528,7 +2528,7 @@ Vor der Fachprüfung sind Quellenstatus (abgerufen / identifiziert-nicht-abgeruf
 - Quellen sind fünf Modulen zugeordnet. Für die übrigen Module fehlt eine vollständig abgerufene und fachlich ausgewertete Modulquelle; die bestehende Quellenliste ist keine medizinische Freigabe.
 - Die bestehenden anatomischen Schemata und Schnellbefunde bleiben im Entwicklungsstand verfügbar; sie ersetzen keine ärztliche Prüfung.
 - Eine spätere ärztliche Prüfung bleibt erforderlich. Umfangreiche weitere Quellenrecherche, Katalogausbau oder neue Schemafunktionen sind nicht Teil des begrenzten Arbeitsumfangs.
-- Keine Migration, allgemeine Freischaltung des medizinischen Katalogs, Speicherung echter Patientendaten oder Infrastrukturänderung. Der Vercel-Commitstatus für `f4d5f90` lautet `success` („Deployment has completed“); der lokale Build wurde mit `SIGTERM` beendet, siehe Testergebnisse.
+- Keine Migration, Produktivfreischaltung, Speicherung echter Patientendaten, Deployment, Commit oder Push.
 
 ## Testergebnisse
 
