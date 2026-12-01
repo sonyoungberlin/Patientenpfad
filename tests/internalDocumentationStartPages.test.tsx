@@ -77,6 +77,17 @@ describe.each(starts)("interner Dokumentationslauncher: %s", (_label, renderStar
     await act(async () => root.render(page));
     await act(async () => Promise.resolve());
 
+    const medicalAssistantLink = container.querySelector<HTMLAnchorElement>(
+      'a[href="/cases/internal-documentation/medical-assistant"]',
+    );
+    if (_label === "Praxisstart") {
+      expect(medicalAssistantLink?.textContent).toContain("Medizinische Dokumentationsassistenz öffnen");
+      expect(container.querySelector('a[href="/cases/internal-documentation/medical-assistant-preview"]')?.textContent)
+        .toContain("Katalog-Entwicklungsvorschau öffnen");
+    } else {
+      expect(medicalAssistantLink).toBeNull();
+    }
+
     const selects = container.querySelectorAll<HTMLSelectElement>("select");
     expect(selects).toHaveLength(3);
     expect([...selects[2].options].map(({ text }) => text)).toEqual([

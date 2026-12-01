@@ -1,0 +1,453 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://patientenpfad.example/schemas/medical-documentation-catalog-v1.json",
+  "title": "Patientenpfad medical documentation catalog",
+  "description": "Declarative, code-free catalog format. Cross-reference, visibility-scope, ID-uniqueness and cycle checks are additionally enforced by the application validator.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "version",
+    "schemaVersion",
+    "title",
+    "isSynthetic",
+    "outputVariants",
+    "categories",
+    "modules"
+  ],
+  "properties": {
+    "id": { "$ref": "#/$defs/id" },
+    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?$" },
+    "schemaVersion": { "const": 1 },
+    "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+    "description": { "type": "string", "maxLength": 1000 },
+    "isSynthetic": { "type": "boolean" },
+    "clinicalReviewStatus": {
+      "enum": ["not_reviewed", "reviewed", "approved"]
+    },
+    "sources": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/source" }
+    },
+    "outputVariants": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["krankenblatt", "facharztbrief", "patientenbrief"],
+      "properties": {
+        "krankenblatt": { "type": "string", "minLength": 1 },
+        "facharztbrief": { "type": "string", "minLength": 1 },
+        "patientenbrief": { "type": "string", "minLength": 1 }
+      }
+    },
+    "categories": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/category" }
+    },
+    "modules": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/module" }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "isSynthetic": { "const": false } },
+        "required": ["isSynthetic"]
+      },
+      "then": {
+        "required": ["clinicalReviewStatus", "sources"],
+        "properties": {
+          "sources": { "type": "array", "minItems": 1 }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "clinicalReviewStatus": { "const": "approved" } },
+        "required": ["clinicalReviewStatus"]
+      },
+      "then": {
+        "properties": { "isSynthetic": { "const": false } }
+      }
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "organization", "version", "url", "accessedOn"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "organization": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "url": { "type": "string", "pattern": "^https://\\S+$" },
+        "accessedOn": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }
+      }
+    },
+    "category": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "parentId"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "parentId": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] }
+      }
+    },
+    "module": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "categoryId", "outputSlot", "fields"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "categoryId": { "$ref": "#/$defs/id" },
+        "outputSlot": { "enum": [1, 2, 3] },
+        "sourceIds": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/id" }
+        },
+        "outputCompositions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/outputComposition" }
+        },
+        "consistencyRules": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/consistencyRule" }
+        },
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/field" }
+        }
+      }
+    },
+    "choice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 160 }
+      }
+    },
+    "condition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["fieldId", "operator"],
+          "properties": {
+            "fieldId": { "$ref": "#/$defs/id" },
+            "operator": {
+              "enum": [
+                "equals",
+                "notEquals",
+                "contains",
+                "isAnswered",
+                "isEmpty",
+                "greaterThan",
+                "greaterThanOrEqual",
+                "lessThan",
+                "lessThanOrEqual"
+              ]
+            },
+            "value": { "type": ["string", "number"] }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["all"],
+          "properties": {
+            "all": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/condition" } }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["any"],
+          "properties": {
+            "any": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/condition" } }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["not"],
+          "properties": {
+            "not": { "$ref": "#/$defs/condition" }
+          }
+        }
+      ]
+    },
+    "outputRule": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "template"],
+          "properties": {
+            "kind": { "const": "value" },
+            "template": { "type": "string", "minLength": 1 },
+            "itemType": { "$ref": "#/$defs/itemType" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "allOf": [
+            {
+              "anyOf": [
+                { "required": ["optionTexts"] },
+                { "required": ["template"] }
+              ]
+            }
+          ],
+          "properties": {
+            "kind": { "const": "options" },
+            "optionTexts": { "type": "object", "minProperties": 1, "additionalProperties": { "type": "string", "minLength": 1 } },
+            "template": { "type": "string", "minLength": 1, "pattern": "\\{\\{value\\}\\}" },
+            "separator": { "type": "string" },
+            "itemType": { "$ref": "#/$defs/itemType" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "stateTexts"],
+          "properties": {
+            "kind": { "const": "findingState" },
+            "stateTexts": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["not_collected", "not_examined", "not_assessable", "normal", "abnormal", "negative"],
+              "properties": {
+                "not_collected": { "type": "string", "minLength": 1 },
+                "not_examined": { "type": "string", "minLength": 1 },
+                "not_assessable": { "type": "string", "minLength": 1 },
+                "normal": { "type": "string", "minLength": 1 },
+                "abnormal": { "type": "string", "minLength": 1 },
+                "negative": { "type": "string", "minLength": 1, "pattern": "\\{\\{label\\}\\}" }
+              }
+            },
+            "itemType": { "$ref": "#/$defs/itemType" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": { "const": "repeatable" },
+            "itemPrefix": { "type": "string", "maxLength": 100 },
+            "separator": { "type": "string" },
+            "template": { "type": "string", "minLength": 1 },
+            "bindings": {
+              "type": "object",
+              "minProperties": 1,
+              "patternProperties": {
+                "^[a-z][a-z0-9]*$": { "$ref": "#/$defs/compositionBinding" }
+              },
+              "additionalProperties": false
+            },
+            "itemType": { "$ref": "#/$defs/itemType" }
+          },
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "not": {
+                    "anyOf": [
+                      { "required": ["template"] },
+                      { "required": ["bindings"] }
+                    ]
+                  }
+                },
+                { "required": ["template", "bindings"] }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "compositionBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fieldIds"],
+      "properties": {
+        "fieldIds": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/id" }
+        },
+        "optionTexts": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "type": "string" }
+        },
+        "separator": { "type": "string" },
+        "prefix": { "type": "string" },
+        "suffix": { "type": "string" },
+        "capitalize": { "type": "boolean" }
+      }
+    },
+    "outputComposition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "fieldIds", "template", "bindings"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "fieldIds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/id" }
+        },
+        "template": { "type": "string", "minLength": 1 },
+        "bindings": {
+          "type": "object",
+          "minProperties": 1,
+          "patternProperties": {
+            "^[a-z][a-z0-9]*$": { "$ref": "#/$defs/compositionBinding" }
+          },
+          "additionalProperties": false
+        },
+        "itemType": { "$ref": "#/$defs/itemType" }
+      }
+    },
+    "consistencyRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "severity", "when", "message"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "severity": { "enum": ["error", "warning"] },
+        "when": { "$ref": "#/$defs/condition" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 }
+      }
+    },
+    "itemType": {
+      "enum": ["bodyText", "freeText", "measurement", "status", "listItem"]
+    },
+    "fieldCommon": {
+      "type": "object",
+      "required": ["id", "label", "type", "outputs"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "helperText": { "type": "string", "maxLength": 1000 },
+        "required": { "type": "boolean" },
+        "visibleWhen": { "$ref": "#/$defs/condition" },
+        "requiredWhen": { "$ref": "#/$defs/condition" },
+        "outputs": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "required": ["krankenblatt"],
+          "properties": {
+            "krankenblatt": { "$ref": "#/$defs/outputRule" },
+            "facharztbrief": { "$ref": "#/$defs/outputRule" },
+            "patientenbrief": { "$ref": "#/$defs/outputRule" }
+          }
+        }
+      }
+    },
+    "scalarField": {
+      "allOf": [
+        { "$ref": "#/$defs/fieldCommon" },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "enum": [
+                "text",
+                "textarea",
+                "number",
+                "date",
+                "time",
+                "select",
+                "multi_select",
+                "laterality",
+                "anatomical_location",
+                "finding_state"
+              ]
+            },
+            "options": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/choice" } },
+            "exclusiveOptions": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/id" }
+            },
+            "states": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "enum": ["not_collected", "not_examined", "not_assessable", "normal", "abnormal", "negative"]
+              }
+            },
+            "unit": { "type": "string", "minLength": 1, "maxLength": 40 },
+            "min": { "type": "number" },
+            "max": { "type": "number" },
+            "step": { "type": "number", "exclusiveMinimum": 0 },
+            "anatomyDiagram": {
+              "enum": ["body", "head", "thorax", "spine", "upper-limb", "lower-limb", "pulses", "neuro"]
+            },
+            "anatomySideFieldId": { "$ref": "#/$defs/id" },
+            "maxLength": { "type": "integer", "minimum": 1, "maximum": 2000 }
+          }
+        },
+        {
+          "if": {
+            "properties": { "type": { "const": "finding_state" } },
+            "required": ["type"]
+          },
+          "else": {
+            "not": { "required": ["states"] }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "field": {
+      "oneOf": [
+        { "$ref": "#/$defs/scalarField" },
+        {
+          "allOf": [
+            { "$ref": "#/$defs/fieldCommon" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["type", "fields"],
+              "properties": {
+                "id": { "$ref": "#/$defs/id" },
+                "label": { "type": "string", "minLength": 1, "maxLength": 160 },
+                "helperText": { "type": "string", "maxLength": 1000 },
+                "required": { "type": "boolean" },
+                "visibleWhen": { "$ref": "#/$defs/condition" },
+                "requiredWhen": { "$ref": "#/$defs/condition" },
+                "outputs": { "$ref": "#/$defs/fieldCommon/properties/outputs" },
+                "type": { "const": "repeatable_group" },
+                "addEntryLabel": { "type": "string", "minLength": 1, "maxLength": 100 },
+                "maxEntries": { "type": "integer", "minimum": 1, "maximum": 100 },
+                "fields": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/scalarField" } }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

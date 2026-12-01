@@ -1,0 +1,449 @@
+{
+  "id": "synthetic-medical-documentation-pilot",
+  "version": "0.1.0",
+  "schemaVersion": 1,
+  "title": "Synthetischer Pilotkatalog – nicht klinisch validiert",
+  "description": "Ausschließlich technische Beispieldaten. Nicht für Patientendokumentationen verwenden.",
+  "isSynthetic": true,
+  "outputVariants": {
+    "krankenblatt": "Krankenblatt",
+    "facharztbrief": "Facharztbrief",
+    "patientenbrief": "Patientenbrief"
+  },
+  "categories": [
+    {
+      "id": "synthetic-assessment",
+      "label": "Synthetische Testmodule",
+      "parentId": null
+    },
+    {
+      "id": "synthetic-history",
+      "label": "Synthetische Anamnese",
+      "parentId": "synthetic-assessment"
+    },
+    {
+      "id": "synthetic-examination",
+      "label": "Synthetische Untersuchung",
+      "parentId": "synthetic-assessment"
+    },
+    {
+      "id": "synthetic-measurements",
+      "label": "Synthetische Messwerte",
+      "parentId": "synthetic-examination"
+    }
+  ],
+  "modules": [
+    {
+      "id": "synthetic-pain-module",
+      "label": "Synthetische Schmerzerfassung",
+      "description": "Beispiel für Auswahl, bedingte Felder, wiederholbare Angaben und Befundzustände.",
+      "categoryId": "synthetic-history",
+      "outputSlot": 1,
+      "fields": [
+        {
+          "id": "synthetic-pain-location",
+          "label": "Synthetische Lokalisation",
+          "type": "anatomical_location",
+          "options": [
+            { "id": "head", "label": "Kopf" },
+            { "id": "chest", "label": "Thorax" },
+            { "id": "abdomen", "label": "Abdomen" }
+          ],
+          "outputs": {
+            "krankenblatt": {
+              "kind": "options",
+              "optionTexts": {
+                "head": "Synthetische Schmerzen im Kopfbereich.",
+                "chest": "Synthetische Schmerzen im Thoraxbereich.",
+                "abdomen": "Synthetische Schmerzen im Abdomen."
+              },
+              "itemType": "bodyText"
+            },
+            "facharztbrief": {
+              "kind": "options",
+              "optionTexts": {
+                "head": "Anamnestisch werden synthetische Schmerzen im Kopfbereich angegeben.",
+                "chest": "Anamnestisch werden synthetische Schmerzen im Thoraxbereich angegeben.",
+                "abdomen": "Anamnestisch werden synthetische Schmerzen im Abdomen angegeben."
+              },
+              "itemType": "bodyText"
+            },
+            "patientenbrief": {
+              "kind": "options",
+              "optionTexts": {
+                "head": "Sie berichten über synthetische Schmerzen im Kopfbereich.",
+                "chest": "Sie berichten über synthetische Schmerzen im Thoraxbereich.",
+                "abdomen": "Sie berichten über synthetische Schmerzen im Abdomen."
+              },
+              "itemType": "bodyText"
+            }
+          }
+        },
+        {
+          "id": "synthetic-pain-side",
+          "label": "Synthetische Seitenangabe",
+          "type": "laterality",
+          "visibleWhen": {
+            "any": [
+              { "fieldId": "synthetic-pain-location", "operator": "equals", "value": "chest" },
+              { "fieldId": "synthetic-pain-location", "operator": "equals", "value": "abdomen" }
+            ]
+          },
+          "options": [
+            { "id": "left", "label": "Links" },
+            { "id": "right", "label": "Rechts" },
+            { "id": "bilateral", "label": "Beidseits" },
+            { "id": "midline", "label": "Mittig" }
+          ],
+          "outputs": {
+            "krankenblatt": {
+              "kind": "options",
+              "optionTexts": {
+                "left": "linksseitig",
+                "right": "rechtsseitig",
+                "bilateral": "beidseits",
+                "midline": "mittig"
+              },
+              "itemType": "measurement"
+            },
+            "facharztbrief": {
+              "kind": "options",
+              "optionTexts": {
+                "left": "Die Beschwerden sind linksseitig lokalisiert.",
+                "right": "Die Beschwerden sind rechtsseitig lokalisiert.",
+                "bilateral": "Die Beschwerden sind beidseits lokalisiert.",
+                "midline": "Die Beschwerden sind mittig lokalisiert."
+              },
+              "itemType": "bodyText"
+            },
+            "patientenbrief": {
+              "kind": "options",
+              "optionTexts": {
+                "left": "Die Beschwerden betreffen die linke Seite.",
+                "right": "Die Beschwerden betreffen die rechte Seite.",
+                "bilateral": "Die Beschwerden betreffen beide Seiten.",
+                "midline": "Die Beschwerden liegen mittig."
+              },
+              "itemType": "bodyText"
+            }
+          }
+        },
+        {
+          "id": "synthetic-pain-character",
+          "label": "Synthetischer Schmerzcharakter",
+          "type": "multi_select",
+          "options": [
+            { "id": "sharp", "label": "Stechend" },
+            { "id": "dull", "label": "Dumpf" },
+            { "id": "burning", "label": "Brennend" }
+          ],
+          "outputs": {
+            "krankenblatt": {
+              "kind": "options",
+              "optionTexts": {
+                "sharp": "stechend",
+                "dull": "dumpf",
+                "burning": "brennend"
+              },
+              "separator": ", ",
+              "itemType": "measurement"
+            },
+            "facharztbrief": {
+              "kind": "options",
+              "optionTexts": {
+                "sharp": "Die Schmerzen werden als stechend beschrieben.",
+                "dull": "Die Schmerzen werden als dumpf beschrieben.",
+                "burning": "Die Schmerzen werden als brennend beschrieben."
+              },
+              "separator": " ",
+              "itemType": "bodyText"
+            },
+            "patientenbrief": {
+              "kind": "options",
+              "optionTexts": {
+                "sharp": "Sie beschreiben den Schmerz als stechend.",
+                "dull": "Sie beschreiben den Schmerz als dumpf.",
+                "burning": "Sie beschreiben den Schmerz als brennend."
+              },
+              "separator": " ",
+              "itemType": "bodyText"
+            }
+          }
+        },
+        {
+          "id": "synthetic-pain-intensity",
+          "label": "Synthetische Schmerzintensität",
+          "type": "number",
+          "min": 0,
+          "max": 10,
+          "step": 1,
+          "unit": "/10",
+          "outputs": {
+            "krankenblatt": {
+              "kind": "value",
+              "template": "Synthetische Schmerzintensität: {{value}}{{unit}}.",
+              "itemType": "measurement"
+            },
+            "facharztbrief": {
+              "kind": "value",
+              "template": "Auf einer synthetischen Skala von 0 bis 10 beträgt die Schmerzintensität {{value}}{{unit}}.",
+              "itemType": "bodyText"
+            },
+            "patientenbrief": {
+              "kind": "value",
+              "template": "Sie ordnen die synthetische Schmerzstärke mit {{value}}{{unit}} ein.",
+              "itemType": "bodyText"
+            }
+          }
+        },
+        {
+          "id": "synthetic-pain-radiation",
+          "label": "Synthetische Ausstrahlung",
+          "type": "text",
+          "maxLength": 120,
+          "visibleWhen": {
+            "fieldId": "synthetic-pain-character",
+            "operator": "contains",
+            "value": "burning"
+          },
+          "outputs": {
+            "krankenblatt": {
+              "kind": "value",
+              "template": "Synthetische Ausstrahlung: {{value}}.",
+              "itemType": "freeText"
+            },
+            "facharztbrief": {
+              "kind": "value",
+              "template": "Als synthetische Ausstrahlung wird {{value}} angegeben.",
+              "itemType": "bodyText"
+            },
+            "patientenbrief": {
+              "kind": "value",
+              "template": "Sie beschreiben eine synthetische Ausstrahlung nach {{value}}.",
+              "itemType": "bodyText"
+            }
+          }
+        },
+        {
+          "id": "synthetic-pain-sites",
+          "label": "Synthetische wiederholbare Schmerzstellen",
+          "type": "repeatable_group",
+          "maxEntries": 5,
+          "addEntryLabel": "Schmerzstelle hinzufügen",
+          "fields": [
+            {
+              "id": "synthetic-site-location",
+              "label": "Synthetische Stelle",
+              "type": "anatomical_location",
+              "options": [
+                { "id": "upper", "label": "Oberer Bereich" },
+                { "id": "lower", "label": "Unterer Bereich" }
+              ],
+              "outputs": {
+                "krankenblatt": {
+                  "kind": "options",
+                  "optionTexts": {
+                    "upper": "oberer Bereich",
+                    "lower": "unterer Bereich"
+                  },
+                  "itemType": "listItem"
+                },
+                "facharztbrief": {
+                  "kind": "options",
+                  "optionTexts": {
+                    "upper": "im oberen Bereich",
+                    "lower": "im unteren Bereich"
+                  },
+                  "itemType": "bodyText"
+                },
+                "patientenbrief": {
+                  "kind": "options",
+                  "optionTexts": {
+                    "upper": "im oberen Bereich",
+                    "lower": "im unteren Bereich"
+                  },
+                  "itemType": "bodyText"
+                }
+              }
+            },
+            {
+              "id": "synthetic-site-intensity",
+              "label": "Synthetische Intensität der Stelle",
+              "type": "number",
+              "min": 0,
+              "max": 10,
+              "step": 1,
+              "unit": "/10",
+              "outputs": {
+                "krankenblatt": {
+                  "kind": "value",
+                  "template": "Intensität {{value}}{{unit}}",
+                  "itemType": "measurement"
+                },
+                "facharztbrief": {
+                  "kind": "value",
+                  "template": "Intensität {{value}}{{unit}}",
+                  "itemType": "bodyText"
+                },
+                "patientenbrief": {
+                  "kind": "value",
+                  "template": "Stärke {{value}}{{unit}}",
+                  "itemType": "bodyText"
+                }
+              }
+            },
+            {
+              "id": "synthetic-site-status",
+              "label": "Synthetischer Oberflächenbefund",
+              "type": "finding_state",
+              "visibleWhen": {
+                "fieldId": "synthetic-site-location",
+                "operator": "equals",
+                "value": "lower"
+              },
+              "outputs": {
+                "krankenblatt": {
+                  "kind": "findingState",
+                  "stateTexts": {
+                    "not_collected": "{{label}}: nicht erhoben",
+                    "not_examined": "{{label}}: nicht untersucht",
+                    "not_assessable": "{{label}}: nicht beurteilbar",
+                    "normal": "{{label}}: nach ausdrücklicher Auswahl unauffällig",
+                    "abnormal": "{{label}}: auffällig",
+                    "negative": "{{label}}: konkret verneint"
+                  },
+                  "itemType": "status"
+                },
+                "facharztbrief": {
+                  "kind": "findingState",
+                  "stateTexts": {
+                    "not_collected": "{{label}} wurde nicht erhoben.",
+                    "not_examined": "{{label}} wurde nicht untersucht.",
+                    "not_assessable": "{{label}} war nicht beurteilbar.",
+                    "normal": "{{label}} war nach ausdrücklicher Auswahl unauffällig.",
+                    "abnormal": "{{label}} war auffällig.",
+                    "negative": "{{label}} wurde konkret verneint."
+                  },
+                  "itemType": "bodyText"
+                },
+                "patientenbrief": {
+                  "kind": "findingState",
+                  "stateTexts": {
+                    "not_collected": "{{label}} wurde nicht erhoben.",
+                    "not_examined": "{{label}} wurde nicht untersucht.",
+                    "not_assessable": "{{label}} war nicht beurteilbar.",
+                    "normal": "{{label}} war nach ausdrücklicher Auswahl unauffällig.",
+                    "abnormal": "{{label}} war auffällig.",
+                    "negative": "{{label}} wurde konkret verneint."
+                  },
+                  "itemType": "bodyText"
+                }
+              }
+            }
+          ],
+          "outputs": {
+            "krankenblatt": {
+              "kind": "repeatable",
+              "itemPrefix": "Synthetische Schmerzstelle",
+              "itemType": "listItem"
+            },
+            "facharztbrief": {
+              "kind": "repeatable",
+              "itemPrefix": "Synthetische Schmerzstelle",
+              "itemType": "bodyText"
+            },
+            "patientenbrief": {
+              "kind": "repeatable",
+              "itemPrefix": "Synthetische Schmerzstelle",
+              "itemType": "bodyText"
+            }
+          }
+        },
+        {
+          "id": "synthetic-pain-note",
+          "label": "Individuelle synthetische Ergänzung",
+          "type": "textarea",
+          "maxLength": 300,
+          "outputs": {
+            "krankenblatt": {
+              "kind": "value",
+              "template": "Synthetische Ergänzung: {{value}}",
+              "itemType": "freeText"
+            },
+            "facharztbrief": {
+              "kind": "value",
+              "template": "Ergänzend wird synthetisch festgehalten: {{value}}",
+              "itemType": "freeText"
+            },
+            "patientenbrief": {
+              "kind": "value",
+              "template": "Zusätzlich wird festgehalten: {{value}}",
+              "itemType": "freeText"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "synthetic-vitals-module",
+      "label": "Synthetische Messwerte",
+      "description": "Beispiel für numerische Messwerte mit unverändertem Slot für die bestehende Word-Zuordnung.",
+      "categoryId": "synthetic-measurements",
+      "outputSlot": 2,
+      "fields": [
+        {
+          "id": "synthetic-systolic",
+          "label": "Synthetischer systolischer Wert",
+          "type": "number",
+          "min": 0,
+          "max": 300,
+          "step": 1,
+          "unit": "mmHg",
+          "outputs": {
+            "krankenblatt": {
+              "kind": "value",
+              "template": "Synthetischer systolischer Messwert: {{value}} {{unit}}.",
+              "itemType": "measurement"
+            },
+            "facharztbrief": {
+              "kind": "value",
+              "template": "Systolischer synthetischer Messwert: {{value}} {{unit}}.",
+              "itemType": "measurement"
+            },
+            "patientenbrief": {
+              "kind": "value",
+              "template": "Der synthetische systolische Messwert beträgt {{value}} {{unit}}.",
+              "itemType": "bodyText"
+            }
+          }
+        },
+        {
+          "id": "synthetic-weight",
+          "label": "Synthetisches Körpermaß",
+          "type": "number",
+          "min": 0,
+          "max": 500,
+          "step": 0.1,
+          "unit": "kg",
+          "outputs": {
+            "krankenblatt": {
+              "kind": "value",
+              "template": "Synthetisches Körpermaß: {{value}} {{unit}}.",
+              "itemType": "measurement"
+            },
+            "facharztbrief": {
+              "kind": "value",
+              "template": "Synthetisches Körpermaß: {{value}} {{unit}}.",
+              "itemType": "measurement"
+            },
+            "patientenbrief": {
+              "kind": "value",
+              "template": "Das synthetische Körpermaß beträgt {{value}} {{unit}}.",
+              "itemType": "bodyText"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
