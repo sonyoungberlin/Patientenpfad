@@ -822,28 +822,40 @@ export function buildMedicalRecordOutput(input: MedicalRecordNoteInput): Medical
           : resolveQuestionDocumentation(question, raw, {
               includeUnit: isNewBlockBased,
             });
-        const sharedDocumentationText = question.type === "multi_select"
+        const sharedDocumentationText = question.type === "multi_select" || question.type === "select"
           ? question.sharedDocumentationText?.trim()
           : undefined;
         const documentationTexts = sharedDocumentationText && structuredText === null &&
           resolved.documentationTexts[0] === sharedDocumentationText
           ? resolved.documentationTexts.slice(1)
           : resolved.documentationTexts;
-        if (sharedDocumentationText && documentationTexts.length > 0) {
-          blockItems.push({
-            type: "bodyText",
-            text: sharedDocumentationText,
-            legacyText: sharedDocumentationText,
-          });
-        }
-        if (block.id === "MEDICAL_STATEMENT") {
-          medicalStatementSentences.push(...documentationTexts);
+        const paragraphSelection = (question.type === "select" || question.type === "multi_select") &&
+          resolveDocumentationItemType(block, question) === "bodyText";
+        if (paragraphSelection && documentationTexts.length > 0) {
+          const paragraphParts = [sharedDocumentationText, ...documentationTexts]
+            .filter((text): text is string => Boolean(text?.trim()))
+            .map((text) => text.trim());
+          const paragraph = paragraphParts.join(" ");
+          if (paragraph) {
+            blockItems.push({ type: "bodyText", text: paragraph, legacyText: paragraph });
+          }
         } else {
-          blockItems.push(...documentationTexts.map((text) => ({
-            type: resolveDocumentationItemType(block, question),
-            text,
-            legacyText: text,
-          })));
+          if (sharedDocumentationText && documentationTexts.length > 0) {
+            blockItems.push({
+              type: "bodyText",
+              text: sharedDocumentationText,
+              legacyText: sharedDocumentationText,
+            });
+          }
+          if (block.id === "MEDICAL_STATEMENT") {
+            medicalStatementSentences.push(...documentationTexts);
+          } else {
+            blockItems.push(...documentationTexts.map((text) => ({
+              type: resolveDocumentationItemType(block, question),
+              text,
+              legacyText: text,
+            })));
+          }
         }
         if (resolved.fallbackValue !== undefined) {
           const renderedLines = renderQuestionLines(

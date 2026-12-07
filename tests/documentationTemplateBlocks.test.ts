@@ -616,6 +616,47 @@ describe("Dokumentationsbausteine der Praxisbibliothek", () => {
     ]);
   });
 
+  it("gibt Auswahltexte optional als einen Absatz und nur bei Auswahl mit Einleitung aus", () => {
+    const validation = validatePracticeDocumentationBlock({
+      title: "Anforderung Facharzt",
+      blockType: "list",
+      documentationItemType: "bodyText",
+      sharedDocumentationText: "Wir bitten um Übermittlung:",
+      options: [
+        { value: "befund", label: "Befund", documentationText: "Befund / Epikrise" },
+        { value: "medikation", label: "Medikation", documentationText: "Medikationsplan" },
+      ],
+    });
+    expect(validation.ok).toBe(true);
+    if (!validation.ok) return;
+    const definition = buildPracticeDocumentationBlockDefinition(validation.value);
+    expect(definition.block.documentationItemType).toBe("bodyText");
+    const question = definition.questions[0]!;
+    const frozenBlocks = resolvePracticeDocumentationBlocks([{ definition }]);
+    const values = question.options?.map((option) => typeof option === "string" ? option : option.value) ?? [];
+    const render = (answer: string) => buildSemanticMedicalRecordDocument({
+      answers: { [question.id]: answer },
+      selected_block_ids: [definition.block.id],
+      frozenBlocks,
+      internalWorkflowId: null,
+    }).sections.flatMap((section) => section.items);
+
+    const oneSelection = render(values[0]!);
+    expect(oneSelection.filter((item) => item.type !== "heading")).toEqual([
+      expect.objectContaining({ type: "bodyText", text: "Wir bitten um Übermittlung: Befund / Epikrise" }),
+    ]);
+
+    const multipleSelections = render(`${values[1]}, ${values[0]}`);
+    expect(multipleSelections.filter((item) => item.type !== "heading")).toEqual([
+      expect.objectContaining({ type: "bodyText", text: "Wir bitten um Übermittlung: Medikationsplan Befund / Epikrise" }),
+    ]);
+    expect(multipleSelections.filter((item) => item.type === "heading" && item.text !== definition.block.label)).toHaveLength(0);
+
+    const noSelection = render("");
+    expect(noSelection.filter((item) => item.type !== "heading")).toHaveLength(0);
+    expect(noSelection.some((item) => item.text === "Wir bitten um Übermittlung:")).toBe(false);
+  });
+
   it("baut einen generischen Repeatable-Baustein mit instanzlokalen Regeln und unbegrenztem neuen Limit", () => {
     const validation = validatePracticeDocumentationBlock({
       title: "Kontaktverlauf",

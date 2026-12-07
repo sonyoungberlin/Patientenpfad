@@ -35,6 +35,7 @@ type TemplateRow = {
 type Draft = {
   title: string;
   blockType: PracticeDocumentationBlockType;
+  documentationItemType: "bodyText" | "listItem";
   text: string;
   unit: string;
   required: boolean;
@@ -262,6 +263,7 @@ function blockOutputDetails(block: BlockRow): string[] {
 const emptyDraft = (): Draft => ({
   title: "",
   blockType: "text",
+  documentationItemType: "bodyText",
   text: "",
   unit: "",
   required: false,
@@ -342,6 +344,7 @@ export default function DocumentationLibraryClient({ initialBlocks, initialTempl
     setDraft({
       title: row.title,
       blockType: row.definition.visibleType,
+      documentationItemType: row.definition.block.documentationItemType === "listItem" ? "listItem" : "bodyText",
       text: question.documentationText ?? question.text,
       unit: question.unit ?? "",
       required: question.required,
@@ -424,7 +427,13 @@ export default function DocumentationLibraryClient({ initialBlocks, initialTempl
   }
 
   function changeType(blockType: PracticeDocumentationBlockType) {
-    setDraft((current) => ({ ...emptyDraft(), title: current.title, blockType, allowedTemplateCategories: current.allowedTemplateCategories }));
+    setDraft((current) => ({
+      ...emptyDraft(),
+      title: current.title,
+      blockType,
+      documentationItemType: blockType === "list" ? "listItem" : "bodyText",
+      allowedTemplateCategories: current.allowedTemplateCategories,
+    }));
   }
 
   function toggleCategory(category: PracticeDocumentationTemplateCategory) {
@@ -754,7 +763,8 @@ export default function DocumentationLibraryClient({ initialBlocks, initialTempl
         {(draft.blockType === "selection" || draft.blockType === "list") && (
           <fieldset style={{ display: "grid", gap: "0.75rem" }}>
             <legend>Optionen</legend>
-            {draft.blockType === "list" && <label>Gemeinsamer Ausgabetext<textarea value={draft.sharedDocumentationText} onChange={(event) => setDraft((current) => ({ ...current, sharedDocumentationText: event.target.value }))} rows={3} disabled={busy} /></label>}
+            {draft.blockType === "list" && <label>Darstellung der Optionen<select value={draft.documentationItemType} onChange={(event) => setDraft((current) => ({ ...current, documentationItemType: event.target.value as Draft["documentationItemType"] }))} disabled={busy}><option value="listItem">Liste</option><option value="bodyText">Absatz</option></select></label>}
+            <label>Gemeinsamer Eingangssatz<textarea value={draft.sharedDocumentationText} onChange={(event) => setDraft((current) => ({ ...current, sharedDocumentationText: event.target.value }))} rows={3} disabled={busy} /></label>
             {draft.options.map((option, index) => <div key={option.value ?? `new-${index}`} style={{ display: "grid", gap: "0.4rem", borderBottom: "1px solid #ddd", paddingBottom: "0.75rem" }}>
               <label>Option {index + 1}<input value={option.label} onChange={(event) => updateOption(index, { label: event.target.value })} required disabled={busy} /></label>
               <label>Ausgabetext<textarea value={option.documentationText} onChange={(event) => updateOption(index, { documentationText: event.target.value })} rows={3} required={(option.documentationSegments?.length ?? 0) === 0} disabled={busy} /></label>

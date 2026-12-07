@@ -191,6 +191,7 @@ export type PracticeDocumentationAdditionalFieldInput = {
 export type PracticeDocumentationBlockInput = {
   title: string;
   blockType: PracticeDocumentationBlockType;
+  documentationItemType?: "bodyText" | "listItem";
   text?: string;
   unit?: string;
   required?: boolean;
@@ -519,6 +520,12 @@ export function validatePracticeDocumentationBlock(input: unknown): ValidationRe
     }
     if (normalizedType === "selection" || normalizedType === "list") {
       value.options = normalizeOptions(input.options);
+      if (input.documentationItemType !== undefined) {
+        if (input.documentationItemType !== "bodyText" && input.documentationItemType !== "listItem") {
+          throw new Error("Bitte eine gültige Darstellung der Auswahloptionen wählen.");
+        }
+        value.documentationItemType = input.documentationItemType;
+      }
       if (typeof input.sharedDocumentationText === "string" && input.sharedDocumentationText.trim()) {
         value.sharedDocumentationText = normalizeText(input.sharedDocumentationText, "Gemeinsamer Ausgabetext", PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH);
       }
@@ -684,7 +691,7 @@ function questionForInput(
     type: input.blockType === "selection" ? "select" : "multi_select",
     options,
     ...(input.sharedDocumentationText ? { sharedDocumentationText: input.sharedDocumentationText } : {}),
-    documentationItemType: input.blockType === "list" ? "listItem" : "bodyText",
+    documentationItemType: input.documentationItemType ?? (input.blockType === "list" ? "listItem" : "bodyText"),
   };
 }
 
@@ -879,6 +886,7 @@ export function buildPracticeDocumentationBlockDefinition(
     label: input.title,
     displayOrder: 0,
     questionIds: allQuestions.map((question) => question.id),
+    ...(input.documentationItemType ? { documentationItemType: input.documentationItemType } : {}),
     ...(rules.length > 0 ? { conditionalRules: rules } : {}),
   };
   return {
@@ -889,7 +897,7 @@ export function buildPracticeDocumentationBlockDefinition(
     block: {
       ...block,
       documentationItemType: input.blockType === "measurement" ? "measurement"
-        : input.blockType === "list" ? "listItem" : "bodyText",
+        : input.documentationItemType ?? (input.blockType === "list" ? "listItem" : "bodyText"),
     },
     questions: allQuestions.map((question) => question.id === primaryQuestion.id
       ? { ...question, options, ...(primaryDocumentationSegments ? { documentationSegments: primaryDocumentationSegments } : {}) }
