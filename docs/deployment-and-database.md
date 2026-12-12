@@ -84,11 +84,54 @@ a record of that specific route, not a blanket recommendation to migrate
 through a pooler; select and verify the connection method for the actual
 operation.
 
+## Verified pooled pg migration for artifact delivery (2026-12-12)
+
+This is a verified procedure for the specific migration
+`20261212000000_add_questionnaire_artifact_output_variant`, not a blanket
+approval to run arbitrary Prisma migrations through a pooler.
+
+- Direct Prisma access to Neon Production returned `P1001`; a direct `pg`
+  connection from the Sandbox returned `28P01`. Neither result established a
+  defect in the Production application.
+- A fresh Production `DATABASE_URL` from the existing Vercel project worked
+  through Neon's pooler. It was obtained in an isolated linked directory with
+  no local `.env` files loaded; only that URL was transferred, without
+  displaying it. The temporary Sandbox egress was restricted to Neon before
+  the database operation.
+- Read-only preflight confirmed the Production database/user matched the URL,
+  PostgreSQL 17.12, stable backend pinning for a transaction, and sufficient
+  ownership/insert privileges. The only pending local migration was the
+  approved migration. Its expected pre-migration schema, existing unique key,
+  migration-history state, and exact SQL checksum were checked.
+- The temporary Node `pg@8.16.3` runner acquired Prisma's advisory-lock key
+  transaction-scoped, then executed the four statements from the unchanged
+  migration file and inserted the matching `_prisma_migrations` row in the
+  **same PostgreSQL transaction**. The checksum was SHA-256 of the complete,
+  unchanged file:
+  `3871df4671a907848f3779801022ee2d5ab5d5a9a32d4918ae20134058c7cb14`.
+  The row was recorded finished with `applied_steps_count = 0`, consistent
+  with the earlier externally applied October migrations. The SQL and history
+  row therefore committed or would have rolled back together.
+- Post-commit read-only checks confirmed both new enum values, the session
+  foreign key's `ON DELETE CASCADE` and `ON UPDATE CASCADE`, the retained
+  `(session_id, artifact_type)` unique key, and the finished history row with
+  the exact source checksum. No medical rows were updated or deleted.
+- Beforehand, the owner had confirmed a no-expiry Neon snapshot of the `main`
+  branch and six-hour point-in-time recovery. Afterward, the secret file was
+  removed from the Sandbox, the Sandbox was stopped, and temporary scripts,
+  archives, and local secret files were removed. No Vercel environment
+  variables or application connections were changed.
+
+Do not infer that Prisma's ordinary `migrate deploy` is safe through the
+pooler, or that this runner is suitable for a different migration. Reassess
+the exact SQL, transaction behavior, target history, privileges, and
+Prisma-history recording for each separately approved change.
+
 ## Historical migration-history exception
 
-During the 2026-10-21 Production inspection, `_prisma_migrations` contained
-finished entries for these migrations, but their source files were absent from
-the release repository:
+The 2026-10-21 and 2026-12-12 Production inspections found finished
+`_prisma_migrations` entries for these migrations, but their source files were
+absent from the release repository:
 
 - `20260915000000_add_practice_documentation_content`
 - `20260915010000_add_practice_documentation_templates`
@@ -98,6 +141,17 @@ Preserve these history entries. Do not recreate or baseline them, and do not
 assume that repository migrations and Production history match just because a
 standard status command succeeds. Recheck read-only state before future
 migrations.
+
+The 2026-12-12 inspection also found finished Production entries whose stored
+checksums differ from the current local source for:
+
+- `20260919000000_add_documentation_template_builder`
+- `20260919020000_cleanup_documentation_poc`
+- `20260929170000_reset_practice_definition_test_data_and_remove_versions`
+
+These are historical discrepancies, not prerequisites for the
+artifact-delivery migration. Preserve their SQL files and Production history;
+do not repair or reconcile them as part of unrelated releases.
 
 ## Rollback for the artifact-delivery enum migration
 
@@ -178,3 +232,11 @@ On 2026-10-21, commit `5674709` was confirmed on GitHub `main`. Vercel's
 Production deployment for that commit was checked and reported `Ready`.
 This records the verified release at that time; always check the live
 deployment and commit again for subsequent releases.
+
+## Confirmed artifact-delivery release (2026-12-12)
+
+Commit `2222fcf9459f7259603324ec95e4a38c3eba9bd8` was pushed to `main`.
+The Vercel Production deployment for that commit was `Ready`, and GitHub
+reported the deployment status as successful. The full test suite passed:
+487 suites and 8,506 tests; the TypeScript check also passed. The repository
+was clean and local `main` matched `origin/main` after publication.
