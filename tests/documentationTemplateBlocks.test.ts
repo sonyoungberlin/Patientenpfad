@@ -5,12 +5,15 @@ import {
   buildPracticeDocumentationBlockDefinition,
   getPracticeDocumentationConfiguredOutputVariantIds,
   parsePracticeDocumentationBlockDefinition,
+  removePracticeDocumentationAdditionalField,
+  renamePracticeDocumentationAdditionalField,
   resolvePracticeDocumentationBlocks,
   validatePracticeDocumentationBlock,
 } from "@/lib/practice/documentationBlocks";
 import { buildStructuredAppXml } from "@/lib/questionnaire/appTextXml";
 import { buildPracticeOutputProjection } from "@/lib/questionnaire/practiceOutputProjection";
 import { buildSemanticMedicalRecordDocument } from "@/lib/questionnaire/buildMedicalRecordNote";
+import { resolveRepeatableFieldDocumentation } from "@/lib/questionnaire/formatAnswer";
 import { buildQuestionnairePdfBytes } from "@/lib/questionnaire/pdfRenderer";
 import { evaluateCondition } from "@/lib/questionnaire/conditionalLogic";
 import { buildOptionsByQuestionId } from "@/lib/questionnaire/multiSelect";
@@ -1248,6 +1251,293 @@ describe("Dokumentationsbausteine der Praxisbibliothek", () => {
     expect(intentionallyOmitted.outputStatus).toBe("none");
     expect(intentionallyOmitted.compactText).toBe("");
     expect(unconfigured.outputStatus).toBe("unconfigured");
+  });
+
+  it("projiziert wiederholbare Felder je Variante und Eintrag ohne ausgeblendete gespeicherte Werte", () => {
+    const validation = validatePracticeDocumentationBlock({
+      title: "Arbeitsschritte",
+      blockType: "repeatable",
+      additionalFields: [
+        { id: "step", label: "Schritt", type: "text" },
+        {
+          id: "status",
+          label: "Status",
+          type: "select",
+          options: [{ value: "ready", label: "Bereit" }, { value: "delayed", label: "Zurückgestellt" }],
+        },
+        {
+          id: "reason",
+          label: "Grund",
+          type: "select",
+          options: [{ value: "include", label: "Einschluss" }, { value: "private", label: "Intern" }],
+          showForFieldId: "status",
+          showForOptionValues: ["delayed"],
+        },
+        {
+          id: "extra",
+          label: "Zusatz",
+          type: "text",
+          showForFieldId: "reason",
+          showForOptionValues: ["include"],
+        },
+      ],
+      outputVariants: {
+        krankenblatt: {
+          repeatableGroups: {
+            __primary: {
+              itemType: "status",
+              fieldTexts: {
+                step: { documentationSegments: [
+                  { kind: "text", text: "Schritt: " },
+                  { kind: "answerRef", fieldId: "step" },
+                  { kind: "conditional", fieldId: "reason", optionValue: "include", segments: [
+                    { kind: "text", text: " / Grund: " },
+                    { kind: "answerRef", fieldId: "reason" },
+                  ] },
+                ] },
+                reason: { outputMode: "none" },
+                extra: { documentationSegments: [
+                  { kind: "text", text: "Zusatz: " },
+                  { kind: "answerRef", fieldId: "extra" },
+                ] },
+              },
+              optionTexts: { status: {
+                ready: { documentationText: "Bereit" },
+                delayed: { documentationText: "Zurückgestellt" },
+              } },
+            },
+          },
+        },
+        patientenbrief: {
+          repeatableGroups: {
+            __primary: {
+              itemType: "bodyText",
+              fieldTexts: {
+                step: { documentationSegments: [
+                  { kind: "text", text: "Für Sie: " },
+                  { kind: "answerRef", fieldId: "step" },
+                ] },
+                reason: { outputMode: "none" },
+                extra: { documentationSegments: [
+                  { kind: "text", text: "Zusätzliche Angabe: " },
+                  { kind: "answerRef", fieldId: "extra" },
+                ] },
+              },
+              optionTexts: { status: {
+                ready: { documentationText: "Der Schritt ist vorbereitet." },
+                delayed: { documentationText: "Der Schritt ist noch offen." },
+              } },
+            },
+          },
+        },
+        facharztbrief: {
+          repeatableGroups: {
+            __primary: {
+              itemType: "listItem",
+              fieldTexts: {
+                step: { documentationSegments: [
+                  { kind: "text", text: "Fachliche Einordnung: " },
+                  { kind: "answerRef", fieldId: "step" },
+                ] },
+                reason: { outputMode: "none" },
+                extra: { documentationSegments: [
+                  { kind: "text", text: "Zusatz: " },
+                  { kind: "answerRef", fieldId: "extra" },
+                ] },
+              },
+              optionTexts: { status: {
+                ready: { documentationText: "Status: bereit" },
+                delayed: { documentationText: "Status: zurückgestellt" },
+              } },
+            },
+          },
+        },
+      },
+    });
+
+    expect(validation.ok).toBe(true);
+    if (!validation.ok) return;
+    const definition = parsePracticeDocumentationBlockDefinition(
+      buildPracticeDocumentationBlockDefinition(validation.value),
+    );
+    const frozenBlocks = resolvePracticeDocumentationBlocks([{ definition }]);
+    const questionId = frozenBlocks[0]!.questions[0]!.id;
+    expect(getPracticeDocumentationConfiguredOutputVariantIds(definition))
+      .toEqual(["krankenblatt", "patientenbrief", "facharztbrief"]);
+    const answers = {
+      [questionId]: JSON.stringify([
+        { step: "Schritt A", status: "ready", reason: "include", extra: "GEHEIM_A" },
+        { step: "Schritt B", status: "delayed", reason: "include", extra: "Details B" },
+      ]),
+    };
+
+    const krankenblatt = buildPracticeOutputProjection({ answers, frozenBlocks, outputVariantId: "krankenblatt" });
+    const patientenbrief = buildPracticeOutputProjection({ answers, frozenBlocks, outputVariantId: "patientenbrief" });
+    const facharztbrief = buildPracticeOutputProjection({ answers, frozenBlocks, outputVariantId: "facharztbrief" });
+    const rows = (projection: typeof krankenblatt) => projection.semanticDocument.sections
+      .flatMap((section) => section.items)
+      .filter((item) => item.type !== "heading");
+
+    expect(rows(krankenblatt)).toHaveLength(2);
+    expect(rows(krankenblatt).map((item) => item.type)).toEqual(["status", "status"]);
+    expect(rows(krankenblatt)[0]?.text).toContain("Schritt: Schritt A");
+    expect(rows(krankenblatt)[0]?.text).toContain("Bereit");
+    expect(rows(krankenblatt)[0]?.text).not.toContain("GEHEIM_A");
+    expect(rows(krankenblatt)[0]?.text).not.toContain("Zusatz:");
+    expect(rows(krankenblatt)[1]?.text).toContain("Schritt: Schritt B / Grund: Einschluss");
+    expect(rows(krankenblatt)[1]?.text).toContain("Zusatz: Details B");
+    expect(rows(patientenbrief).map((item) => item.type)).toEqual(["bodyText", "bodyText"]);
+    expect(rows(patientenbrief)[0]?.text).toContain("Der Schritt ist vorbereitet.");
+    expect(rows(patientenbrief)[1]?.text).toContain("Der Schritt ist noch offen.");
+    expect(rows(facharztbrief).map((item) => item.type)).toEqual(["listItem", "listItem"]);
+    expect(rows(facharztbrief)[1]?.text).toContain("Fachliche Einordnung: Schritt B");
+    expect(rows(facharztbrief)[1]?.text).toContain("Zusatz: Details B");
+  });
+
+  it("unterdrückt auch im Standardpfad Referenzen auf ausgeblendete gespeicherte Wiederholungswerte", () => {
+    const definition = buildPracticeDocumentationBlockDefinition({
+      title: "Arbeitsschritte",
+      blockType: "repeatable",
+      additionalFields: [
+        {
+          id: "visibility",
+          label: "Sichtbarkeit",
+          type: "select",
+          options: [{ value: "show", label: "Anzeigen" }, { value: "hide", label: "Ausblenden" }],
+        },
+        {
+          id: "hidden",
+          label: "Detail",
+          type: "text",
+          showForFieldId: "visibility",
+          showForOptionValues: ["show"],
+        },
+        {
+          id: "note",
+          label: "Notiz",
+          type: "text",
+          documentationSegments: [
+            { kind: "text", text: "Verweis: " },
+            { kind: "answerRef", fieldId: "hidden" },
+          ],
+        },
+      ],
+    });
+    const schema = definition.questions[0]!.groupSchema!;
+    const noteField = schema.find((field) => field.key === "note")!;
+
+    expect(resolveRepeatableFieldDocumentation(noteField, {
+      visibility: "hide",
+      hidden: "GEHEIM",
+      note: "Notizwert",
+    }, schema)).toBeUndefined();
+    expect(resolveRepeatableFieldDocumentation(noteField, {
+      visibility: "show",
+      hidden: "Sichtbar",
+      note: "Notizwert",
+    }, schema)).toBe("Verweis: Sichtbar");
+  });
+
+  it("formatiert wiederholbare Ja/Nein- und Mehrfachauswahlen und unterscheidet none von unconfigured", () => {
+    const definition = buildPracticeDocumentationBlockDefinition({
+      title: "Auswahlwerte",
+      blockType: "repeatable",
+      additionalFields: [
+        { id: "confirmed", label: "Bestätigt", type: "yes_no" },
+        {
+          id: "topics",
+          label: "Themen",
+          type: "multi_select",
+          options: [{ value: "alpha", label: "Alpha" }, { value: "beta", label: "Beta" }],
+        },
+        { id: "note", label: "Notiz", type: "text" },
+      ],
+      outputVariants: {
+        patientenbrief: {
+          repeatableGroups: {
+            __primary: {
+              fieldTexts: { note: { outputMode: "none" } },
+              optionTexts: {
+                confirmed: {
+                  ja: { documentationText: "Bestätigt" },
+                  nein: { documentationText: "Nicht bestätigt" },
+                },
+                topics: {
+                  alpha: { documentationText: "Thema Alpha" },
+                  beta: { documentationText: "Thema Beta" },
+                },
+              },
+            },
+          },
+        },
+        krankenblatt: { repeatableGroups: { __primary: {} } },
+      },
+    });
+    expect(getPracticeDocumentationConfiguredOutputVariantIds(definition)).toEqual(["patientenbrief"]);
+    const frozenBlocks = resolvePracticeDocumentationBlocks([{ definition }]);
+    const questionId = frozenBlocks[0]!.questions[0]!.id;
+    const answers = { [questionId]: JSON.stringify([{ confirmed: "ja", topics: "alpha, beta", note: "Intern" }]) };
+
+    const patient = buildPracticeOutputProjection({ answers, frozenBlocks, outputVariantId: "patientenbrief" });
+    const record = buildPracticeOutputProjection({ answers, frozenBlocks, outputVariantId: "krankenblatt" });
+    expect(patient.noteText).toContain("Bestätigt");
+    expect(patient.noteText).toContain("Thema Alpha");
+    expect(patient.noteText).toContain("Thema Beta");
+    expect(patient.noteText).not.toContain("Intern");
+    expect(patient.outputStatus).toBe("text");
+    expect(record.compactText).toBe("");
+    expect(record.outputStatus).toBe("unconfigured");
+  });
+
+  it("behandelt Feldschlüsseländerungen atomar und verhindert das Löschen referenzierter Wiederholungsfelder", () => {
+    const state = {
+      additionalFields: [
+        {
+          id: "choice",
+          label: "Auswahl",
+          type: "select" as const,
+          options: [{ value: "selected", label: "Ausgewählt" }],
+        },
+        {
+          id: "detail",
+          label: "Detail",
+          type: "text" as const,
+          showForFieldId: "choice",
+          showForOptionValues: ["selected"],
+        },
+      ],
+      outputVariants: {
+        patientenbrief: {
+          repeatableGroups: {
+            __primary: {
+              fieldTexts: {
+                choice: { documentationSegments: [{ kind: "answerRef" as const, fieldId: "choice" }] },
+              },
+              optionTexts: {
+                choice: { selected: { documentationText: "Ausgewählt" } },
+              },
+            },
+          },
+        },
+      },
+    };
+    const renamed = renamePracticeDocumentationAdditionalField(state, "choice", "new_choice");
+    expect(renamed.ok).toBe(true);
+    if (!renamed.ok) return;
+    expect(renamed.value.additionalFields[1]?.showForFieldId).toBe("new_choice");
+    expect(renamed.value.outputVariants?.patientenbrief?.repeatableGroups?.__primary?.fieldTexts?.new_choice)
+      .toEqual({ documentationSegments: [{ kind: "answerRef", fieldId: "new_choice" }] });
+    expect(renamed.value.outputVariants?.patientenbrief?.repeatableGroups?.__primary?.optionTexts?.new_choice)
+      .toEqual({ selected: { documentationText: "Ausgewählt" } });
+
+    const blocked = removePracticeDocumentationAdditionalField(renamed.value, "new_choice");
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) expect(blocked.error).toContain("Entfernen Sie zuerst");
+
+    const removed = removePracticeDocumentationAdditionalField({
+      additionalFields: [{ id: "unused", label: "Nicht verwendet", type: "text" }],
+    }, "unused");
+    expect(removed).toMatchObject({ ok: true, value: { additionalFields: [] } });
   });
 
   it("ordnet variantenspezifische Texte auch nach generierten Options-IDs korrekt zu", () => {

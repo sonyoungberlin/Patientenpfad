@@ -1,8 +1,18 @@
 import type { SemanticDocument, SemanticDocumentItem } from "./appTextXml";
-import type { DocumentationSegment, QuestionDefinition } from "./blockCatalog";
+import type {
+  DocumentationItemType,
+  DocumentationSegment,
+  QuestionDefinition,
+  RepeatableDocumentationSegment,
+  RepeatableGroupFieldDef,
+} from "./blockCatalog";
 import { computeVisibleBlockIds, computeVisibleQuestionIds } from "./conditionalLogic";
 import { computeAllDerivedValues } from "./derivedValues";
-import { formatDocumentationSegmentAnswer } from "./formatAnswer";
+import {
+  formatDocumentationSegmentAnswer,
+  formatRepeatableGroupFieldValue,
+  isRepeatableGroupFieldVisible,
+} from "./formatAnswer";
 import type { FrozenBlock } from "./frozenBlocks";
 import { buildOptionsByQuestionId, parseMultiSelectValue } from "./multiSelect";
 import { getQuestionOptionValues } from "./questionOptions";
@@ -18,6 +28,19 @@ type VariantBlockOutput = VariantOutputText & {
   sharedDocumentationText?: string;
   fieldTexts?: Record<string, VariantOutputText>;
   optionTexts?: Record<string, Record<string, VariantOutputText>>;
+  repeatableGroups?: Record<string, RepeatableGroupOutput>;
+};
+
+type RepeatableVariantOutputText = {
+  outputMode?: "text" | "none";
+  documentationText?: string;
+  documentationSegments?: RepeatableDocumentationSegment[];
+};
+
+type RepeatableGroupOutput = {
+  itemType?: Exclude<DocumentationItemType, "heading">;
+  fieldTexts?: Record<string, RepeatableVariantOutputText>;
+  optionTexts?: Record<string, Record<string, RepeatableVariantOutputText>>;
 };
 
 export type PracticeOutputProjection = {
@@ -92,6 +115,61 @@ function blockItemType(block: FrozenBlock): SemanticDocumentItem["type"] {
   return itemType === "measurement" || itemType === "listItem" || itemType === "freeText"
     ? itemType
     : "bodyText";
+}
+
+function selectedRepeatableValues(field: RepeatableGroupFieldDef, value: string): string[] {
+  if (!value.trim()) return [];
+  return field.type === "multi_select"
+    ? parseMultiSelectValue(value, field.options ?? [])
+    : [value];
+}
+
+function repeatableOutputText(
+  output: RepeatableVariantOutputText,
+  entry: Record<string, unknown>,
+  fields: RepeatableGroupFieldDef[],
+  references: Set<string>,
+): string | null {
+  if (output.outputMode === "none") return null;
+  if (output.documentationSegments) {
+    let hasMissingAnswer = false;
+    const fieldsByKey = new Map(fields.map((field) => [field.key, field]));
+    const resolve = (segments: RepeatableDocumentationSegment[]): string => segments.map((segment) => {
+      if (segment.kind === "text") return segment.text;
+      const field = fieldsByKey.get(segment.fieldKey);
+      if (!field || !isRepeatableGroupFieldVisible(segment.fieldKey, entry, fields)) return "";
+      const raw = entry[segment.fieldKey];
+      if (segment.kind === "conditional") {
+        if (typeof raw !== "string" || !raw.trim()) return "";
+        return selectedRepeatableValues(field, raw).includes(segment.optionValue)
+          ? resolve(segment.segments)
+          : "";
+      }
+      const value = formatRepeatableGroupFieldValue(field, raw);
+      if (!value) {
+        hasMissingAnswer = true;
+        return "";
+      }
+      references.add(segment.fieldKey);
+      return value;
+    }).join("");
+    const text = resolve(output.documentationSegments);
+    return hasMissingAnswer || !text.trim() ? null : text;
+  }
+  const text = output.documentationText?.trim();
+  return text || null;
+}
+
+function repeatableEntries(raw: string): Record<string, unknown>[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is Record<string, unknown> =>
+        Boolean(item) && typeof item === "object" && !Array.isArray(item))
+      : [];
+  } catch {
+    return [];
+  }
 }
 
 export function buildPracticeOutputProjection(input: {
@@ -192,6 +270,113 @@ export function buildPracticeOutputProjection(input: {
       }
     }
 
+    const repeatableItems: SemanticDocumentItem[] = [];
+    for (const question of block.questions.filter((candidate) => candidate.type === "repeatable_group")) {
+      const raw = (answers[question.id] ?? "").trim();
+      if (!raw) continue;
+      const entries = repeatableEntries(raw);
+      const fields = question.groupSchema ?? [];
+      const group = variant.repeatableGroups?.[question.id];
+      for (const entry of entries) {
+        const rowTexts: string[] = [];
+        const rowReferences = new Set<string>();
+        const fieldOutputs = new Map<string, RepeatableVariantOutputText | undefined>();
+        const configuredOptions = new Map<string, Set<string>>();
+
+        for (const field of fields) {
+          if (!isRepeatableGroupFieldVisible(field.key, entry, fields)) continue;
+          const value = typeof entry[field.key] === "string" ? (entry[field.key] as string).trim() : "";
+          if (!value) continue;
+
+          const fieldOutput = group?.fieldTexts?.[field.key];
+          fieldOutputs.set(field.key, fieldOutput);
+          if (fieldOutput?.outputMode === "none") {
+            sawNone = true;
+            configuredOptions.set(field.key, new Set(["*"]));
+          } else if (fieldOutput) {
+            if (fieldOutput.outputMode === "text" || fieldOutput.documentationText?.trim() || fieldOutput.documentationSegments?.length) {
+              const localReferences = new Set<string>();
+              const text = repeatableOutputText(fieldOutput, entry, fields, localReferences);
+              if (text) {
+                rowTexts.push(text);
+                localReferences.forEach((key) => rowReferences.add(key));
+              } else {
+                sawEmpty = true;
+              }
+              configuredOptions.set(field.key, new Set(["*"]));
+            } else {
+              sawUnconfigured = true;
+            }
+          }
+
+          const selected = selectedRepeatableValues(field, value);
+          const optionTexts = group?.optionTexts?.[field.key];
+          const optionKeys = new Set<string>();
+          for (const optionValue of selected) {
+            const optionOutput = optionTexts?.[optionValue];
+            if (!optionOutput) continue;
+            if (optionOutput.outputMode === "none") {
+              sawNone = true;
+              optionKeys.add(optionValue);
+              continue;
+            }
+            if (optionOutput.outputMode !== "text" && !optionOutput.documentationText?.trim() && !optionOutput.documentationSegments?.length) {
+              sawUnconfigured = true;
+              continue;
+            }
+            const localReferences = new Set<string>();
+            const text = repeatableOutputText(optionOutput, entry, fields, localReferences);
+            if (text) {
+              rowTexts.push(text);
+              localReferences.forEach((key) => rowReferences.add(key));
+            } else {
+              sawEmpty = true;
+            }
+            optionKeys.add(optionValue);
+          }
+          configuredOptions.set(field.key, optionKeys);
+        }
+
+        for (const field of fields) {
+          if (!isRepeatableGroupFieldVisible(field.key, entry, fields)) continue;
+          const value = typeof entry[field.key] === "string" ? (entry[field.key] as string).trim() : "";
+          if (!value || rowReferences.has(field.key)) continue;
+          const fieldOutput = fieldOutputs.get(field.key);
+          const fieldOutputCoversValue = Boolean(
+            fieldOutput &&
+            (fieldOutput.outputMode === "none" || fieldOutput.outputMode === "text" ||
+              fieldOutput.documentationText?.trim() || fieldOutput.documentationSegments?.length),
+          );
+          if (fieldOutputCoversValue) continue;
+
+          const optionValues = field.type === "select" || field.type === "multi_select"
+            ? selectedRepeatableValues(field, value)
+            : field.type === "yes_no"
+              ? ["ja", "nein"]
+              : field.type === "checkbox"
+                ? ["ja"]
+                : [];
+          const selected = selectedRepeatableValues(field, value);
+          const covered = configuredOptions.get(field.key) ?? new Set<string>();
+          if (optionValues.length > 0) {
+            const relevantValues = selected.length > 0 ? selected : optionValues;
+            if (relevantValues.some((optionValue) => !covered.has("*") && !covered.has(optionValue))) {
+              sawUnconfigured = true;
+            }
+          } else {
+            sawUnconfigured = true;
+          }
+        }
+
+        if (rowTexts.length > 0) {
+          repeatableItems.push({
+            type: group?.itemType ?? blockItemType(block),
+            text: rowTexts.join("\n"),
+          });
+        }
+      }
+    }
+
     const itemType = blockItemType(block);
     const items: SemanticDocumentItem[] = [];
     if (variant.outputMode === "none") sawNone = true;
@@ -210,6 +395,7 @@ export function buildPracticeOutputProjection(input: {
     items.push(...fieldOutputs
       .filter(({ questionId }) => !references.has(questionId))
       .map(({ text }) => ({ type: itemType, text })));
+    items.push(...repeatableItems);
 
     if (items.length === 0) continue;
   compactTextParts.push(...items.map((item) => item.text));

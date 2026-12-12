@@ -32,6 +32,14 @@ Neue interne Sessions frieren optionale Semantikmetadaten aus den Katalogen in d
 Blocküberschriften werden als `heading` ausgegeben. `structuredHeadingLevel` unterscheidet Hauptüberschriften (`1`) und kleinere Unterüberschriften (`2`). Ohne explizite Angabe gilt Level 1. `structuredHeadingVisibility: "spacingOnly"` kennzeichnet eine semantische Blockgrenze, deren Überschrift ein späterer formatierender Renderer nicht sichtbar ausgeben soll. Die Semantik beschreibt die Darstellung, nicht eine neue medizinische Bewertung.
 Aktuell verwenden `HEALTH_CHECK_NEXT_STEPS` (`Weiteres Vorgehen`) und `CARE_PLAN_AGREEMENT_BLOCK` (`Gemeinsame Vereinbarung`) diese Markierung, weil der jeweilige Inhalt als fortlaufender Abschnitt gelesen wird und die wiederholte Blocküberschrift keinen zusätzlichen medizinischen Informationswert liefert.
 
+## Repeatable-Ausgabevarianten
+
+Praxisdefinierte Ausgabevarianten können für einen wiederholbaren Detailblock optional `repeatableGroups["__primary"]` konfigurieren. Die Bibliotheksdefinition verwendet den Schlüssel `__primary`; im eingefrorenen Sessionblock wird dieser auf die ID der `repeatable_group`-Frage abgebildet. Feld- und Optionsausgaben verwenden stabile Schlüssel aus `groupSchema`, nicht globale Frage-IDs. Segmentreferenzen innerhalb dieses Bereichs sind ausschließlich auf Felder desselben Eintrags begrenzt.
+
+Die Projektion erstellt pro Eintrag höchstens ein SemanticDocument-Item mit dem konfigurierten Itemtyp. Sie prüft bedingte Sichtbarkeit pro Eintrag vor jeder Werteauflösung; ausgeblendete gespeicherte Werte sind weder direkte Ausgaben noch gültige Segmentquellen. Leere/ungültige Referenzen erzeugen keine losen Textpräfixe. `outputMode: "none"` kennzeichnet eine bewusste Auslassung; beantwortete, nicht konfigurierte Felder behalten den Status `unconfigured`.
+
+Die Erweiterung ist additiv: Bestehende Ausgabevarianten ohne `repeatableGroups`, der Standard-Dokumentationspfad, XML v1/v2, PDF und GDT behalten ihre bisherigen Verträge. Alte Frozen Snapshots ohne die Eigenschaft bleiben gültig.
+
 Im aktuellen dokumentierten Blockpfad werden die neun klinischen Statusfragen des Blocks `HEALTH_CHECK_CLINICAL_STATUS` gemeinsam ausgegeben. Gleichartige Antworten werden jeweils in einer kompakten Gruppe zusammengefasst, zum Beispiel `Unauffällig: Herz, Lunge, Abdomen.` und `Auffällig: Allgemeinzustand, Haut.`. Individuelle Inhalte aus `HEALTH_CHECK_CLINICAL_NOTE` bleiben als separater `freeText`-Eintrag vollständig erhalten. Historische `health_check_v1`-Snapshots behalten ihre bisherige Ausgabe, damit der rückwärtskompatible XML-v1-/Legacy-Pfad nicht unbeabsichtigt verändert wird.
 
 ## Überschriftenhierarchie

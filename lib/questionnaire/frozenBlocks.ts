@@ -23,10 +23,12 @@ import {
   BLOCK_CATALOG,
   QUESTION_CATALOG,
   type DocumentationSegment,
+  type DocumentationItemType,
   resolveQuestionIdsForBlocks,
   type BlockDocumentationPresentation,
   type QuestionDefinition,
   type QuestionnaireBlock,
+  type RepeatableDocumentationSegment,
 } from "./blockCatalog";
 import type { ConditionalRule } from "./conditionalLogic";
 import {
@@ -79,6 +81,11 @@ export type FrozenBlock = {
     sharedDocumentationText?: string;
     fieldTexts?: Record<string, { outputMode?: "text" | "none"; documentationText?: string; documentationSegments?: DocumentationSegment[] }>;
     optionTexts?: Record<string, Record<string, { outputMode?: "text" | "none"; documentationText?: string; documentationSegments?: DocumentationSegment[] }>>;
+    repeatableGroups?: Record<string, {
+      itemType?: Exclude<DocumentationItemType, "heading">;
+      fieldTexts?: Record<string, { outputMode?: "text" | "none"; documentationText?: string; documentationSegments?: RepeatableDocumentationSegment[] }>;
+      optionTexts?: Record<string, Record<string, { outputMode?: "text" | "none"; documentationText?: string; documentationSegments?: RepeatableDocumentationSegment[] }>>;
+    }>;
   }>;
 };
 

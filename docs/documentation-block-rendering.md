@@ -68,6 +68,57 @@ Adresse: Beispielstraße 1, 10115 Berlin
 
 Die Nummerierung `Eintrag 1` im Formular ist ausschließlich eine Bedienhilfe zum Bearbeiten mehrerer Datensätze und kein Dokumentinhalt.
 
+Für die drei konfigurierbaren Ausgabevarianten kann ein Detailblock zusätzlich `repeatableGroups["__primary"]` enthalten. Darin werden `fieldTexts` und `optionTexts` nach stabilen `groupSchema`-Feldschlüsseln festgelegt. Eine Variante erzeugt pro sichtbarem, nichtleeren Antwortdatensatz genau ein zusammenhängendes `SemanticDocument`-Item; die konfigurierte `itemType` darf einer der vorhandenen Nicht-Heading-Typen sein. Mehrere Feld- und Optionstexte innerhalb eines Datensatzes werden mit Zeilenumbrüchen gruppiert.
+
+Fiktives, nichtmedizinisches Beispiel:
+
+```ts
+outputVariants: {
+  krankenblatt: {
+    repeatableGroups: {
+      __primary: {
+        itemType: "status",
+        fieldTexts: {
+          action: {
+            documentationSegments: [
+              { kind: "text", text: "Schritt: " },
+              { kind: "answerRef", fieldId: "action" },
+            ],
+          },
+        },
+      },
+    },
+  },
+  patientenbrief: {
+    repeatableGroups: {
+      __primary: {
+        itemType: "bodyText",
+        fieldTexts: {
+          action: { documentationText: "Ein nächster Schritt wurde vereinbart." },
+        },
+      },
+    },
+  },
+  facharztbrief: {
+    repeatableGroups: {
+      __primary: {
+        itemType: "listItem",
+        fieldTexts: {
+          action: {
+            documentationSegments: [
+              { kind: "text", text: "Weiteres Vorgehen: " },
+              { kind: "answerRef", fieldId: "action" },
+            ],
+          },
+        },
+      },
+    },
+  },
+}
+```
+
+In der Praxisdefinition werden Segmentreferenzen mit `fieldId` bearbeitet; beim Erstellen des Sitzungs-Snapshots werden sie in zeilenlokale `fieldKey`-Referenzen überführt. Eine Referenz kann nur Werte desselben Datensatzes auflösen. Bedingungen und abhängige Felder werden vor dem Rendern je Datensatz ausgewertet; ein zwar gespeicherter, aber aktuell ausgeblendeter Feldwert wird auch in einer Segmentreferenz nicht ausgegeben. Nicht konfigurierte Antworten bleiben vom bewussten `outputMode: "none"` unterscheidbar. Bestehende Bausteine ohne `repeatableGroups` behalten ihr bisheriges Verhalten.
+
 ## 5. Auswahlblock
 
 **Zweck:** Ein fester Einleitungssatz mit mehreren ausgewählten Punkten.

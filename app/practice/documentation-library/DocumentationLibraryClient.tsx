@@ -2,7 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { removePracticeDocumentationOption } from "@/lib/practice/documentationBlocks";
+import {
+  removePracticeDocumentationAdditionalField,
+  removePracticeDocumentationOption,
+  renamePracticeDocumentationAdditionalField,
+} from "@/lib/practice/documentationBlocks";
 import { PRACTICE_DOCUMENTATION_OUTPUT_VARIANTS } from "@/lib/practice/documentationBlocks";
 import type {
   PracticeDocumentationBlockDefinition,
@@ -69,6 +73,7 @@ function DocumentationVariantOutputEditor({
   const segments = value.documentationSegments ?? [];
   const hasText = Boolean(value.documentationText?.trim()) || segments.length > 0;
   const outputMode = value.outputMode ?? (hasText ? "text" : "unconfigured");
+  const firstSourceId = sources[0]?.id ?? "";
   const updateTextOutput = (next: PracticeDocumentationVariantOutputTextInput) => onChange({
     ...next,
     outputMode: "text",
@@ -128,16 +133,17 @@ function DocumentationVariantOutputEditor({
                   onChange={(event) => {
                     const kind = event.target.value;
                     if (kind === "text") updateSegment(index, { kind: "text", text: "" });
-                    else if (kind === "answerRef") updateSegment(index, { kind: "answerRef", fieldId: "__primary" });
+                    else if (kind === "answerRef") updateSegment(index, { kind: "answerRef", fieldId: firstSourceId });
                     else {
                       const source = sources.find((candidate) => candidate.options.length > 0);
                       updateSegment(index, {
                         kind: "conditional",
-                        fieldId: source?.id ?? "__primary",
+                        fieldId: source?.id ?? firstSourceId,
                         optionValue: source?.options[0]?.value ?? "",
                         segments: [{ kind: "text", text: "" }],
                       });
                     }
+
                   }}
                   disabled={disabled}
                 >
@@ -180,7 +186,7 @@ function DocumentationVariantOutputEditor({
                       onChange={(event) => updateSegment(index, {
                         segments: segment.segments.map((current, currentIndex) => currentIndex !== nestedIndex ? current : event.target.value === "text"
                           ? { kind: "text", text: "" }
-                          : { kind: "answerRef", fieldId: "__primary" }),
+                          : { kind: "answerRef", fieldId: firstSourceId }),
                       })}
                       disabled={disabled}
                     ><option value="text">Fester Text</option><option value="answerRef">Antwortreferenz</option></select>
@@ -293,6 +299,13 @@ function newFieldOption(): PracticeDocumentationFieldOptionInput {
   return { value: `option_${crypto.randomUUID()}`, label: "" };
 }
 
+function additionalFieldOutputOptions(field: PracticeDocumentationAdditionalFieldInput): Array<{ value: string; label: string }> {
+  if (field.type === "select" || field.type === "multi_select") return field.options ?? [];
+  if (field.type === "yes_no") return [{ value: "ja", label: "Ja" }, { value: "nein", label: "Nein" }];
+  if (field.type === "checkbox") return [{ value: "ja", label: "Ja" }];
+  return [];
+}
+
 export default function DocumentationLibraryClient({ initialBlocks, initialTemplates = [] }: { initialBlocks: BlockRow[]; initialTemplates?: TemplateRow[] }) {
   const router = useRouter();
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -403,6 +416,11 @@ export default function DocumentationLibraryClient({ initialBlocks, initialTempl
       options: field.options ?? [],
     })),
   ];
+  const repeatableVariantSegmentSources: SegmentSource[] = draft.additionalFields.map((field, index) => ({
+    id: field.id ?? `__new_${index}`,
+    label: field.label || "Unbenannte Zusatzangabe",
+    options: additionalFieldOutputOptions(field),
+  }));
 
   function renderBlock(block: BlockRow, key: string) {
     const usages = block.usedInTemplates ?? [];
@@ -464,10 +482,44 @@ export default function DocumentationLibraryClient({ initialBlocks, initialTempl
   }
 
   function updateField(index: number, update: Partial<PracticeDocumentationAdditionalFieldInput>) {
+    const currentField = draft.additionalFields[index];
+    const oldFieldId = currentField?.id;
+    const newFieldId = update.id;
+    if (newFieldId && oldFieldId && newFieldId !== oldFieldId) {
+      const result = renamePracticeDocumentationAdditionalField(draft, oldFieldId, newFieldId);
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setDraft((current) => {
+        const latestField = current.additionalFields[index];
+        if (latestField?.id !== oldFieldId) return current;
+        const latest = renamePracticeDocumentationAdditionalField(current, oldFieldId, newFieldId);
+        if (!latest.ok) return current;
+        return {
+          ...current,
+          ...latest.value,
+          additionalFields: latest.value.additionalFields.map((field, fieldIndex) =>
+            fieldIndex === index ? { ...field, ...update } : field),
+        };
+      });
+      setError(null);
+      return;
+    }
     setDraft((current) => ({
       ...current,
       additionalFields: current.additionalFields.map((field, fieldIndex) => fieldIndex === index ? { ...field, ...update } : field),
     }));
+  }
+
+  function removeAdditionalField(fieldId: string) {
+    const result = removePracticeDocumentationAdditionalField(draft, fieldId);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    setDraft((current) => ({ ...current, ...result.value }));
+    setError(null);
   }
 
   function setVariantEnabled(variantId: string, enabled: boolean) {
@@ -517,6 +569,80 @@ export default function DocumentationLibraryClient({ initialBlocks, initialTempl
             optionTexts: {
               ...variant.optionTexts,
               [fieldId]: { ...fieldOptions, [optionValue ?? ""]: output },
+            },
+          },
+        },
+      };
+    });
+  }
+
+  function updateRepeatableVariantField(
+    variantId: string,
+    mapName: "fieldTexts" | "optionTexts",
+    fieldId: string,
+    optionValue: string | null,
+    output: PracticeDocumentationVariantOutputTextInput,
+  ) {
+    setDraft((current) => {
+      const variant = current.outputVariants[variantId] ?? {};
+      const group = variant.repeatableGroups?.__primary ?? {};
+      if (mapName === "fieldTexts") {
+        const fieldTexts = { ...group.fieldTexts };
+        if (Object.keys(output).length === 0) delete fieldTexts[fieldId];
+        else fieldTexts[fieldId] = output;
+        return {
+          ...current,
+          outputVariants: {
+            ...current.outputVariants,
+            [variantId]: {
+              ...variant,
+              repeatableGroups: {
+                ...variant.repeatableGroups,
+                __primary: { ...group, fieldTexts },
+              },
+            },
+          },
+        };
+      }
+      if (optionValue === null) return current;
+      const fieldOptions = { ...group.optionTexts?.[fieldId] };
+      if (Object.keys(output).length === 0) delete fieldOptions[optionValue];
+      else fieldOptions[optionValue] = output;
+      const optionTexts = { ...group.optionTexts };
+      if (Object.keys(fieldOptions).length === 0) delete optionTexts[fieldId];
+      else optionTexts[fieldId] = fieldOptions;
+      return {
+        ...current,
+        outputVariants: {
+          ...current.outputVariants,
+          [variantId]: {
+            ...variant,
+            repeatableGroups: {
+              ...variant.repeatableGroups,
+              __primary: { ...group, optionTexts },
+            },
+          },
+        },
+      };
+    });
+  }
+
+  function updateRepeatableVariantItemType(
+    variantId: string,
+    itemType: NonNullable<PracticeDocumentationOutputVariantInput["repeatableGroups"]>[string]["itemType"] | undefined,
+  ) {
+    setDraft((current) => {
+      const variant = current.outputVariants[variantId] ?? {};
+      const group = variant.repeatableGroups?.__primary ?? {};
+      return {
+        ...current,
+        outputVariants: {
+          ...current.outputVariants,
+          [variantId]: {
+            ...variant,
+            repeatableGroups: {
+              ...variant.repeatableGroups,
+              __primary: { ...group, ...(itemType ? { itemType } : { itemType: undefined }) },
             },
           },
         },
@@ -807,7 +933,9 @@ export default function DocumentationLibraryClient({ initialBlocks, initialTempl
             {(field.type === "select" || field.type === "multi_select") && <fieldset><legend>Auswahloptionen</legend>{(field.options ?? []).map((choice, choiceIndex) => <div key={choice.value} style={{ display: "flex", gap: "0.4rem" }}><input value={choice.label} placeholder="Bezeichnung" onChange={(event) => updateField(index, { options: (field.options ?? []).map((candidate, currentIndex) => currentIndex === choiceIndex ? { ...candidate, label: event.target.value } : candidate) })} disabled={busy} /><input value={choice.value} placeholder="Wert" onChange={(event) => updateField(index, { options: (field.options ?? []).map((candidate, currentIndex) => currentIndex === choiceIndex ? { ...candidate, value: event.target.value } : candidate) })} disabled={busy} />{(field.options ?? []).length > 1 && <button type="button" onClick={() => removeOption(field.id ?? "", choice.value)} disabled={busy}>Option entfernen</button>}</div>)}<button type="button" onClick={() => updateField(index, { options: [...(field.options ?? []), newFieldOption()] })} disabled={busy}>Auswahloption hinzufügen</button></fieldset>}
             <fieldset><legend>Anzeigen wenn</legend><select value={field.showForFieldId ?? "__primary"} onChange={(event) => updateField(index, { showForFieldId: event.target.value === "__primary" ? undefined : event.target.value, showForOptionValues: [] })} disabled={busy}><option value="__primary">Primäre Auswahl</option>{draft.additionalFields.slice(0, index).map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.label || "Unbenannte Zusatzangabe"}</option>)}</select>{(field.showForFieldId ? (() => { const source = draft.additionalFields.find((candidate) => candidate.id === field.showForFieldId); return source?.type === "yes_no" ? [{ value: "ja", label: "Ja" }, { value: "nein", label: "Nein" }] : source?.options ?? []; })() : (draft.blockType === "selection" || draft.blockType === "list" ? draft.options : [])).map((option) => { const value = typeof option === "string" ? option : (option.value ?? option.label); const label = typeof option === "string" ? option : option.label; const selectedValues = field.showForOptionValues ?? []; return <label key={value} style={{ display: "block" }}><input type="checkbox" checked={selectedValues.includes(value)} onChange={(event) => updateField(index, { showForOptionValues: event.target.checked ? [...selectedValues, value] : selectedValues.filter((candidate) => candidate !== value) })} disabled={busy} /> {label || "Unbenannte Option"}</label>; })}</fieldset>
             <label style={{ display: "flex", gap: "0.5rem" }}><input type="checkbox" checked={field.required === true} onChange={(event) => updateField(index, { required: event.target.checked })} disabled={busy} />Pflichtangabe, wenn sichtbar</label>
-            <button type="button" onClick={() => setDraft((current) => ({ ...current, additionalFields: current.additionalFields.filter((_, fieldIndex) => fieldIndex !== index) }))} disabled={busy}>Zusatzangabe entfernen</button>
+            <button type="button" onClick={() => field.id
+              ? removeAdditionalField(field.id)
+              : setError("Die Zusatzangabe besitzt keine stabile Feld-ID und kann nicht sicher entfernt werden.")} disabled={busy}>Zusatzangabe entfernen</button>
           </div>)}
           <button type="button" onClick={() => setDraft((current) => ({ ...current, additionalFields: [...current.additionalFields, newAdditionalField()] }))} disabled={busy}>Zusatzangabe hinzufügen</button>
         </fieldset>}
@@ -847,7 +975,7 @@ export default function DocumentationLibraryClient({ initialBlocks, initialTempl
                       onChange={(output) => updateVariantField(id, "optionTexts", "__primary", optionValue, output)}
                     />;
                   })}
-                  {draft.additionalFields.map((field, index) => {
+                  {draft.blockType !== "repeatable" && draft.additionalFields.map((field, index) => {
                     const fieldId = field.id ?? `__new_${index}`;
                     return <div key={fieldId} style={{ display: "grid", gap: "0.5rem" }}>
                       <DocumentationVariantOutputEditor
@@ -867,6 +995,49 @@ export default function DocumentationLibraryClient({ initialBlocks, initialTempl
                       />)}
                     </div>;
                   })}
+                  {draft.blockType === "repeatable" && <fieldset style={{ display: "grid", gap: "0.75rem" }}>
+                    <legend>Ausgabe je wiederholbarem Eintrag</legend>
+                    <label>Dokumenttyp<select
+                      aria-label="Dokumenttyp der Wiederholungsgruppe"
+                      value={variant.repeatableGroups?.__primary?.itemType ?? ""}
+                      onChange={(event) => updateRepeatableVariantItemType(
+                        id,
+                        event.target.value
+                          ? event.target.value as NonNullable<PracticeDocumentationOutputVariantInput["repeatableGroups"]>[string]["itemType"]
+                          : undefined,
+                      )}
+                      disabled={busy}
+                    >
+                      <option value="">Bausteinstandard</option>
+                      <option value="bodyText">Fließtext</option>
+                      <option value="freeText">Hinweistext</option>
+                      <option value="measurement">Messwert</option>
+                      <option value="status">Status</option>
+                      <option value="listItem">Listeneintrag</option>
+                    </select></label>
+                    {draft.additionalFields.map((field, index) => {
+                      const fieldId = field.id ?? `__new_${index}`;
+                      const fieldOptions = additionalFieldOutputOptions(field);
+                      const repeatableGroup = variant.repeatableGroups?.__primary;
+                      return <div key={fieldId} style={{ display: "grid", gap: "0.5rem", borderBottom: "1px solid #ddd", paddingBottom: "0.75rem" }}>
+                        <DocumentationVariantOutputEditor
+                          label={`Ausgabe für Detailfeld: ${field.label || `Feld ${index + 1}`}`}
+                          value={repeatableGroup?.fieldTexts?.[fieldId] ?? {}}
+                          sources={repeatableVariantSegmentSources}
+                          disabled={busy}
+                          onChange={(output) => updateRepeatableVariantField(id, "fieldTexts", fieldId, null, output)}
+                        />
+                        {fieldOptions.map((option) => <DocumentationVariantOutputEditor
+                          key={`${fieldId}-${option.value}`}
+                          label={`Ausgabe für ${field.label || `Feld ${index + 1}`}: ${option.label}`}
+                          value={repeatableGroup?.optionTexts?.[fieldId]?.[option.value] ?? {}}
+                          sources={repeatableVariantSegmentSources}
+                          disabled={busy}
+                          onChange={(output) => updateRepeatableVariantField(id, "optionTexts", fieldId, option.value, output)}
+                        />)}
+                      </div>;
+                    })}
+                  </fieldset>}
                 </div>}
               </section>;
             })}

@@ -44,10 +44,17 @@ export type PracticeDocumentationVariantOutputTextInput = {
   documentationSegments?: PracticeDocumentationSegmentInput[];
 };
 
+export type PracticeDocumentationRepeatableVariantInput = {
+  itemType?: Exclude<QuestionnaireBlock["documentationItemType"], "heading" | undefined>;
+  fieldTexts?: Record<string, PracticeDocumentationVariantOutputTextInput>;
+  optionTexts?: Record<string, Record<string, PracticeDocumentationVariantOutputTextInput>>;
+};
+
 export type PracticeDocumentationOutputVariantInput = PracticeDocumentationVariantOutputTextInput & {
   sharedDocumentationText?: string;
   fieldTexts?: Record<string, PracticeDocumentationVariantOutputTextInput>;
   optionTexts?: Record<string, Record<string, PracticeDocumentationVariantOutputTextInput>>;
+  repeatableGroups?: Record<string, PracticeDocumentationRepeatableVariantInput>;
 };
 
 export type PracticeDocumentationBlockDefinition = {
@@ -83,6 +90,10 @@ function outputVariantEntries(variant: PracticeDocumentationOutputVariantInput):
     variant,
     ...Object.values(variant.fieldTexts ?? {}),
     ...Object.values(variant.optionTexts ?? {}).flatMap((options) => Object.values(options)),
+    ...Object.values(variant.repeatableGroups ?? {}).flatMap((group) => [
+      ...Object.values(group.fieldTexts ?? {}),
+      ...Object.values(group.optionTexts ?? {}).flatMap((options) => Object.values(options)),
+    ]),
   ];
 }
 
@@ -102,6 +113,36 @@ export function getPracticeDocumentationConfiguredOutputVariantIds(
 ): string[] {
   return Object.entries(definition.outputVariants ?? {}).flatMap(([variantId, variant]) => {
     const rootHasText = hasOutputVariantText(variant);
+    if (definition.visibleType === "repeatable") {
+      const question = definition.questions.find((item) => item.type === "repeatable_group");
+      const group = variant.repeatableGroups?.[question?.id ?? "__primary"] ??
+        variant.repeatableGroups?.__primary;
+      const fields = question?.groupSchema ?? [];
+      const groupCoverage = fields.length > 0 && fields.every((field) => {
+        const fieldOutput = group?.fieldTexts?.[field.key];
+        const fieldCovered = Boolean(fieldOutput && (
+          fieldOutput.outputMode === "none" || fieldOutput.outputMode === "text" || hasOutputVariantText(fieldOutput)
+        ));
+        const optionValues = field.type === "select" || field.type === "multi_select"
+          ? (field.options ?? []).map((option) => typeof option === "string" ? option : option.value)
+          : field.type === "yes_no"
+            ? ["ja", "nein"]
+            : field.type === "checkbox"
+              ? ["ja"]
+              : [];
+        if (optionValues.length === 0) return fieldCovered;
+        const options = group?.optionTexts?.[field.key];
+        const optionCovered = optionValues.every((optionValue) => {
+          const output = options?.[optionValue];
+          return Boolean(output && (
+            output.outputMode === "none" || output.outputMode === "text" || hasOutputVariantText(output)
+          ));
+        });
+        return fieldCovered || optionCovered;
+      });
+      const rootNoneOnly = variant.outputMode === "none" && !variant.repeatableGroups;
+      return rootHasText || rootNoneOnly || groupCoverage ? [variantId] : [];
+    }
     const questionsWithOptions = definition.questions.filter((question) => (question.options?.length ?? 0) > 0);
     const optionCoverage = questionsWithOptions.length > 0 && questionsWithOptions.every((question) => {
       const additionalIndex = definition.questions.findIndex((candidate) => candidate.id === question.id) - 1;
@@ -205,8 +246,13 @@ export type PracticeDocumentationBlockInput = {
 
 export type PracticeDocumentationOptionEditorState = Pick<
   PracticeDocumentationBlockInput,
-  "options" | "additionalFields" | "documentationSegments"
+  "options" | "additionalFields" | "documentationSegments" | "outputVariants"
 >;
+
+export type PracticeDocumentationAdditionalFieldEditorState = {
+  additionalFields: PracticeDocumentationAdditionalFieldInput[];
+  outputVariants?: Record<string, PracticeDocumentationOutputVariantInput>;
+};
 
 function segmentReferencesOption(
   segments: PracticeDocumentationSegmentInput[] | undefined,
@@ -217,6 +263,183 @@ function segmentReferencesOption(
     (segment.fieldId === fieldId && segment.optionValue === optionValue) ||
     segmentReferencesOption(segment.segments, fieldId, optionValue)
   )) ?? false;
+}
+
+function segmentReferencesField(
+  segments: PracticeDocumentationSegmentInput[] | undefined,
+  fieldId: string,
+): boolean {
+  return segments?.some((segment) => segment.kind === "answerRef"
+    ? segment.fieldId === fieldId
+    : segment.kind === "conditional" && (
+      segment.fieldId === fieldId || segmentReferencesField(segment.segments, fieldId)
+    )) ?? false;
+}
+
+function hasVariantOutputConfiguration(
+  output: PracticeDocumentationVariantOutputTextInput | undefined,
+): boolean {
+  return Boolean(output && (
+    output.outputMode === "none" ||
+    output.outputMode === "text" ||
+    output.documentationText?.trim() ||
+    output.documentationSegments?.length
+  ));
+}
+
+function remapSegmentField(
+  segments: PracticeDocumentationSegmentInput[] | undefined,
+  oldFieldId: string,
+  newFieldId: string,
+): PracticeDocumentationSegmentInput[] | undefined {
+  return segments?.map((segment) => segment.kind === "text"
+    ? segment
+    : segment.kind === "answerRef"
+      ? { ...segment, fieldId: segment.fieldId === oldFieldId ? newFieldId : segment.fieldId }
+      : {
+        ...segment,
+        fieldId: segment.fieldId === oldFieldId ? newFieldId : segment.fieldId,
+        segments: remapSegmentField(segment.segments, oldFieldId, newFieldId) ?? [],
+      });
+}
+
+function remapVariantOutputText(
+  output: PracticeDocumentationVariantOutputTextInput,
+  oldFieldId: string,
+  newFieldId: string,
+): PracticeDocumentationVariantOutputTextInput {
+  return {
+    ...output,
+    ...(output.documentationSegments
+      ? { documentationSegments: remapSegmentField(output.documentationSegments, oldFieldId, newFieldId) }
+      : {}),
+  };
+}
+
+function remapVariantOutputFieldMap(
+  outputs: Record<string, PracticeDocumentationVariantOutputTextInput> | undefined,
+  oldFieldId: string,
+  newFieldId: string,
+): Record<string, PracticeDocumentationVariantOutputTextInput> | undefined {
+  if (!outputs) return undefined;
+  return Object.fromEntries(Object.entries(outputs).map(([fieldId, output]) => [
+    fieldId === oldFieldId ? newFieldId : fieldId,
+    remapVariantOutputText(output, oldFieldId, newFieldId),
+  ]));
+}
+
+function remapVariantOutputOptionMap(
+  outputs: Record<string, Record<string, PracticeDocumentationVariantOutputTextInput>> | undefined,
+  oldFieldId: string,
+  newFieldId: string,
+): Record<string, Record<string, PracticeDocumentationVariantOutputTextInput>> | undefined {
+  if (!outputs) return undefined;
+  return Object.fromEntries(Object.entries(outputs).map(([fieldId, options]) => [
+    fieldId === oldFieldId ? newFieldId : fieldId,
+    Object.fromEntries(Object.entries(options).map(([value, output]) => [
+      value,
+      remapVariantOutputText(output, oldFieldId, newFieldId),
+    ])),
+  ]));
+}
+
+export function renamePracticeDocumentationAdditionalField(
+  state: PracticeDocumentationAdditionalFieldEditorState,
+  oldFieldId: string,
+  newFieldId: string,
+): { ok: true; value: PracticeDocumentationAdditionalFieldEditorState } | { ok: false; error: string } {
+  if (!ID_PATTERN.test(newFieldId)) return { ok: false, error: "Die neue Zusatzfeld-ID ist ungültig." };
+  if (!(state.additionalFields ?? []).some((field) => field.id === oldFieldId)) {
+    return { ok: false, error: "Die Zusatzangabe konnte nicht gefunden werden." };
+  }
+  if ((state.additionalFields ?? []).some((field) => field.id === newFieldId)) {
+    return { ok: false, error: "Die neue Zusatzfeld-ID ist bereits vergeben." };
+  }
+
+  const outputVariants = Object.fromEntries(Object.entries(state.outputVariants ?? {}).map(([variantId, variant]) => [
+    variantId,
+    {
+      ...variant,
+      ...(variant.documentationSegments
+        ? { documentationSegments: remapSegmentField(variant.documentationSegments, oldFieldId, newFieldId) }
+        : {}),
+      ...(variant.fieldTexts
+        ? { fieldTexts: remapVariantOutputFieldMap(variant.fieldTexts, oldFieldId, newFieldId) }
+        : {}),
+      ...(variant.optionTexts
+        ? { optionTexts: remapVariantOutputOptionMap(variant.optionTexts, oldFieldId, newFieldId) }
+        : {}),
+      ...(variant.repeatableGroups ? {
+        repeatableGroups: Object.fromEntries(Object.entries(variant.repeatableGroups).map(([groupId, group]) => [
+          groupId,
+          {
+            ...group,
+            ...(group.fieldTexts
+              ? { fieldTexts: remapVariantOutputFieldMap(group.fieldTexts, oldFieldId, newFieldId) }
+              : {}),
+            ...(group.optionTexts
+              ? { optionTexts: remapVariantOutputOptionMap(group.optionTexts, oldFieldId, newFieldId) }
+              : {}),
+          },
+        ])),
+      } : {}),
+    },
+  ]));
+  return {
+    ok: true,
+    value: {
+      additionalFields: (state.additionalFields ?? []).map((field) => ({
+        ...field,
+        ...(field.id === oldFieldId ? { id: newFieldId } : {}),
+        ...(field.showForFieldId === oldFieldId ? { showForFieldId: newFieldId } : {}),
+        ...(field.documentationSegments
+          ? { documentationSegments: remapSegmentField(field.documentationSegments, oldFieldId, newFieldId) }
+          : {}),
+      })),
+      ...(state.outputVariants ? { outputVariants } : {}),
+    },
+  };
+}
+
+export function removePracticeDocumentationAdditionalField(
+  state: PracticeDocumentationAdditionalFieldEditorState,
+  fieldId: string,
+): { ok: true; value: PracticeDocumentationAdditionalFieldEditorState } | { ok: false; error: string } {
+  const field = (state.additionalFields ?? []).find((candidate) => candidate.id === fieldId);
+  if (!field) return { ok: false, error: "Die Zusatzangabe konnte nicht gefunden werden." };
+  const dependentField = (state.additionalFields ?? []).find((candidate) => candidate.id !== fieldId && (
+    candidate.showForFieldId === fieldId ||
+    segmentReferencesField(candidate.documentationSegments, fieldId)
+  ));
+  const dependentOutput = Object.values(state.outputVariants ?? {}).some((variant) => {
+    if (segmentReferencesField(variant.documentationSegments, fieldId) ||
+      hasVariantOutputConfiguration(variant.fieldTexts?.[fieldId]) ||
+      Object.values(variant.optionTexts?.[fieldId] ?? {}).some((output) => hasVariantOutputConfiguration(output)) ||
+      Object.values(variant.fieldTexts ?? {}).some((output) => segmentReferencesField(output.documentationSegments, fieldId)) ||
+      Object.values(variant.optionTexts ?? {}).some((options) =>
+        Object.values(options).some((output) => segmentReferencesField(output.documentationSegments, fieldId)))) {
+      return true;
+    }
+    return Object.values(variant.repeatableGroups ?? {}).some((group) =>
+      hasVariantOutputConfiguration(group.fieldTexts?.[fieldId]) ||
+      Object.values(group.optionTexts?.[fieldId] ?? {}).some((output) => hasVariantOutputConfiguration(output)) ||
+      Object.values(group.fieldTexts ?? {}).some((output) => segmentReferencesField(output.documentationSegments, fieldId)) ||
+      Object.values(group.optionTexts ?? {}).some((options) =>
+        Object.values(options).some((output) => segmentReferencesField(output.documentationSegments, fieldId))));
+  });
+  if (dependentField || dependentOutput) {
+    const dependency = dependentField
+      ? `Zusatzangabe „${dependentField.label}“`
+      : "eine Ausgabevariante";
+    return { ok: false, error: `Die Zusatzangabe „${field.label}“ kann nicht entfernt werden, weil ${dependency} darauf verweist. Entfernen Sie zuerst die abhängigen Verweise.` };
+  }
+  return {
+    ok: true,
+    value: {
+      ...state,
+      additionalFields: (state.additionalFields ?? []).filter((candidate) => candidate.id !== fieldId),
+    },
+  };
 }
 
 export function removePracticeDocumentationOption(
@@ -243,7 +466,14 @@ export function removePracticeDocumentationOption(
     : false;
   const dependentSegment = survivingOptionSegments ||
     segmentReferencesOption(state.documentationSegments, sourceFieldId, optionValue) ||
-    (state.additionalFields ?? []).some((field) => segmentReferencesOption(field.documentationSegments, sourceFieldId, optionValue));
+    (state.additionalFields ?? []).some((field) => segmentReferencesOption(field.documentationSegments, sourceFieldId, optionValue)) ||
+    Object.values(state.outputVariants ?? {}).some((variant) => Object.values(variant.repeatableGroups ?? {}).some((group) =>
+      group.optionTexts?.[sourceFieldId]?.[optionValue] !== undefined ||
+      Object.values(group.fieldTexts ?? {}).some((output) =>
+        segmentReferencesOption(output.documentationSegments, sourceFieldId, optionValue)) ||
+      Object.values(group.optionTexts ?? {}).some((options) =>
+        Object.values(options).some((output) =>
+          segmentReferencesOption(output.documentationSegments, sourceFieldId, optionValue)))));
   if (dependentField || dependentSegment) {
     const dependency = dependentField
       ? `Zusatzangabe „${dependentField.label}“`
@@ -372,11 +602,57 @@ function normalizeOutputVariants(raw: unknown): Record<string, PracticeDocumenta
       }));
     }
 
+    let repeatableGroups: PracticeDocumentationOutputVariantInput["repeatableGroups"];
+    if (rawVariant.repeatableGroups !== undefined) {
+      if (!isRecord(rawVariant.repeatableGroups)) throw new Error("Ungültige Wiederholungs-Ausgabevariante.");
+      repeatableGroups = Object.fromEntries(Object.entries(rawVariant.repeatableGroups).map(([groupId, rawGroup]) => {
+        if ((groupId !== "__primary" && !ID_PATTERN.test(groupId)) || !isRecord(rawGroup)) {
+          throw new Error("Ungültige Wiederholungsgruppenreferenz.");
+        }
+        const itemType = rawGroup.itemType;
+        if (itemType !== undefined &&
+          itemType !== "bodyText" &&
+          itemType !== "freeText" &&
+          itemType !== "measurement" &&
+          itemType !== "status" &&
+          itemType !== "listItem") {
+          throw new Error("Ungültiger Ausgabetyp für Wiederholungsgruppe.");
+        }
+        let groupFieldTexts: PracticeDocumentationRepeatableVariantInput["fieldTexts"];
+        if (rawGroup.fieldTexts !== undefined) {
+          if (!isRecord(rawGroup.fieldTexts)) throw new Error("Ungültige Wiederholungsfeld-Ausgabe.");
+          groupFieldTexts = Object.fromEntries(Object.entries(rawGroup.fieldTexts).map(([fieldId, output]) => {
+            if (!ID_PATTERN.test(fieldId)) throw new Error("Ungültige Wiederholungsfeldreferenz.");
+            return [fieldId, normalizeVariantOutputText(output)];
+          }));
+        }
+        let groupOptionTexts: PracticeDocumentationRepeatableVariantInput["optionTexts"];
+        if (rawGroup.optionTexts !== undefined) {
+          if (!isRecord(rawGroup.optionTexts)) throw new Error("Ungültige Wiederholungsoptions-Ausgabe.");
+          groupOptionTexts = Object.fromEntries(Object.entries(rawGroup.optionTexts).map(([fieldId, rawOptions]) => {
+            if (!ID_PATTERN.test(fieldId) || !isRecord(rawOptions)) {
+              throw new Error("Ungültige Wiederholungsoptionsreferenz.");
+            }
+            return [fieldId, Object.fromEntries(Object.entries(rawOptions).map(([optionValue, output]) => {
+              if (!optionValue || optionValue.length > 160) throw new Error("Ungültiger Wiederholungsoptionswert.");
+              return [optionValue, normalizeVariantOutputText(output)];
+            }))];
+          }));
+        }
+        return [groupId, {
+          ...(itemType ? { itemType } : {}),
+          ...(groupFieldTexts ? { fieldTexts: groupFieldTexts } : {}),
+          ...(groupOptionTexts ? { optionTexts: groupOptionTexts } : {}),
+        }];
+      }));
+    }
+
     variants[variantId] = {
       ...rootOutput,
       ...(sharedDocumentationText !== undefined ? { sharedDocumentationText } : {}),
       ...(fieldTexts ? { fieldTexts } : {}),
       ...(optionTexts ? { optionTexts } : {}),
+      ...(repeatableGroups ? { repeatableGroups } : {}),
     };
   }
   return variants;
@@ -562,7 +838,14 @@ export function validatePracticeDocumentationBlock(input: unknown): ValidationRe
     }
     if (normalizedType === "repeatable") {
       const repeatableFieldIds = new Set(additionalFields.map((field) => field.id).filter((id): id is string => Boolean(id)));
-      const repeatableOptions = new Map(additionalFields.map((field) => [field.id, new Set((field.options ?? []).map((option) => option.value))]));
+      const repeatableFieldById = new Map(additionalFields.flatMap((field) => field.id ? [[field.id, field] as const] : []));
+      const repeatableOptions = new Map(additionalFields.map((field) => [field.id, new Set(
+        field.type === "yes_no"
+          ? ["ja", "nein"]
+          : field.type === "checkbox"
+            ? ["ja"]
+            : (field.options ?? []).map((option) => option.value),
+      )]));
       const validateRepeatableSegments = (segments: PracticeDocumentationSegmentInput[]): void => {
         for (const segment of segments) {
           if (segment.kind === "answerRef" && !repeatableFieldIds.has(segment.fieldId)) {
@@ -577,6 +860,30 @@ export function validatePracticeDocumentationBlock(input: unknown): ValidationRe
         }
       };
       for (const field of additionalFields) validateRepeatableSegments(field.documentationSegments ?? []);
+      for (const variant of Object.values(value.outputVariants ?? {})) {
+        if (variant.repeatableGroups && Object.keys(variant.repeatableGroups).some((groupId) => groupId !== "__primary")) {
+          throw new Error("Die Ausgabevariante verweist auf eine unbekannte Wiederholungsgruppe.");
+        }
+        for (const group of Object.values(variant.repeatableGroups ?? {})) {
+          for (const fieldId of Object.keys(group.fieldTexts ?? {})) {
+            if (!repeatableFieldIds.has(fieldId)) throw new Error("Die Ausgabevariante verweist auf ein unbekanntes Wiederholungsfeld.");
+          }
+          for (const [fieldId, optionOutputs] of Object.entries(group.optionTexts ?? {})) {
+            const field = repeatableFieldById.get(fieldId);
+            if (!field) throw new Error("Die Ausgabevariante verweist auf ein unbekanntes Wiederholungsfeld.");
+            const validValues = repeatableOptions.get(fieldId) ?? new Set<string>();
+            if (Object.keys(optionOutputs).some((optionValue) => !validValues.has(optionValue))) {
+              throw new Error("Die Ausgabevariante verweist auf eine unbekannte Wiederholungsoption.");
+            }
+          }
+          for (const output of [
+            ...Object.values(group.fieldTexts ?? {}),
+            ...Object.values(group.optionTexts ?? {}).flatMap((options) => Object.values(options)),
+          ]) validateRepeatableSegments(output.documentationSegments ?? []);
+        }
+      }
+    } else if (Object.values(value.outputVariants ?? {}).some((variant) => variant.repeatableGroups)) {
+      throw new Error("Wiederholungs-Ausgabevarianten sind nur für Detailblöcke zulässig.");
     }
     const validateSegments = (segments: PracticeDocumentationSegmentInput[], currentIndex: number): void => {
       for (const segment of segments) {
@@ -742,6 +1049,15 @@ export function buildPracticeDocumentationBlockDefinition(
   input: PracticeDocumentationBlockInput,
   existing?: PracticeDocumentationBlockDefinition,
 ): PracticeDocumentationBlockDefinition {
+  if (input.blockType === "repeatable") {
+    input = {
+      ...input,
+      additionalFields: (input.additionalFields ?? []).map((field) => ({
+        ...field,
+        id: field.id ?? createId("field"),
+      })),
+    };
+  }
   const blockId = existing?.block.id ?? createId("block");
   const primaryQuestion = questionForInput(input, existing?.questions[0]);
   const existingAdditional = new Map(
@@ -921,6 +1237,49 @@ export function parsePracticeDocumentationBlockDefinition(raw: unknown): Practic
     definition.block.questionIds.some((id) => !definition.questions.some((question) => question.id === id))) {
     throw new Error("Ungültige gespeicherte Bausteindefinition.");
   }
+  const repeatableQuestion = definition.questions.find((question) => question.type === "repeatable_group");
+  for (const variant of Object.values(definition.outputVariants ?? {})) {
+    if (variant.repeatableGroups && definition.visibleType !== "repeatable") {
+      throw new Error("Wiederholungs-Ausgabevarianten sind nur für Detailblöcke zulässig.");
+    }
+    for (const [groupId, group] of Object.entries(variant.repeatableGroups ?? {})) {
+      if (!repeatableQuestion || (groupId !== "__primary" && groupId !== repeatableQuestion.id)) {
+        throw new Error("Eine Ausgabevariante verweist auf eine unbekannte Wiederholungsgruppe.");
+      }
+      const schema = repeatableQuestion.groupSchema ?? [];
+      const fieldsByKey = new Map(schema.map((field) => [field.key, field]));
+      const validOptionValues = (fieldKey: string): Set<string> => {
+        const field = fieldsByKey.get(fieldKey);
+        if (field?.type === "yes_no") return new Set(["ja", "nein"]);
+        if (field?.type === "checkbox") return new Set(["ja"]);
+        return new Set((field?.options ?? []).map(getQuestionOptionValue));
+      };
+      const validateSegments = (segments: PracticeDocumentationSegmentInput[] | undefined): void => {
+        for (const segment of segments ?? []) {
+          if (segment.kind === "answerRef") {
+            if (!fieldsByKey.has(segment.fieldId)) throw new Error("Eine Ausgabevariante verweist auf ein unbekanntes Wiederholungsfeld.");
+          } else if (segment.kind === "conditional") {
+            if (!fieldsByKey.has(segment.fieldId) || !validOptionValues(segment.fieldId).has(segment.optionValue)) {
+              throw new Error("Eine Ausgabevariante verweist auf ein unbekanntes Wiederholungsfeld oder Auswahlwert.");
+            }
+            validateSegments(segment.segments);
+          }
+        }
+      };
+      for (const fieldKey of Object.keys(group.fieldTexts ?? {})) {
+        if (!fieldsByKey.has(fieldKey)) throw new Error("Eine Ausgabevariante verweist auf ein unbekanntes Wiederholungsfeld.");
+      }
+      for (const [fieldKey, options] of Object.entries(group.optionTexts ?? {})) {
+        if (!fieldsByKey.has(fieldKey) || Object.keys(options).some((value) => !validOptionValues(fieldKey).has(value))) {
+          throw new Error("Eine Ausgabevariante verweist auf ein unbekanntes Wiederholungsfeld oder eine unbekannte Auswahloption.");
+        }
+      }
+      for (const output of [
+        ...Object.values(group.fieldTexts ?? {}),
+        ...Object.values(group.optionTexts ?? {}).flatMap((options) => Object.values(options)),
+      ]) validateSegments(output.documentationSegments);
+    }
+  }
   definition.allowedTemplateCategories = normalizeAllowedTemplateCategories(definition.allowedTemplateCategories);
   return definition;
 }
@@ -964,6 +1323,38 @@ function freezeDocumentationOutputVariants(
       ? { documentationSegments: mapSegments(output.documentationSegments) }
       : {}),
   });
+  const mapRepeatableSegments = (
+    segments: PracticeDocumentationSegmentInput[],
+    groupSchema: RepeatableGroupFieldDef[],
+  ): RepeatableDocumentationSegment[] => segments.map((segment) => {
+    if (segment.kind === "text") return segment;
+    const newFieldMatch = /^__new_(\d+)$/.exec(segment.fieldId);
+    const field = newFieldMatch
+      ? groupSchema[Number(newFieldMatch[1])]
+      : groupSchema.find((candidate) => candidate.key === segment.fieldId);
+    const fieldKey = field?.key ?? segment.fieldId;
+    if (segment.kind === "answerRef") return { kind: "fieldRef", fieldKey };
+    const option = field?.options?.find((candidate) => (
+      getQuestionOptionValue(candidate) === segment.optionValue ||
+      (typeof candidate !== "string" && candidate.label === segment.optionValue)
+    ));
+    return {
+      kind: "conditional",
+      fieldKey,
+      optionValue: option ? getQuestionOptionValue(option) : segment.optionValue,
+      segments: mapRepeatableSegments(segment.segments, groupSchema),
+    };
+  });
+  const mapRepeatableOutputText = (
+    output: PracticeDocumentationVariantOutputTextInput,
+    groupSchema: RepeatableGroupFieldDef[],
+  ) => ({
+    ...(output.outputMode ? { outputMode: output.outputMode } : {}),
+    ...(output.documentationText !== undefined ? { documentationText: output.documentationText } : {}),
+    ...(output.documentationSegments
+      ? { documentationSegments: mapRepeatableSegments(output.documentationSegments, groupSchema) }
+      : {}),
+  });
 
   return Object.fromEntries(Object.entries(definition.outputVariants).map(([variantId, variant]) => [
     variantId,
@@ -983,6 +1374,42 @@ function freezeDocumentationOutputVariants(
             optionValueForField(fieldId, optionValue), mapOutputText(output),
           ])),
         ])),
+      } : {}),
+      ...(variant.repeatableGroups ? {
+        repeatableGroups: Object.fromEntries(Object.entries(variant.repeatableGroups).map(([groupId, group]) => {
+          const question = groupId === "__primary"
+            ? definition.questions.find((item) => item.type === "repeatable_group")
+            : definition.questions.find((item) => item.id === groupId && item.type === "repeatable_group");
+          const resolvedGroupId = question?.id ?? groupId;
+          const groupSchema = question?.groupSchema ?? [];
+          const resolveFieldKey = (fieldId: string) => {
+            const newFieldMatch = /^__new_(\d+)$/.exec(fieldId);
+            return (newFieldMatch
+              ? groupSchema[Number(newFieldMatch[1])]
+              : groupSchema.find((field) => field.key === fieldId))?.key ?? fieldId;
+          };
+          return [resolvedGroupId, {
+            ...(group.itemType ? { itemType: group.itemType } : {}),
+            ...(group.fieldTexts ? {
+              fieldTexts: Object.fromEntries(Object.entries(group.fieldTexts).map(([fieldId, output]) => [
+                resolveFieldKey(fieldId), mapRepeatableOutputText(output, groupSchema),
+              ])),
+            } : {}),
+            ...(group.optionTexts ? {
+              optionTexts: Object.fromEntries(Object.entries(group.optionTexts).map(([fieldId, options]) => {
+                const fieldKey = resolveFieldKey(fieldId);
+                const field = groupSchema.find((candidate) => candidate.key === fieldKey);
+                return [fieldKey, Object.fromEntries(Object.entries(options).map(([optionValue, output]) => {
+                  const option = field?.options?.find((candidate) => (
+                    getQuestionOptionValue(candidate) === optionValue ||
+                    (typeof candidate !== "string" && candidate.label === optionValue)
+                  ));
+                  return [option ? getQuestionOptionValue(option) : optionValue, mapRepeatableOutputText(output, groupSchema)];
+                }))];
+              })),
+            } : {}),
+          }];
+        })),
       } : {}),
     },
   ]));

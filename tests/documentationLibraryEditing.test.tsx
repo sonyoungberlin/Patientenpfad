@@ -389,6 +389,127 @@ describe("Dokumentationsbibliothek Inline-Bearbeitung", () => {
     await act(async () => root.unmount());
   });
 
+  it("bearbeitet und lädt variantenspezifische Ausgaben für wiederholbare Felder", async () => {
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+    global.fetch = fetchMock;
+    const definition = buildPracticeDocumentationBlockDefinition({
+      title: "Arbeitsschritte",
+      blockType: "repeatable",
+      additionalFields: [{ id: "step", label: "Schritt", type: "text" }],
+    });
+    const container = createContainer();
+    const root = createRoot(container);
+    const renderLibrary = (currentDefinition: PracticeDocumentationBlockDefinition) => (
+      <DocumentationLibraryClient initialBlocks={[{
+        id: currentDefinition.block.id,
+        title: currentDefinition.block.label,
+        definition: currentDefinition,
+        isActive: true,
+      }]} />
+    );
+    await act(async () => root.render(renderLibrary(definition)));
+    await clickEdit(container, "Bearbeiten");
+    const outputVariants = Array.from(container.querySelectorAll("summary"))
+      .find((summary) => summary.textContent === "Ausgabevarianten (optional)");
+    await act(async () => outputVariants?.click());
+    const facharztSection = container.querySelector<HTMLElement>('[data-output-variant="facharztbrief"]')!;
+    const variantCheckbox = facharztSection.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    await act(async () => variantCheckbox.click());
+
+    const status = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Ausgabe für Detailfeld: Schritt Ausgabestatus"]',
+    )!;
+    const setSelectValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
+    await act(async () => {
+      setSelectValue?.call(status, "text");
+      status.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const fieldOutput = Array.from(container.querySelectorAll<HTMLLabelElement>("label"))
+      .find((label) => label.textContent?.includes("Ausgabe für Detailfeld: Schritt") && label.querySelector("textarea"))
+      ?.querySelector<HTMLTextAreaElement>("textarea");
+    expect(fieldOutput).not.toBeNull();
+    await act(async () => {
+      const setTextareaValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setTextareaValue?.call(fieldOutput, "Nächster Schritt");
+      fieldOutput!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Speichern")?.click();
+      await Promise.resolve();
+    });
+
+    const savedInput = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(savedInput.outputVariants.facharztbrief.repeatableGroups.__primary.fieldTexts.step)
+      .toMatchObject({ outputMode: "text", documentationText: "Nächster Schritt" });
+    const reopened = parsePracticeDocumentationBlockDefinition({
+      ...definition,
+      outputVariants: savedInput.outputVariants,
+    });
+    await act(async () => root.render(renderLibrary(reopened)));
+    await clickEdit(container, "Bearbeiten");
+    const reopenedOutputVariants = Array.from(container.querySelectorAll("summary"))
+      .find((summary) => summary.textContent === "Ausgabevarianten (optional)");
+    await act(async () => reopenedOutputVariants?.click());
+    expect(container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Ausgabe für Detailfeld: Schritt Ausgabestatus"]',
+    )?.value).toBe("text");
+    const reopenedOutput = Array.from(container.querySelectorAll<HTMLLabelElement>("label"))
+      .find((label) => label.textContent?.includes("Ausgabe für Detailfeld: Schritt") && label.querySelector("textarea"))
+      ?.querySelector<HTMLTextAreaElement>("textarea");
+    expect(reopenedOutput?.value).toBe("Nächster Schritt");
+
+    await act(async () => root.unmount());
+  });
+
+  it("verhindert das Löschen eines referenzierten Wiederholungsfelds im Editor", async () => {
+    const definition = buildPracticeDocumentationBlockDefinition({
+      title: "Arbeitsschritte",
+      blockType: "repeatable",
+      additionalFields: [
+        {
+          id: "status",
+          label: "Status",
+          type: "select",
+          options: [{ value: "open", label: "Offen" }],
+        },
+        {
+          id: "detail",
+          label: "Detail",
+          type: "text",
+          showForFieldId: "status",
+          showForOptionValues: ["open"],
+        },
+      ],
+      outputVariants: {
+        patientenbrief: {
+          repeatableGroups: {
+            __primary: { fieldTexts: { status: { documentationText: "Status dokumentiert" } } },
+          },
+        },
+      },
+    });
+    const container = createContainer();
+    const root = createRoot(container);
+    await act(async () => root.render(<DocumentationLibraryClient initialBlocks={[{
+      id: definition.block.id,
+      title: definition.block.label,
+      definition,
+      isActive: true,
+    }]} />));
+    await clickEdit(container, "Bearbeiten");
+
+    const removeButtons = Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
+      .filter((button) => button.textContent === "Zusatzangabe entfernen");
+    await act(async () => removeButtons[0]?.click());
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("verweist");
+    expect(Array.from(container.querySelectorAll("label"))
+      .filter((label) => label.textContent?.startsWith("Feldbezeichnung"))).toHaveLength(2);
+    expect(container.textContent).toContain("Status");
+    expect(container.textContent).toContain("Detail");
+    await act(async () => root.unmount());
+  });
+
   it("löscht einen Baustein erst nach Bestätigung", async () => {
     window.confirm = jest.fn().mockReturnValue(true);
     global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) }) as jest.Mock;

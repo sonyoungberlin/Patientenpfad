@@ -11,7 +11,7 @@
  */
 
 import { QUESTION_CATALOG } from "./blockCatalog";
-import type { QuestionDefinition } from "./blockCatalog";
+import type { QuestionDefinition, RepeatableGroupFieldDef } from "./blockCatalog";
 import type { DocumentationSegment, QuestionOptionDefinition } from "./blockCatalog";
 import type { DerivedValues } from "./derivedValues";
 import type { QuestionnaireAttentionHint } from "./attentionHints";
@@ -273,13 +273,23 @@ export function resolveRepeatableFieldDocumentation(
   entry: Record<string, unknown>,
   fields: NonNullable<QuestionDefinition["groupSchema"]> = [field],
 ): string | undefined {
+  if (!isRepeatableGroupFieldVisible(field.key, entry, fields)) return undefined;
+  let hasMissingAnswer = false;
   const resolve = (segments: NonNullable<typeof field.documentationSegments>): string => segments.map((segment) => {
     if (segment.kind === "text") return segment.text;
     if (segment.kind === "conditional") {
+      if (!isRepeatableGroupFieldVisible(segment.fieldKey, entry, fields)) return "";
       return entry[segment.fieldKey] === segment.optionValue ? resolve(segment.segments) : "";
     }
+    if (!isRepeatableGroupFieldVisible(segment.fieldKey, entry, fields)) {
+      hasMissingAnswer = true;
+      return "";
+    }
     const value = entry[segment.fieldKey];
-    if (typeof value !== "string") return "";
+    if (typeof value !== "string" || !value.trim()) {
+      hasMissingAnswer = true;
+      return "";
+    }
     const referencedField = fields.find((candidate) => candidate.key === segment.fieldKey) ?? field;
     const trimmedValue = value.trim();
     if (referencedField.type === "select") {
@@ -297,9 +307,67 @@ export function resolveRepeatableFieldDocumentation(
   }).join("");
   if (field.documentationSegments) {
     const text = resolve(field.documentationSegments);
-    return text || undefined;
+    return text && !hasMissingAnswer ? text : undefined;
   }
   return field.documentationText || undefined;
+}
+
+export function isRepeatableGroupFieldVisible(
+  fieldKey: string,
+  entry: Record<string, unknown>,
+  fields: RepeatableGroupFieldDef[],
+): boolean {
+  const fieldsByKey = new Map(fields.map((field) => [field.key, field]));
+  const visibilityCache = new Map<string, boolean>();
+  const resolveVisibility = (key: string, resolving: Set<string>): boolean => {
+    const cached = visibilityCache.get(key);
+    if (cached !== undefined) return cached;
+    const field = fieldsByKey.get(key);
+    if (!field || resolving.has(key)) return false;
+    if (!field.conditionalOn) {
+      visibilityCache.set(key, true);
+      return true;
+    }
+    const nextResolving = new Set(resolving).add(key);
+    if (!resolveVisibility(field.conditionalOn, nextResolving)) {
+      visibilityCache.set(key, false);
+      return false;
+    }
+    const controllingField = fieldsByKey.get(field.conditionalOn);
+    const raw = entry[field.conditionalOn];
+    if (!controllingField || typeof raw !== "string") {
+      visibilityCache.set(key, false);
+      return false;
+    }
+    const selected = controllingField.type === "multi_select"
+      ? parseMultiSelectValue(raw, controllingField.options ?? [])
+      : [raw];
+    const conditions = field.conditionalValues ??
+      (field.conditionalValue !== undefined ? [field.conditionalValue] : []);
+    const visible = conditions.some((condition) => selected.includes(condition));
+    visibilityCache.set(key, visible);
+    return visible;
+  };
+  return resolveVisibility(fieldKey, new Set());
+}
+
+export function formatRepeatableGroupFieldValue(
+  field: RepeatableGroupFieldDef,
+  rawValue: unknown,
+): string | undefined {
+  if (typeof rawValue !== "string" || rawValue.trim() === "") return undefined;
+  const value = rawValue.trim();
+  if (field.type === "yes_no") return formatYesNoValue(value);
+  if (field.type === "select") return resolveRepeatableQuestionOptionLabel({ options: field.options }, value);
+  if (field.type === "multi_select") {
+    return parseMultiSelectValue(value, field.options ?? [])
+      .map((selected) => resolveRepeatableQuestionOptionLabel({ options: field.options }, selected))
+      .join(", ");
+  }
+  if (field.type === "date" || field.type === "month") {
+    return formatDocumentationSegmentAnswer({ type: field.type }, value);
+  }
+  return field.type === "checkbox" && value === "ja" ? "Ja" : value;
 }
 
 export type RepGroupEntry = {
