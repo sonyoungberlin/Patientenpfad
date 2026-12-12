@@ -117,6 +117,32 @@ export default function QuestionnaireDetailsDisclosure({ sessionId }: Props) {
             </section>
           )}
           {detail.isInternalDocumentation ? <>
+            {detail.medicalRecordSummary && <section
+              data-q-medical-record-summary={sessionId}
+              style={{ display: "grid", gap: "0.4rem", marginBottom: "0.75rem" }}
+            >
+              <strong>Krankenblatt-Kurzfassung</strong>
+              {detail.medicalRecordSummary.status === "text" && detail.medicalRecordSummary.text.trim()
+                ? <>
+                    <pre
+                      data-q-medical-record-text={sessionId}
+                      style={{ whiteSpace: "pre-wrap", font: "inherit", margin: 0 }}
+                    >
+                      {detail.medicalRecordSummary.text}
+                    </pre>
+                    <MedicalRecordNoteCopyButton
+                      sessionId={`${sessionId}-krankenblatt`}
+                      noteText={detail.medicalRecordSummary.text}
+                    />
+                  </>
+                : <p data-q-medical-record-empty={sessionId} style={{ margin: 0 }}>
+                    {detail.medicalRecordSummary.status === "unconfigured"
+                      ? "Für diese Vorlage ist keine Krankenblatt-Kurzfassung konfiguriert."
+                      : detail.medicalRecordSummary.status === "none"
+                        ? "Die Krankenblatt-Kurzfassung ist für diese Antwort bewusst nicht relevant."
+                        : "Für diese Antworten ist keine Krankenblatt-Kurzfassung verfügbar."}
+                  </p>}
+            </section>}
             <section data-q-full-documentation={sessionId} style={{ display: "grid", gap: "0.4rem", marginBottom: "0.75rem" }}>
               <strong>Vollständige Dokumentation</strong>
               <pre data-q-full-documentation-text style={{ whiteSpace: "pre-wrap", font: "inherit", margin: 0 }}>
@@ -128,6 +154,17 @@ export default function QuestionnaireDetailsDisclosure({ sessionId }: Props) {
                 label="Vollständige Dokumentation kopieren"
               />
             </section>
+            {detail.unavailableOutputVariants?.length ? (
+              <p
+                className="text-muted text-small"
+                data-q-unavailable-output-variants={sessionId}
+                style={{ margin: "0 0 0.75rem" }}
+              >
+                {detail.unavailableOutputVariants.map(({ label }) =>
+                  `${label}: kein Ausgabetext vorhanden; es wurde keine XML-Datei erstellt.`,
+                ).join(" ")}
+              </p>
+            ) : null}
             {detail.outputVariants?.length ? (
               <InternalDocumentationOutputSelector
                 outputs={detail.outputVariants}

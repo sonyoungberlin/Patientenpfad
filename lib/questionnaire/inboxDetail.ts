@@ -59,6 +59,7 @@ export type QuestionnaireInboxDetail = {
     noteText: string;
     semanticDocument: SemanticDocument;
   }>;
+  unavailableOutputVariants?: Array<{ id: string; label: string }>;
 };
 
 function buildVisibleQuestionIds(
@@ -182,6 +183,15 @@ export function buildQuestionnaireInboxDetail(
       if (!output?.projection.noteText.trim()) return [];
       return [{ id, label: output.variant.label, ...output.projection }];
     });
+  const availableOutputVariantIds = new Set(outputVariants.map(({ id }) => id));
+  const unavailableOutputVariants = outputVariantIds
+    .filter((id) =>
+      (id === "facharztbrief" || id === "patientenbrief") &&
+      !availableOutputVariantIds.has(id))
+    .flatMap((id) => {
+      const variant = PRACTICE_DOCUMENTATION_OUTPUT_VARIANTS.find((candidate) => candidate.id === id);
+      return variant ? [{ id, label: variant.label }] : [];
+    });
 
   return {
     questions,
@@ -201,6 +211,7 @@ export function buildQuestionnaireInboxDetail(
     isInternalDocumentation: session.session_kind === "internal_documentation",
     ...(medicalRecordSummary ? { medicalRecordSummary } : {}),
     ...(outputVariants.length > 0 ? { outputVariants } : {}),
+    ...(unavailableOutputVariants.length > 0 ? { unavailableOutputVariants } : {}),
     xmlFilename: session.session_kind === "internal_documentation" && (isNewBlockBased || internalWorkflow)
       ? buildQuestionnaireExportFilename(
           {

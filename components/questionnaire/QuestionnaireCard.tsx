@@ -177,24 +177,23 @@ export default function QuestionnaireCard({
 
       {/* PDF download + Krankenblatt-Text */}
       {exportFinal && patientReference == null && (
-        <>
-          <a
-            href={`/api/questionnaire/${id}/pdf`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn-secondary text-small"
-            data-q-pdf={id}
-            data-q-pdf-downloaded={pdfDownloadedAt ? "true" : "false"}
-            style={{ display: "inline-block", marginTop: "0.25rem" }}
-          >
-            {isInternalDocumentation
-              ? pdfDownloadedAt
-                ? "Vollständige Dokumentation als PDF erneut herunterladen"
-                : "Vollständige Dokumentation als PDF herunterladen"
-              : pdfDownloadedAt ? "PDF erneut herunterladen" : "PDF herunterladen"}
-          </a>
-          {sessionKind === "internal_documentation" && (
-            <>
+        isInternalDocumentation ? (
+          <details data-q-advanced-exports={id}>
+            <summary style={{ cursor: "pointer" }}>Erweiterte Exporte</summary>
+            <div style={{ display: "grid", gap: "0.4rem", marginTop: "0.4rem" }}>
+              <a
+                href={`/api/questionnaire/${id}/pdf`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-secondary text-small"
+                data-q-pdf={id}
+                data-q-pdf-downloaded={pdfDownloadedAt ? "true" : "false"}
+                style={{ display: "inline-block", marginTop: "0.25rem" }}
+              >
+                {pdfDownloadedAt
+                  ? "Vollständige Dokumentation als PDF erneut herunterladen"
+                  : "Vollständige Dokumentation als PDF herunterladen"}
+              </a>
               <a
                 href={`/api/questionnaire/${id}/xml`}
                 target="_blank"
@@ -215,8 +214,30 @@ export default function QuestionnaireCard({
               >
                 Standard-GDT-Systemvermerk herunterladen
               </a>
-            </>
-          )}
+              {pdfDownloadedAt && (
+                <div
+                  className="text-small"
+                  data-q-pdf-status={id}
+                  style={{ color: "var(--muted-fg, #475569)" }}
+                >
+                  ✓ PDF heruntergeladen
+                </div>
+              )}
+            </div>
+          </details>
+        ) : (
+          <>
+            <a
+              href={`/api/questionnaire/${id}/pdf`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-secondary text-small"
+              data-q-pdf={id}
+              data-q-pdf-downloaded={pdfDownloadedAt ? "true" : "false"}
+              style={{ display: "inline-block", marginTop: "0.25rem" }}
+            >
+              {pdfDownloadedAt ? "PDF erneut herunterladen" : "PDF herunterladen"}
+            </a>
           {pdfDownloadedAt && (
             <div
               className="text-small"
@@ -226,7 +247,8 @@ export default function QuestionnaireCard({
               ✓ PDF heruntergeladen
             </div>
           )}
-        </>
+          </>
+        )
       )}
 
       {canAssignWebsitePatient && (

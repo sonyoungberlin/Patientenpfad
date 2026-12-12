@@ -42,33 +42,38 @@ export default function InternalDocumentationOutputSelector({
           noteText={selected.noteText}
           label={`${selected.label}-Text kopieren`}
         />
-        <AppTextXmlDownloadButton
-          noteText={selected.noteText}
-          filename={filename.replace(/\.xml$/i, `-${selected.id}.xml`)}
-          label={`${selected.label} als XML v1 herunterladen`}
-          sessionId={`${sessionId}-${selected.id}`}
-        />
-        <a
-          href={`/api/questionnaire/${sessionId}/xml?outputVariantId=${selected.id}`}
-          className="btn-secondary text-small"
-          data-q-download-xml-v2={`${sessionId}-${selected.id}`}
-        >
-          {selected.label} als XML v2 herunterladen
-        </a>
-        <a
-          href={`/api/questionnaire/${sessionId}/pdf?outputVariantId=${selected.id}`}
-          className="btn-secondary text-small"
-          data-q-pdf-variant={`${sessionId}-${selected.id}`}
-        >
-          {selected.label} als PDF herunterladen
-        </a>
-        <a
-          href={`/api/questionnaire/${sessionId}/gdt?outputVariantId=${selected.id}`}
-          className="btn-secondary text-small"
-          data-q-gdt-variant={`${sessionId}-${selected.id}`}
-        >
-          {selected.label} als GDT herunterladen
-        </a>
+        <details data-q-advanced-variant-exports={selected.id}>
+          <summary style={{ cursor: "pointer" }}>Erweiterte Exporte</summary>
+          <div style={{ display: "grid", gap: "0.4rem", marginTop: "0.4rem" }}>
+            <AppTextXmlDownloadButton
+              noteText={selected.noteText}
+              filename={filename.replace(/\.xml$/i, `-${selected.id}.xml`)}
+              label={`${selected.label} als XML v1 herunterladen`}
+              sessionId={`${sessionId}-${selected.id}`}
+            />
+            <a
+              href={`/api/questionnaire/${sessionId}/xml?outputVariantId=${selected.id}`}
+              className="btn-secondary text-small"
+              data-q-download-xml-v2={`${sessionId}-${selected.id}`}
+            >
+              {selected.label} als XML v2 herunterladen
+            </a>
+            <a
+              href={`/api/questionnaire/${sessionId}/pdf?outputVariantId=${selected.id}`}
+              className="btn-secondary text-small"
+              data-q-pdf-variant={`${sessionId}-${selected.id}`}
+            >
+              {selected.label} als PDF herunterladen
+            </a>
+            <a
+              href={`/api/questionnaire/${sessionId}/gdt?outputVariantId=${selected.id}`}
+              className="btn-secondary text-small"
+              data-q-gdt-variant={`${sessionId}-${selected.id}`}
+            >
+              {selected.label} als GDT herunterladen
+            </a>
+          </div>
+        </details>
       </>}
     </section>
   );

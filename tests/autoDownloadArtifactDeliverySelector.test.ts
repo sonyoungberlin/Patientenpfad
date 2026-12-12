@@ -1,5 +1,8 @@
 jest.mock("@/lib/prisma", () => ({
   prisma: {
+    questionnaireArtifactDelivery: {
+      findMany: jest.fn(),
+    },
     patientQuestionnaireSession: {
       findFirst: jest.fn(),
       findMany: jest.fn(),
@@ -14,6 +17,10 @@ jest.mock("@/lib/questionnaire/internalDocumentationArtifacts", () => ({
   buildInternalDocumentationPdfArtifact: jest.fn(),
   buildInternalDocumentationXmlArtifact: jest.fn(),
   buildInternalDocumentationGdtArtifact: jest.fn(),
+  resolveInternalDocumentationLetterOutputs: jest.fn(() => ({
+    activatedVariantIds: [],
+    outputs: [],
+  })),
 }));
 jest.mock("@/lib/questionnaire/questionnaireExportService", () => ({
   resolveQuestionnairePdfOptions: jest.fn(() => ({ title: "Fragebogen" })),
@@ -26,6 +33,7 @@ import {
   buildInternalDocumentationGdtArtifact,
   buildInternalDocumentationPdfArtifact,
   buildInternalDocumentationXmlArtifact,
+  resolveInternalDocumentationLetterOutputs,
 } from "@/lib/questionnaire/internalDocumentationArtifacts";
 import { resolveQuestionnaireGdtExport } from "@/lib/questionnaire/questionnaireExportService";
 import { selectNextAutoDownloadArtifactForDelivery } from "@/lib/questionnaire/autoDownloadArtifactSelector";
@@ -36,11 +44,15 @@ const sessions = prisma.patientQuestionnaireSession as unknown as {
   findMany: jest.Mock;
   updateMany: jest.Mock;
 };
+const deliveries = prisma.questionnaireArtifactDelivery as unknown as {
+  findMany: jest.Mock;
+};
 const buildPdf = buildQuestionnairePdfBytes as jest.Mock;
 const buildInternalPdf = buildInternalDocumentationPdfArtifact as jest.Mock;
 const buildInternalXml = buildInternalDocumentationXmlArtifact as jest.Mock;
 const buildInternalGdt = buildInternalDocumentationGdtArtifact as jest.Mock;
 const resolveGdt = resolveQuestionnaireGdtExport as jest.Mock;
+const resolveLetterOutputs = resolveInternalDocumentationLetterOutputs as jest.Mock;
 
 const PATIENT_SESSION = {
   id: "patient-1",
@@ -83,11 +95,17 @@ beforeEach(() => {
   sessions.findFirst.mockReset().mockResolvedValue(null);
   sessions.findMany.mockReset().mockResolvedValue([]);
   sessions.updateMany.mockReset();
+  sessions.updateMany.mockResolvedValue({ count: 1 });
+  deliveries.findMany.mockReset().mockResolvedValue([]);
   buildPdf.mockReset().mockResolvedValue(artifact("pdf"));
   buildInternalPdf.mockReset().mockResolvedValue(artifact("pdf"));
   buildInternalXml.mockReset().mockReturnValue(artifact("xml"));
   buildInternalGdt.mockReset().mockReturnValue(artifact("gdt"));
   resolveGdt.mockReset().mockReturnValue(null);
+  resolveLetterOutputs.mockReset().mockReturnValue({
+    activatedVariantIds: [],
+    outputs: [],
+  });
 });
 
 it("verwendet für interne Dokumentation dieselbe Reihenfolge PDF, XML, GDT", async () => {
@@ -146,6 +164,112 @@ it("überspringt Legacy-GDT, bietet aber PDF und XML an", async () => {
   expect(await selectNextAutoDownloadArtifactForDelivery({ practiceId: "practice-1", accept })).not.toBeNull();
   expect(await selectNextAutoDownloadArtifactForDelivery({ practiceId: "practice-1", accept })).toBeNull();
   expect(accepted).toEqual(["PDF", "XML"]);
+});
+
+it("liefert aktivierte Briefvarianten einzeln und unterdrückt die Standard-XML", async () => {
+  const session = {
+    ...INTERNAL_SESSION,
+    frozen_blocks: {
+      schemaVersion: 2,
+      metadata: { outputVariantIds: ["patientenbrief", "facharztbrief"] },
+      blocks: [],
+    },
+    auto_pdf_download_claimed_at: new Date(),
+    gdt_download_claimed_at: new Date(),
+  };
+  resolveLetterOutputs.mockReturnValue({
+    activatedVariantIds: ["patientenbrief", "facharztbrief"],
+    outputs: [
+      { id: "patientenbrief", noteText: "Patienteninhalt" },
+      { id: "facharztbrief", noteText: "Facharztinhalt" },
+    ],
+  });
+  buildInternalXml.mockImplementation((_session, outputVariantId) => ({
+    ...artifact("xml"),
+    filename: `bericht-${outputVariantId}.xml`,
+  }));
+  sessions.findMany
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([session])
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([session])
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([session]);
+  deliveries.findMany
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([{ artifact_type: "XML_PATIENTENBRIEF" }])
+    .mockResolvedValueOnce([
+      { artifact_type: "XML_PATIENTENBRIEF" },
+      { artifact_type: "XML_FACHARZTBRIEF" },
+    ])
+    .mockResolvedValueOnce([
+      { artifact_type: "XML_PATIENTENBRIEF" },
+      { artifact_type: "XML_FACHARZTBRIEF" },
+    ]);
+  const accepted: Array<{ outputVariantId?: string; filename: string }> = [];
+  const accept = jest.fn(async (candidate) => {
+    accepted.push({
+      outputVariantId: candidate.outputVariantId,
+      filename: candidate.artifact.filename,
+    });
+    return true;
+  });
+
+  await expect(selectNextAutoDownloadArtifactForDelivery({ practiceId: "practice-1", accept }))
+    .resolves.toEqual(expect.objectContaining({
+      artifactType: "XML",
+      outputVariantId: "patientenbrief",
+    }));
+  await expect(selectNextAutoDownloadArtifactForDelivery({ practiceId: "practice-1", accept }))
+    .resolves.toEqual(expect.objectContaining({
+      artifactType: "XML",
+      outputVariantId: "facharztbrief",
+    }));
+  await expect(selectNextAutoDownloadArtifactForDelivery({ practiceId: "practice-1", accept }))
+    .resolves.toBeNull();
+
+  expect(accepted).toEqual([
+    { outputVariantId: "patientenbrief", filename: "bericht-patientenbrief.xml" },
+    { outputVariantId: "facharztbrief", filename: "bericht-facharztbrief.xml" },
+  ]);
+  expect(buildInternalXml).toHaveBeenCalledTimes(2);
+  expect(sessions.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+    data: { auto_xml_download_claimed_at: expect.any(Date) },
+  }));
+});
+
+it("markiert leere aktivierte Briefvarianten als erledigt, ohne Standard-XML zu erzeugen", async () => {
+  const session = {
+    ...INTERNAL_SESSION,
+    frozen_blocks: {
+      schemaVersion: 2,
+      metadata: { outputVariantIds: ["patientenbrief"] },
+      blocks: [],
+    },
+    auto_pdf_download_claimed_at: new Date(),
+    gdt_download_claimed_at: new Date(),
+  };
+  resolveLetterOutputs.mockReturnValue({
+    activatedVariantIds: ["patientenbrief"],
+    outputs: [],
+  });
+  sessions.findMany
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([session]);
+
+  const result = await selectNextAutoDownloadArtifactForDelivery({
+    practiceId: "practice-1",
+    accept: jest.fn().mockResolvedValue(true),
+  });
+
+  expect(result).toBeNull();
+  expect(buildInternalXml).not.toHaveBeenCalled();
+  const claim = sessions.updateMany.mock.calls[0][0];
+  expect(claim.where.AND).toContainEqual(expect.objectContaining({
+    id: "internal-1",
+    auto_xml_download_claimed_at: null,
+  }));
+  expect(claim.data).toEqual({ auto_xml_download_claimed_at: expect.any(Date) });
 });
 
 it("bietet Patientenfragebögen ausschließlich als PDF und danach GDT an", async () => {

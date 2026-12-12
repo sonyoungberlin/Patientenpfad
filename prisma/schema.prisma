@@ -360,6 +360,8 @@ enum InquirySessionStatus {
 enum QuestionnaireArtifactType {
   PDF
   XML
+  XML_PATIENTENBRIEF
+  XML_FACHARZTBRIEF
   GDT
 }
 
@@ -609,7 +611,7 @@ model PracticeAutoDownloadDevice {
 model QuestionnaireArtifactDelivery {
   id                 String                    @id @default(cuid())
   session_id         String
-  session            PatientQuestionnaireSession @relation(fields: [session_id], references: [id], onDelete: Restrict)
+  session            PatientQuestionnaireSession @relation(fields: [session_id], references: [id], onDelete: Cascade)
   artifact_type      QuestionnaireArtifactType
   device_id          String?
   device             PracticeAutoDownloadDevice? @relation(fields: [device_id], references: [id], onDelete: Restrict)

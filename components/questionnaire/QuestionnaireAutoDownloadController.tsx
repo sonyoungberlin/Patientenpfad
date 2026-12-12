@@ -120,11 +120,11 @@ export default function QuestionnaireAutoDownloadController({
   if (!active) return null;
   return (
     <div className="text-small" style={{ marginBottom: "1rem" }}>
-      <span>Automatischer PDF-Download aktiv</span>
+      <span>Automatischer Download aktiv</span>
       {error && (
         <p role="alert" style={{ color: "var(--danger-fg, #b91c1c)" }}>
-          Automatischer Download fehlgeschlagen. PDF kann weiterhin manuell
-          heruntergeladen werden.
+          Automatischer Download fehlgeschlagen. Dokumente können weiterhin
+          manuell exportiert werden.
         </p>
       )}
     </div>

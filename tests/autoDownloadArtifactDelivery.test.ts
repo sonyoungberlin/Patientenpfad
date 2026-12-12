@@ -10,15 +10,23 @@ import {
   hashAutoDownloadDeviceSecret,
 } from "@/lib/autoDownloadDevices/credentials";
 import { QUESTIONNAIRE_EXPORT_FINALITY_FILTER } from "@/lib/questionnaire/exportFinality";
+import { claimInternalDocumentationVariantXml } from "@/lib/questionnaire/internalDocumentationXmlClaim";
 
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     questionnaireArtifactDelivery: {
       upsert: jest.fn(),
       updateMany: jest.fn(),
+      findMany: jest.fn(),
     },
     $transaction: jest.fn(),
   },
+}));
+jest.mock("@/lib/questionnaire/internalDocumentationArtifacts", () => ({
+  resolveInternalDocumentationLetterOutputs: jest.fn(() => ({
+    activatedVariantIds: ["patientenbrief", "facharztbrief"],
+    outputs: [{ id: "patientenbrief" }, { id: "facharztbrief" }],
+  })),
 }));
 
 import { prisma } from "@/lib/prisma";
@@ -104,6 +112,31 @@ describe("Auto-Download-Leases", () => {
       data: expect.objectContaining({ attempt_count: { increment: 1 } }),
     }));
   });
+
+  it("legt Briefvarianten unter getrennten Artefakttypen mit dem bisherigen Schlüssel an", async () => {
+    const variantCandidate = {
+      ...candidate,
+      artifactType: "XML" as const,
+      outputVariantId: "patientenbrief" as const,
+    };
+
+    await acquireAutoDownloadArtifactLease(variantCandidate, device);
+
+    expect(deliveryDb.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        session_id_artifact_type: {
+          session_id: "session-1",
+          artifact_type: QuestionnaireArtifactType.XML_PATIENTENBRIEF,
+        },
+      },
+      create: {
+        session_id: "session-1",
+        artifact_type: QuestionnaireArtifactType.XML_PATIENTENBRIEF,
+      },
+    }));
+    expect(deliveryDb.updateMany.mock.calls[0][0].where.session.is)
+      .toHaveProperty("auto_xml_download_claimed_at", null);
+  });
 });
 
 describe("Auto-Download-ACK", () => {
@@ -119,13 +152,29 @@ describe("Auto-Download-ACK", () => {
       lease_token_hash: hashAutoDownloadDeviceSecret(leaseToken),
       lease_expires_at: new Date(now.getTime() + 60_000),
       acknowledged_at: null,
-      session: { owner_practice_id: "practice-1" },
+      session: {
+        id: "session-1",
+        owner_practice_id: "practice-1",
+        patient_reference: null,
+        submitted_at: new Date("2026-09-13T10:00:00.000Z"),
+        submitted_by: "practice",
+        selected_block_ids: [],
+        deduplicated_questions: [],
+        frozen_blocks: null,
+        answers: {},
+        source: "practice_direct",
+        session_kind: "internal_documentation",
+        internal_workflow_id: null,
+        practice_form: null,
+      },
       ...overrides,
     };
     const tx = {
       questionnaireArtifactDelivery: {
+        upsert: jest.fn().mockResolvedValue({ id: "delivery-1" }),
         findUnique: jest.fn().mockResolvedValue(delivery),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findMany: jest.fn().mockResolvedValue([]),
       },
       patientQuestionnaireSession: {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -196,6 +245,69 @@ describe("Auto-Download-ACK", () => {
       .resolves.toEqual({ ok: false, reason: "expired_lease" });
   });
 
+  it("claimt Browser-Varianten getrennt und schließt erst nach der letzten Variante ab", async () => {
+    const first = transactionDb();
+    first.questionnaireArtifactDelivery.findMany.mockResolvedValue([
+      { artifact_type: QuestionnaireArtifactType.XML_PATIENTENBRIEF },
+    ]);
+
+    await expect(claimInternalDocumentationVariantXml(
+      "session-1",
+      "patientenbrief",
+      ["patientenbrief", "facharztbrief"],
+      "practice-1",
+      now,
+    )).resolves.toBe(true);
+
+    expect(first.questionnaireArtifactDelivery.upsert).toHaveBeenCalledWith({
+      where: {
+        session_id_artifact_type: {
+          session_id: "session-1",
+          artifact_type: QuestionnaireArtifactType.XML_PATIENTENBRIEF,
+        },
+      },
+      create: {
+        session_id: "session-1",
+        artifact_type: QuestionnaireArtifactType.XML_PATIENTENBRIEF,
+      },
+      update: {},
+      select: { id: true },
+    });
+    expect(first.questionnaireArtifactDelivery.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        session_id_artifact_type: {
+          session_id: "session-1",
+          artifact_type: QuestionnaireArtifactType.XML_FACHARZTBRIEF,
+        },
+      },
+    }));
+    expect(first.patientQuestionnaireSession.updateMany).not.toHaveBeenCalled();
+
+    const second = transactionDb();
+    second.questionnaireArtifactDelivery.findMany.mockResolvedValue([
+      { artifact_type: QuestionnaireArtifactType.XML_PATIENTENBRIEF },
+      { artifact_type: QuestionnaireArtifactType.XML_FACHARZTBRIEF },
+    ]);
+    await expect(claimInternalDocumentationVariantXml(
+      "session-1",
+      "facharztbrief",
+      ["patientenbrief", "facharztbrief"],
+      "practice-1",
+      now,
+    )).resolves.toBe(true);
+    expect(second.patientQuestionnaireSession.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "session-1",
+        owner_practice_id: "practice-1",
+        status: "completed",
+        deleted_at: null,
+        session_kind: "internal_documentation",
+        auto_xml_download_claimed_at: null,
+      },
+      data: { auto_xml_download_claimed_at: now },
+    });
+  });
+
   it("wirft innerhalb derselben Transaktion, wenn der Session-Claim scheitert", async () => {
     const tx = transactionDb();
     tx.patientQuestionnaireSession.updateMany.mockResolvedValue({ count: 0 });
@@ -229,6 +341,39 @@ describe("Auto-Download-ACK", () => {
         auto_pdf_download_claimed_at: { not: null },
       },
       select: { id: true },
+    });
+  });
+
+  it("setzt den gemeinsamen XML-Claim erst nach ACK aller erzeugbaren Varianten", async () => {
+    const first = transactionDb({
+      artifact_type: QuestionnaireArtifactType.XML_PATIENTENBRIEF,
+    });
+    first.questionnaireArtifactDelivery.findMany.mockResolvedValue([
+      { artifact_type: QuestionnaireArtifactType.XML_PATIENTENBRIEF },
+    ]);
+
+    await acknowledgeAutoDownloadDelivery("delivery-1", leaseToken, device, now);
+    expect(first.patientQuestionnaireSession.updateMany).not.toHaveBeenCalled();
+
+    const second = transactionDb({
+      artifact_type: QuestionnaireArtifactType.XML_FACHARZTBRIEF,
+    });
+    second.questionnaireArtifactDelivery.findMany.mockResolvedValue([
+      { artifact_type: QuestionnaireArtifactType.XML_PATIENTENBRIEF },
+      { artifact_type: QuestionnaireArtifactType.XML_FACHARZTBRIEF },
+    ]);
+
+    await acknowledgeAutoDownloadDelivery("delivery-1", leaseToken, device, now);
+    expect(second.patientQuestionnaireSession.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "session-1",
+        owner_practice_id: "practice-1",
+        status: "completed",
+        deleted_at: null,
+        session_kind: "internal_documentation",
+        auto_xml_download_claimed_at: null,
+      },
+      data: { auto_xml_download_claimed_at: now },
     });
   });
 });

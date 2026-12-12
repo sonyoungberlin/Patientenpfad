@@ -155,7 +155,7 @@ it("lädt mehrere PDFs strikt sequenziell und aktualisiert die Inbox", async () 
   expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
   expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
   expect(refreshMock).toHaveBeenCalledTimes(1);
-  expect(container.textContent).toContain("Automatischer PDF-Download aktiv");
+  expect(container.textContent).toContain("Automatischer Download aktiv");
 
   await act(async () => root.unmount());
   container.remove();
@@ -182,6 +182,37 @@ it("lädt PDF, XML und GDT als separate Artefakte sequenziell", async () => {
     "fragebogen.gdt",
   ]);
   expect(refreshMock).toHaveBeenCalledTimes(1);
+
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+it("lädt Patienten- und Facharztbrief als zwei sequenzielle XML-Dateien", async () => {
+  fetchMock
+    .mockResolvedValueOnce(statusResponse(true, true))
+    .mockResolvedValueOnce(xmlResponse(
+      "application/xml; charset=utf-8",
+      "sitzung-patientenbrief.xml",
+    ))
+    .mockResolvedValueOnce(xmlResponse(
+      "application/xml; charset=utf-8",
+      "sitzung-facharztbrief.xml",
+    ))
+    .mockResolvedValueOnce(noContentResponse);
+
+  const { container, root } = await renderController();
+
+  expect(downloadedFilenames).toEqual([
+    "sitzung-patientenbrief.xml",
+    "sitzung-facharztbrief.xml",
+  ]);
+  expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+    "/api/practice/questionnaire-auto-download",
+    "/api/questionnaire/auto-download/next",
+    "/api/questionnaire/auto-download/next",
+    "/api/questionnaire/auto-download/next",
+  ]);
+  expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(2);
 
   await act(async () => root.unmount());
   container.remove();

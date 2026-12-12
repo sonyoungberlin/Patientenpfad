@@ -6,8 +6,10 @@ import {
   buildInternalDocumentationPdfArtifact,
   buildInternalDocumentationXmlArtifact,
   InternalDocumentationVariantError,
+  resolveInternalDocumentationLetterOutputs,
   type InternalDocumentationArtifactSession,
 } from "@/lib/questionnaire/internalDocumentationArtifacts";
+import { buildQuestionnaireInboxDetail } from "@/lib/questionnaire/inboxDetail";
 import { buildInternalDocumentationFrozenBlocks } from "@/lib/questionnaire/internalWorkflowRegistry";
 
 const blocks = buildInternalDocumentationFrozenBlocks(["CARE_PLAN_HA"]);
@@ -195,5 +197,35 @@ describe("interne Dokumentationsartefakte", () => {
       expect(error).toBeInstanceOf(InternalDocumentationVariantError);
       expect((error as InternalDocumentationVariantError).status).toBe(409);
     }
+  });
+
+  it("liefert nur nichtleere aktivierte Briefvarianten und weist leere im Eingang aus", () => {
+    const input = letterSession({
+      frozen_blocks: {
+        schemaVersion: 2,
+        metadata: {
+          documentTitleOption: "bescheinigung",
+          documentTitle: "Bescheinigung",
+          outputVariantIds: ["facharztbrief", "patientenbrief"],
+        },
+        blocks: [{
+          ...letterBlock,
+          documentationOutputVariants: {
+            facharztbrief: { outputMode: "text" as const, documentationText: "Facharzttext" },
+            patientenbrief: { outputMode: "none" as const },
+          },
+        }],
+      },
+    });
+
+    const outputs = resolveInternalDocumentationLetterOutputs(input);
+    const detail = buildQuestionnaireInboxDetail(input);
+
+    expect(outputs.activatedVariantIds).toEqual(["facharztbrief", "patientenbrief"]);
+    expect(outputs.outputs.map(({ id }) => id)).toEqual(["facharztbrief"]);
+    expect(detail.outputVariants?.map(({ id }) => id)).toEqual(["facharztbrief"]);
+    expect(detail.unavailableOutputVariants).toEqual([
+      { id: "patientenbrief", label: "Patientenbrief" },
+    ]);
   });
 });

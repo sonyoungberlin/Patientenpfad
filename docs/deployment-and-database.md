@@ -99,6 +99,41 @@ assume that repository migrations and Production history match just because a
 standard status command succeeds. Recheck read-only state before future
 migrations.
 
+## Rollback for the artifact-delivery enum migration
+
+The migration `20261212000000_add_questionnaire_artifact_output_variant`
+preserves the existing `(session_id, artifact_type)` unique key and adds the
+`XML_PATIENTENBRIEF` and `XML_FACHARZTBRIEF` enum values. The previous
+application can continue using the existing `PDF`, `XML`, and `GDT` values.
+The migration also changes the session foreign key to `ON DELETE CASCADE`;
+keep this change so technical delivery rows cannot prevent the established
+session or practice deletion process.
+
+If the new Vercel deployment fails before the new application serves requests,
+leave the additive database migration in place and keep the previous
+application running. Do not reverse the migration or delete session data.
+
+Before rolling the application back after it has served requests, check whether
+variant delivery rows exist:
+
+```sql
+SELECT count(*)
+FROM "QuestionnaireArtifactDelivery"
+WHERE "artifact_type" IN ('XML_PATIENTENBRIEF', 'XML_FACHARZTBRIEF');
+```
+
+The previous Prisma Client cannot read rows containing these new enum values.
+If the count is zero, the previous application can use the retained legacy
+delivery types. If it is nonzero, do not roll back to the old application
+version; deploy a compatible forward fix instead. Do not convert or delete
+delivery rows, sessions, or medical data to force a rollback.
+
+Neon point-in-time restore is not a routine code rollback: it rewinds the
+branch timeline and can remove patient data created after the restore point.
+Use it only for an explicitly approved recovery incident with a data-recovery
+plan. The pre-migration snapshot is a recovery option, not a substitute for
+the compatibility check above.
+
 ## Safe Production migration sequence
 
 For a release that requires a database change:

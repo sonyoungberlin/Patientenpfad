@@ -6,9 +6,18 @@ import {
   buildInternalDocumentationGdtArtifact,
   buildInternalDocumentationPdfArtifact,
   buildInternalDocumentationXmlArtifact,
+  resolveInternalDocumentationLetterOutputs,
+  type InternalDocumentationLetterVariantId,
   type InternalDocumentationArtifact,
 } from "@/lib/questionnaire/internalDocumentationArtifacts";
-import { claimInternalDocumentationXml } from "@/lib/questionnaire/internalDocumentationXmlClaim";
+import {
+  getInternalDocumentationOutputVariantId,
+  getInternalDocumentationVariantDeliveryType,
+  claimInternalDocumentationVariantXml,
+  claimInternalDocumentationXml,
+  markInternalDocumentationVariantXmlComplete,
+} from "@/lib/questionnaire/internalDocumentationXmlClaim";
+import { getInternalDocumentOutputVariantIds } from "@/lib/questionnaire/frozenBlocks";
 import { buildQuestionnairePdfBytes } from "@/lib/questionnaire/pdfRenderer";
 import {
   resolveQuestionnaireGdtExport,
@@ -22,6 +31,7 @@ export type AutoDownloadArtifactType = "PDF" | "XML" | "GDT";
 export type BuiltAutoDownloadArtifact = {
   sessionId: string;
   artifactType: AutoDownloadArtifactType;
+  outputVariantId?: InternalDocumentationLetterVariantId;
   artifact: AutoDownloadArtifact;
 };
 
@@ -278,24 +288,96 @@ async function traverseAutoDownloadArtifacts({
 
     if (session.auto_xml_download_claimed_at === null) {
       try {
-        const artifact = buildInternalDocumentationXmlArtifact(internalSession);
-        const result = await acceptBuiltArtifact(
-          { sessionId: session.id, artifactType: "XML", artifact },
-          async () => {
-            if (!deviceHash || !enabledAt) return false;
-            return claimInternalDocumentationXml(
-              session.id,
-              new Date(),
-              deviceEligibility,
+        const activatedLetterVariants = getInternalDocumentOutputVariantIds(session.frozen_blocks)
+          .filter((id): id is InternalDocumentationLetterVariantId =>
+            id === "facharztbrief" || id === "patientenbrief");
+        if (activatedLetterVariants.length > 0) {
+          const { outputs } = resolveInternalDocumentationLetterOutputs(internalSession);
+          const expectedVariantIds = outputs.map(({ id }) => id);
+          if (expectedVariantIds.length === 0) {
+            await claimInternalDocumentationXml(session.id, new Date(), deviceEligibility);
+          } else {
+            const expectedDeliveryTypes = expectedVariantIds
+              .map(getInternalDocumentationVariantDeliveryType)
+              .filter((artifactType): artifactType is NonNullable<typeof artifactType> =>
+                artifactType !== null);
+            const acknowledgedDeliveries = await prisma.questionnaireArtifactDelivery.findMany({
+              where: {
+                session_id: session.id,
+                artifact_type: { in: expectedDeliveryTypes },
+                acknowledged_at: { not: null },
+              },
+              select: { artifact_type: true },
+            });
+            const acknowledgedVariantIds = new Set(
+              acknowledgedDeliveries
+                .map(({ artifact_type }) => getInternalDocumentationOutputVariantId(artifact_type))
+                .filter((id): id is string => id !== null),
             );
-          },
-          false,
-        );
-        if (result === STOP_SELECTION) return null;
-        if (result) return result;
-        if (skipRemainingInternalArtifactsAfterRejected) {
-          continue internalSessionLoop;
+            if (expectedVariantIds.every((id) => acknowledgedVariantIds.has(id))) {
+              await markInternalDocumentationVariantXmlComplete(
+                prisma,
+                session.id,
+                expectedVariantIds,
+                practiceId,
+                new Date(),
+              );
+            }
+
+            for (const output of outputs) {
+              const outputVariantId = output.id;
+              if (
+                (outputVariantId !== "facharztbrief" && outputVariantId !== "patientenbrief") ||
+                acknowledgedVariantIds.has(outputVariantId)
+              ) {
+                continue;
+              }
+              const artifact = buildInternalDocumentationXmlArtifact(
+                internalSession,
+                outputVariantId,
+              );
+              const result = await acceptBuiltArtifact(
+                {
+                  sessionId: session.id,
+                  artifactType: "XML",
+                  outputVariantId,
+                  artifact,
+                },
+                async () => {
+                  if (!deviceHash || !enabledAt) return false;
+                  return claimInternalDocumentationVariantXml(
+                    session.id,
+                    outputVariantId,
+                    expectedVariantIds,
+                    practiceId,
+                    new Date(),
+                    deviceEligibility,
+                  );
+                },
+                false,
+              );
+              if (result === STOP_SELECTION) return null;
+              if (result) return result;
+            }
+          }
+        } else {
+          const artifact = buildInternalDocumentationXmlArtifact(internalSession);
+          const result = await acceptBuiltArtifact(
+            { sessionId: session.id, artifactType: "XML", artifact },
+            async () => {
+              if (!deviceHash || !enabledAt) return false;
+              return claimInternalDocumentationXml(
+                session.id,
+                new Date(),
+                deviceEligibility,
+              );
+            },
+            false,
+          );
+          if (result === STOP_SELECTION) return null;
+          if (result) return result;
         }
+        if (skipRemainingInternalArtifactsAfterRejected) continue internalSessionLoop;
       } catch (buildError) {
         console.error("[questionnaire auto-download] internal_xml_build_failed", {
           sessionId: session.id,

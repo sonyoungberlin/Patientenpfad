@@ -103,6 +103,13 @@ it("zeigt nur angebotene Ausgaben mit eigener Vorschau, Kopieren und XML-Export"
       detail: {
         ...detail,
         isInternalDocumentation: true,
+        medicalRecordSummary: {
+          status: "text",
+          text: "Krankenblatt: Verlauf stabil",
+        },
+        unavailableOutputVariants: [
+          { id: "patientenbrief", label: "Patientenbrief" },
+        ],
         outputVariants: [
           {
             id: "facharztbrief",
@@ -110,16 +117,6 @@ it("zeigt nur angebotene Ausgaben mit eigener Vorschau, Kopieren und XML-Export"
             noteText: "Facharzttext",
             semanticDocument: { sections: [
               { slot: 1, items: [{ type: "bodyText", text: "Facharzttext" }] },
-              { slot: 2, items: [] },
-              { slot: 3, items: [] },
-            ] },
-          },
-          {
-            id: "patientenbrief",
-            label: "Patientenbrief",
-            noteText: "Patiententext",
-            semanticDocument: { sections: [
-              { slot: 1, items: [{ type: "bodyText", text: "Patiententext" }] },
               { slot: 2, items: [] },
               { slot: 3, items: [] },
             ] },
@@ -132,9 +129,14 @@ it("zeigt nur angebotene Ausgaben mit eigener Vorschau, Kopieren und XML-Export"
   await toggle(container.querySelector("details")!, true);
 
   const selector = container.querySelector<HTMLSelectElement>('[data-q-output-variant-select="session-1"]')!;
-  expect(Array.from(selector.options).map((option) => option.value)).toEqual(["facharztbrief", "patientenbrief"]);
+  expect(Array.from(selector.options).map((option) => option.value)).toEqual(["facharztbrief"]);
   expect(container.querySelector('[data-q-full-documentation-text]')?.textContent).toBe("Beschwerden: Husten");
   expect(container.querySelector('[data-q-copy-note="session-1"]')?.textContent).toContain("Vollständige Dokumentation kopieren");
+  expect(container.querySelector('[data-q-medical-record-text="session-1"]')?.textContent)
+    .toBe("Krankenblatt: Verlauf stabil");
+  expect(container.querySelector('[data-q-copy-note="session-1-krankenblatt"]')).not.toBeNull();
+  expect(container.querySelector('[data-q-unavailable-output-variants="session-1"]')?.textContent)
+    .toContain("Patientenbrief: kein Ausgabetext vorhanden");
   expect(container.querySelector('[data-q-output-preview="facharztbrief"]')?.textContent).toBe("Facharzttext");
   expect(container.querySelector('[data-q-copy-note="session-1-facharztbrief"]')).not.toBeNull();
   expect(container.querySelector('[data-q-download-xml="session-1-facharztbrief"]')).not.toBeNull();
@@ -144,13 +146,10 @@ it("zeigt nur angebotene Ausgaben mit eigener Vorschau, Kopieren und XML-Export"
     .toContain("/api/questionnaire/session-1/pdf?outputVariantId=facharztbrief");
   expect(container.querySelector<HTMLAnchorElement>('[data-q-gdt-variant="session-1-facharztbrief"]')?.href)
     .toContain("/api/questionnaire/session-1/gdt?outputVariantId=facharztbrief");
-
-  await act(async () => {
-    selector.value = "patientenbrief";
-    selector.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  expect(container.querySelector('[data-q-output-preview="patientenbrief"]')?.textContent).toBe("Patiententext");
-  expect(container.querySelector('[data-q-copy-note="session-1-patientenbrief"]')).not.toBeNull();
+  expect(container.querySelector('[data-q-advanced-variant-exports="facharztbrief"]'))
+    .not.toBeNull();
+  expect(container.querySelector('[data-q-download-xml-v2="session-1-facharztbrief"]')?.closest("details"))
+    .toBe(container.querySelector('[data-q-advanced-variant-exports="facharztbrief"]'));
 
   await act(async () => root.unmount());
 });

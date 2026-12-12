@@ -35,6 +35,23 @@ function resolveLetterVariant(
   return output;
 }
 
+export function resolveInternalDocumentationLetterOutputs(
+  session: InternalDocumentationArtifactSession,
+) {
+  const letterVariantIds = getInternalDocumentOutputVariantIds(session.frozen_blocks)
+    .filter((id): id is InternalDocumentationLetterVariantId =>
+      id === "facharztbrief" || id === "patientenbrief");
+  if (letterVariantIds.length === 0) {
+    return { activatedVariantIds: [], outputs: [] };
+  }
+
+  const activeVariantIds = new Set<string>(letterVariantIds);
+  const outputs = buildQuestionnaireInboxDetail(session).outputVariants
+    ?.filter((output) => activeVariantIds.has(output.id))
+    .filter((output) => output.noteText.trim()) ?? [];
+  return { activatedVariantIds: letterVariantIds, outputs };
+}
+
 export type InternalDocumentationArtifactSession = {
   patient_reference: string | null;
   submitted_at: Date;

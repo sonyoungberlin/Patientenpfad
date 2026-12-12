@@ -12,6 +12,14 @@ import type {
   BuiltAutoDownloadArtifact,
 } from "@/lib/questionnaire/autoDownloadArtifactSelector";
 import { QUESTIONNAIRE_EXPORT_FINALITY_FILTER } from "@/lib/questionnaire/exportFinality";
+import {
+  resolveInternalDocumentationLetterOutputs,
+} from "@/lib/questionnaire/internalDocumentationArtifacts";
+import {
+  getInternalDocumentationOutputVariantId,
+  getInternalDocumentationVariantDeliveryType,
+  markInternalDocumentationVariantXmlComplete,
+} from "@/lib/questionnaire/internalDocumentationXmlClaim";
 
 export const AUTO_DOWNLOAD_LEASE_DURATION_MS = 5 * 60 * 1000;
 export const AUTO_DOWNLOAD_DELIVERY_ID_HEADER = "X-Auto-Download-Delivery-Id";
@@ -52,6 +60,21 @@ function sessionClaimData(artifactType: QuestionnaireArtifactType, acknowledgedA
   return { gdt_download_claimed_at: acknowledgedAt };
 }
 
+function getDeliveryArtifactType(candidate: BuiltAutoDownloadArtifact) {
+  if (candidate.outputVariantId) {
+    return getInternalDocumentationVariantDeliveryType(candidate.outputVariantId);
+  }
+  if (candidate.artifactType === "PDF") return QuestionnaireArtifactType.PDF;
+  if (candidate.artifactType === "GDT") return QuestionnaireArtifactType.GDT;
+  return QuestionnaireArtifactType.XML;
+}
+
+function getClaimArtifactType(artifactType: QuestionnaireArtifactType): AutoDownloadArtifactType {
+  if (artifactType === QuestionnaireArtifactType.PDF) return "PDF";
+  if (artifactType === QuestionnaireArtifactType.GDT) return "GDT";
+  return "XML";
+}
+
 export async function acquireAutoDownloadArtifactLease(
   candidate: BuiltAutoDownloadArtifact,
   device: AutoDownloadDeviceIdentity,
@@ -63,17 +86,19 @@ export async function acquireAutoDownloadArtifactLease(
   const leaseToken = createAutoDownloadDeviceSecret();
   const leaseTokenHash = hashAutoDownloadDeviceSecret(leaseToken);
   const leaseExpiresAt = new Date(now.getTime() + AUTO_DOWNLOAD_LEASE_DURATION_MS);
+  const deliveryArtifactType = getDeliveryArtifactType(candidate);
+  if (!deliveryArtifactType) return null;
 
   const delivery = await prisma.questionnaireArtifactDelivery.upsert({
     where: {
       session_id_artifact_type: {
         session_id: candidate.sessionId,
-        artifact_type: candidate.artifactType,
+        artifact_type: deliveryArtifactType,
       },
     },
     create: {
       session_id: candidate.sessionId,
-      artifact_type: candidate.artifactType,
+      artifact_type: deliveryArtifactType,
     },
     update: {},
     select: { id: true },
@@ -136,7 +161,23 @@ export async function acknowledgeAutoDownloadDelivery(
         lease_token_hash: true,
         lease_expires_at: true,
         acknowledged_at: true,
-        session: { select: { owner_practice_id: true } },
+        session: {
+          select: {
+            id: true,
+            owner_practice_id: true,
+            patient_reference: true,
+            submitted_at: true,
+            submitted_by: true,
+            selected_block_ids: true,
+            deduplicated_questions: true,
+            answers: true,
+            frozen_blocks: true,
+            source: true,
+            session_kind: true,
+            internal_workflow_id: true,
+            practice_form: { select: { title: true } },
+          },
+        },
       },
     });
     if (
@@ -180,27 +221,48 @@ export async function acknowledgeAutoDownloadDelivery(
       return { ok: false, reason: "invalid_lease" };
     }
 
-    const claimed = await tx.patientQuestionnaireSession.updateMany({
-      where: {
-        id: delivery.session_id,
-        owner_practice_id: device.practiceId,
-        AND: [QUESTIONNAIRE_EXPORT_FINALITY_FILTER],
-        ...sessionClaimIsOpen(delivery.artifact_type),
-      },
-      data: sessionClaimData(delivery.artifact_type, now),
-    });
-    if (claimed.count !== 1) {
-      const alreadyClaimed = await tx.patientQuestionnaireSession.findFirst({
+    const outputVariantId = getInternalDocumentationOutputVariantId(delivery.artifact_type);
+    if (outputVariantId) {
+      const session = delivery.session;
+      if (session.submitted_at) {
+        const outputs = resolveInternalDocumentationLetterOutputs({
+          ...session,
+          submitted_at: session.submitted_at,
+          submitted_by: session.submitted_by,
+          session_kind: "internal_documentation",
+        }).outputs;
+        const expectedVariantIds = outputs.map(({ id }) => id);
+        await markInternalDocumentationVariantXmlComplete(
+          tx,
+          delivery.session_id,
+          expectedVariantIds,
+          device.practiceId,
+          now,
+        );
+      }
+    } else {
+      const claimed = await tx.patientQuestionnaireSession.updateMany({
         where: {
           id: delivery.session_id,
           owner_practice_id: device.practiceId,
           AND: [QUESTIONNAIRE_EXPORT_FINALITY_FILTER],
-          ...sessionClaimIsSet(delivery.artifact_type),
+          ...sessionClaimIsOpen(getClaimArtifactType(delivery.artifact_type)),
         },
-        select: { id: true },
+        data: sessionClaimData(getClaimArtifactType(delivery.artifact_type), now),
       });
-      if (!alreadyClaimed) {
-        throw new Error("auto_download_delivery_session_claim_failed");
+      if (claimed.count !== 1) {
+        const alreadyClaimed = await tx.patientQuestionnaireSession.findFirst({
+          where: {
+            id: delivery.session_id,
+            owner_practice_id: device.practiceId,
+            AND: [QUESTIONNAIRE_EXPORT_FINALITY_FILTER],
+            ...sessionClaimIsSet(getClaimArtifactType(delivery.artifact_type)),
+          },
+          select: { id: true },
+        });
+        if (!alreadyClaimed) {
+          throw new Error("auto_download_delivery_session_claim_failed");
+        }
       }
     }
 

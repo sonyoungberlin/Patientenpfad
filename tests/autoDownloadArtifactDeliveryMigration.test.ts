@@ -8,6 +8,13 @@ const migration = fs.readFileSync(
   ),
   "utf8",
 );
+const variantMigration = fs.readFileSync(
+  path.join(
+    process.cwd(),
+    "prisma/migrations/20261212000000_add_questionnaire_artifact_output_variant/migration.sql",
+  ),
+  "utf8",
+);
 
 describe("QuestionnaireArtifactDelivery-Migration", () => {
   it("legt Delivery-Tabelle, Artefakttypen und Relationen additiv an", () => {
@@ -39,5 +46,35 @@ describe("QuestionnaireArtifactDelivery-Migration", () => {
     expect(migration).toContain(
       '"QuestionnaireArtifactDelivery_device_id_idx"',
     );
+  });
+
+  it("ergänzt eigene Brief-Zustellungsarten und erhält den bisherigen eindeutigen Schlüssel", () => {
+    expect(variantMigration.trimStart()).toMatch(/^BEGIN;/);
+    expect(variantMigration.trimEnd()).toMatch(/COMMIT;$/);
+    expect(variantMigration).toContain(
+      'ALTER TYPE "QuestionnaireArtifactType" ADD VALUE \'XML_PATIENTENBRIEF\'',
+    );
+    expect(variantMigration).toContain(
+      'ALTER TYPE "QuestionnaireArtifactType" ADD VALUE \'XML_FACHARZTBRIEF\'',
+    );
+    expect(variantMigration).not.toContain("ADD COLUMN");
+    expect(variantMigration).not.toContain("DROP INDEX");
+    expect(variantMigration).not.toContain("CREATE TABLE");
+    expect(migration).toContain(
+      'CREATE UNIQUE INDEX "QuestionnaireArtifactDelivery_session_id_artifact_type_key" ON "QuestionnaireArtifactDelivery"("session_id", "artifact_type")',
+    );
+  });
+
+  it("kaskadiert die endgültige Sitzungslöschung auf Zustellungsmetadaten", () => {
+    expect(variantMigration).toContain(
+      'DROP CONSTRAINT "QuestionnaireArtifactDelivery_session_id_fkey"',
+    );
+    expect(variantMigration).toContain(
+      'FOREIGN KEY ("session_id")',
+    );
+    expect(variantMigration).toContain(
+      'REFERENCES "PatientQuestionnaireSession"("id")',
+    );
+    expect(variantMigration).toContain("ON DELETE CASCADE");
   });
 });

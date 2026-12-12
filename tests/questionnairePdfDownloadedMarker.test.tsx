@@ -210,6 +210,7 @@ describe("QuestionnaireCard — PDF-Status-Anzeige", () => {
       ...unassignedProps,
       sessionKind: "internal_documentation",
     }));
+    expect(html).toContain('<details data-q-advanced-exports="sess-1">');
     expect(html).toContain("Vollständige Dokumentation als PDF herunterladen");
     expect(html).toContain("Vollständige Dokumentation als XML herunterladen");
     expect(html).toContain("Standard-GDT-Systemvermerk herunterladen");
