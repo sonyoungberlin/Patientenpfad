@@ -62,17 +62,22 @@ function DocumentationVariantOutputEditor({
   value,
   sources,
   disabled,
+  useInstanceDefault = false,
   onChange,
 }: {
   label: string;
   value: PracticeDocumentationVariantOutputTextInput;
   sources: SegmentSource[];
   disabled: boolean;
+  useInstanceDefault?: boolean;
   onChange: (value: PracticeDocumentationVariantOutputTextInput) => void;
 }) {
   const segments = value.documentationSegments ?? [];
   const hasText = Boolean(value.documentationText?.trim()) || segments.length > 0;
-  const outputMode = value.outputMode ?? (hasText ? "text" : "unconfigured");
+  const configuredOutputMode = value.outputMode ?? (hasText ? "text" : "unconfigured");
+  const outputMode = configuredOutputMode === "unconfigured" && useInstanceDefault
+    ? "inherit"
+    : configuredOutputMode;
   const firstSourceId = sources[0]?.id ?? "";
   const updateTextOutput = (next: PracticeDocumentationVariantOutputTextInput) => onChange({
     ...next,
@@ -101,15 +106,17 @@ function DocumentationVariantOutputEditor({
         aria-label={`${label} Ausgabestatus`}
         value={outputMode}
         onChange={(event) => {
-          if (event.target.value === "unconfigured") onChange({});
+          if (event.target.value === "unconfigured" || event.target.value === "inherit") onChange({});
           else if (event.target.value === "none") onChange({ outputMode: "none" });
           else updateTextOutput(value);
         }}
         disabled={disabled}
       >
-        <option value="unconfigured">Noch nicht konfiguriert</option>
-        <option value="text">Text vorhanden</option>
-        <option value="none">Nicht relevant / keine Ausgabe</option>
+        {useInstanceDefault
+          ? <option value="inherit">Standard übernehmen</option>
+          : <option value="unconfigured">Noch nicht konfiguriert</option>}
+        <option value="text">{useInstanceDefault ? "Individueller Text" : "Text vorhanden"}</option>
+        <option value="none">{useInstanceDefault ? "Keine Ausgabe" : "Nicht relevant / keine Ausgabe"}</option>
       </select></label>
       {outputMode === "text" ? <>
         <label>{label}<textarea
@@ -525,8 +532,15 @@ export default function DocumentationLibraryClient({ initialBlocks, initialTempl
   function setVariantEnabled(variantId: string, enabled: boolean) {
     setDraft((current) => {
       const outputVariants = { ...current.outputVariants };
-      if (enabled) outputVariants[variantId] ??= {};
-      else delete outputVariants[variantId];
+      if (enabled) {
+        if (!outputVariants[variantId]) {
+          outputVariants[variantId] = current.blockType === "repeatable"
+            ? { repeatableGroups: { __primary: { inheritInstanceTexts: true } } }
+            : {};
+        }
+      } else {
+        delete outputVariants[variantId];
+      }
       return { ...current, outputVariants };
     });
   }
@@ -650,6 +664,26 @@ export default function DocumentationLibraryClient({ initialBlocks, initialTempl
     });
   }
 
+  function updateRepeatableVariantDefaults(variantId: string, inheritInstanceTexts: boolean) {
+    setDraft((current) => {
+      const variant = current.outputVariants[variantId] ?? {};
+      const group = variant.repeatableGroups?.__primary ?? {};
+      const nextGroup = { ...group };
+      if (inheritInstanceTexts) nextGroup.inheritInstanceTexts = true;
+      else delete nextGroup.inheritInstanceTexts;
+      return {
+        ...current,
+        outputVariants: {
+          ...current.outputVariants,
+          [variantId]: {
+            ...variant,
+            repeatableGroups: { ...variant.repeatableGroups, __primary: nextGroup },
+          },
+        },
+      };
+    });
+  }
+
   function updateOptionSegment(optionIndex: number, segmentIndex: number, update: Partial<PracticeDocumentationSegmentInput>) {
     setDraft((current) => ({
       ...current,
@@ -694,22 +728,27 @@ export default function DocumentationLibraryClient({ initialBlocks, initialTempl
     event.preventDefault();
     setBusy(true);
     setError(null);
-    const response = await fetch(
-      editingId ? `/api/practice/documentation-library/${editingId}` : "/api/practice/documentation-library",
-      {
-        method: editingId ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(draft),
-      },
-    );
-    const result = await response.json() as { ok?: boolean; error?: string };
-    setBusy(false);
-    if (!response.ok || !result.ok) {
-      setError(result.error ?? "Dokumentationsbaustein konnte nicht gespeichert werden.");
-      return;
+    try {
+      const response = await fetch(
+        editingId ? `/api/practice/documentation-library/${editingId}` : "/api/practice/documentation-library",
+        {
+          method: editingId ? "PATCH" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(draft),
+        },
+      );
+      const result = await response.json() as { ok?: boolean; error?: string };
+      if (!response.ok || !result.ok) {
+        setError(result.error ?? "Dokumentationsbaustein konnte nicht gespeichert werden.");
+        return;
+      }
+      reset();
+      router.refresh();
+    } catch {
+      setError("Dokumentationsbaustein konnte nicht gespeichert werden. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+    } finally {
+      setBusy(false);
     }
-    reset();
-    router.refresh();
   }
 
   async function deactivate(id: string) {
@@ -997,6 +1036,15 @@ export default function DocumentationLibraryClient({ initialBlocks, initialTempl
                   })}
                   {draft.blockType === "repeatable" && <fieldset style={{ display: "grid", gap: "0.75rem" }}>
                     <legend>Ausgabe je wiederholbarem Eintrag</legend>
+                    <label style={{ display: "flex", gap: "0.5rem" }}>
+                      <input
+                        type="checkbox"
+                        checked={variant.repeatableGroups?.__primary?.inheritInstanceTexts === true}
+                        onChange={(event) => updateRepeatableVariantDefaults(id, event.target.checked)}
+                        disabled={busy}
+                      />
+                      Nicht individuell konfigurierte Felder: Standard übernehmen
+                    </label>
                     <label>Dokumenttyp<select
                       aria-label="Dokumenttyp der Wiederholungsgruppe"
                       value={variant.repeatableGroups?.__primary?.itemType ?? ""}
@@ -1025,6 +1073,7 @@ export default function DocumentationLibraryClient({ initialBlocks, initialTempl
                           value={repeatableGroup?.fieldTexts?.[fieldId] ?? {}}
                           sources={repeatableVariantSegmentSources}
                           disabled={busy}
+                          useInstanceDefault={repeatableGroup?.inheritInstanceTexts === true}
                           onChange={(output) => updateRepeatableVariantField(id, "fieldTexts", fieldId, null, output)}
                         />
                         {fieldOptions.map((option) => <DocumentationVariantOutputEditor
@@ -1033,6 +1082,7 @@ export default function DocumentationLibraryClient({ initialBlocks, initialTempl
                           value={repeatableGroup?.optionTexts?.[fieldId]?.[option.value] ?? {}}
                           sources={repeatableVariantSegmentSources}
                           disabled={busy}
+                          useInstanceDefault={repeatableGroup?.inheritInstanceTexts === true}
                           onChange={(output) => updateRepeatableVariantField(id, "optionTexts", fieldId, option.value, output)}
                         />)}
                       </div>;

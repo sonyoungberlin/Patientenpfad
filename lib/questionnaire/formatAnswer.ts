@@ -272,9 +272,11 @@ export function resolveRepeatableFieldDocumentation(
   field: NonNullable<QuestionDefinition["groupSchema"]>[number],
   entry: Record<string, unknown>,
   fields: NonNullable<QuestionDefinition["groupSchema"]> = [field],
+  referencedFieldKeys?: Set<string>,
 ): string | undefined {
   if (!isRepeatableGroupFieldVisible(field.key, entry, fields)) return undefined;
   let hasMissingAnswer = false;
+  const resolvedFieldKeys = new Set<string>();
   const resolve = (segments: NonNullable<typeof field.documentationSegments>): string => segments.map((segment) => {
     if (segment.kind === "text") return segment.text;
     if (segment.kind === "conditional") {
@@ -290,6 +292,7 @@ export function resolveRepeatableFieldDocumentation(
       hasMissingAnswer = true;
       return "";
     }
+    resolvedFieldKeys.add(segment.fieldKey);
     const referencedField = fields.find((candidate) => candidate.key === segment.fieldKey) ?? field;
     const trimmedValue = value.trim();
     if (referencedField.type === "select") {
@@ -307,7 +310,9 @@ export function resolveRepeatableFieldDocumentation(
   }).join("");
   if (field.documentationSegments) {
     const text = resolve(field.documentationSegments);
-    return text && !hasMissingAnswer ? text : undefined;
+    if (!text || hasMissingAnswer) return undefined;
+    resolvedFieldKeys.forEach((key) => referencedFieldKeys?.add(key));
+    return text;
   }
   return field.documentationText || undefined;
 }

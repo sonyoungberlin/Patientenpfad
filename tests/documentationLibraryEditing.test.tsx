@@ -419,6 +419,13 @@ describe("Dokumentationsbibliothek Inline-Bearbeitung", () => {
     const status = container.querySelector<HTMLSelectElement>(
       'select[aria-label="Ausgabe für Detailfeld: Schritt Ausgabestatus"]',
     )!;
+    expect(status.value).toBe("inherit");
+    expect(Array.from(status.options).map((option) => option.textContent)).toEqual([
+      "Standard übernehmen",
+      "Individueller Text",
+      "Keine Ausgabe",
+    ]);
+    expect(facharztSection.textContent).toContain("Nicht individuell konfigurierte Felder: Standard übernehmen");
     const setSelectValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
     await act(async () => {
       setSelectValue?.call(status, "text");
@@ -439,6 +446,7 @@ describe("Dokumentationsbibliothek Inline-Bearbeitung", () => {
     });
 
     const savedInput = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(savedInput.outputVariants.facharztbrief.repeatableGroups.__primary.inheritInstanceTexts).toBe(true);
     expect(savedInput.outputVariants.facharztbrief.repeatableGroups.__primary.fieldTexts.step)
       .toMatchObject({ outputMode: "text", documentationText: "Nächster Schritt" });
     const reopened = parsePracticeDocumentationBlockDefinition({
@@ -458,6 +466,39 @@ describe("Dokumentationsbibliothek Inline-Bearbeitung", () => {
       ?.querySelector<HTMLTextAreaElement>("textarea");
     expect(reopenedOutput?.value).toBe("Nächster Schritt");
 
+    await act(async () => root.unmount());
+  });
+
+  it("setzt den Speichern-Status bei einem fehlgeschlagenen Netzwerkaufruf zurück", async () => {
+    global.fetch = jest.fn().mockRejectedValue(new Error("network unavailable")) as jest.Mock;
+    const definition = buildPracticeDocumentationBlockDefinition({
+      title: "Arbeitsschritte",
+      blockType: "repeatable",
+      additionalFields: [{ id: "step", label: "Schritt", type: "text" }],
+    });
+    const container = createContainer();
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<DocumentationLibraryClient initialBlocks={[{
+        id: definition.block.id,
+        title: definition.block.label,
+        definition,
+        isActive: true,
+      }]} />);
+    });
+    await clickEdit(container, "Bearbeiten");
+
+    const saveButton = Array.from(container.querySelectorAll("button"))
+      .find((button) => button.textContent === "Speichern") as HTMLButtonElement;
+    await act(async () => {
+      saveButton.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(saveButton.disabled).toBe(false);
+    expect(container.querySelector('[role="alert"]')?.textContent)
+      .toContain("Bitte prüfen Sie die Verbindung");
     await act(async () => root.unmount());
   });
 

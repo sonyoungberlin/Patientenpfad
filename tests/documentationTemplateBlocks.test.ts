@@ -1394,6 +1394,86 @@ describe("Dokumentationsbausteine der Praxisbibliothek", () => {
     expect(rows(facharztbrief)[1]?.text).toContain("Zusatz: Details B");
   });
 
+  it("übernimmt im gemeinsamen Modus Instanztexte und ersetzt sie ohne doppelte Feldausgaben", () => {
+    const definition = buildPracticeDocumentationBlockDefinition({
+      title: "Weiteres Vorgehen",
+      blockType: "repeatable",
+      additionalFields: [
+        { id: "step", label: "Maßnahme", type: "text" },
+        {
+          id: "decision",
+          label: "Entscheidung",
+          type: "select",
+          options: [{ value: "agreed", label: "Vereinbart" }, { value: "deferred", label: "Zurückgestellt" }],
+        },
+        {
+          id: "barrier",
+          label: "Hindernis",
+          type: "text",
+          showForFieldId: "decision",
+          showForOptionValues: ["deferred"],
+        },
+        {
+          id: "support",
+          label: "Unterstützung",
+          type: "multi_select",
+          options: [{ value: "diga", label: "DiGA" }, { value: "counseling", label: "Beratung" }],
+        },
+      ],
+      outputVariants: {
+        patientenbrief: {
+          repeatableGroups: {
+            __primary: {
+              inheritInstanceTexts: true,
+              fieldTexts: {
+                decision: {
+                  documentationSegments: [
+                    { kind: "text", text: "Entscheidung: " },
+                    { kind: "answerRef", fieldId: "decision" },
+                  ],
+                },
+                barrier: { outputMode: "none" },
+              },
+              optionTexts: {
+                decision: { agreed: { documentationText: "Gemeinsam vereinbart" } },
+                support: { diga: { documentationText: "DiGA empfohlen" } },
+              },
+            },
+          },
+        },
+      },
+    });
+    const frozenBlocks = resolvePracticeDocumentationBlocks([{ definition }]);
+    const questionId = frozenBlocks[0]!.questions[0]!.id;
+    const projection = buildPracticeOutputProjection({
+      answers: {
+        [questionId]: JSON.stringify([
+          { step: "Arzttermin vereinbaren", decision: "agreed", barrier: "Verborgener Altwert", support: "diga, counseling" },
+          { step: "Labor prüfen", decision: "deferred", barrier: "Noch kein Ergebnis" },
+        ]),
+      },
+      frozenBlocks,
+      outputVariantId: "patientenbrief",
+    });
+    const rows = projection.semanticDocument.sections.flatMap((section) => section.items)
+      .filter((item) => item.type !== "heading");
+
+    expect(frozenBlocks[0]?.documentationOutputVariants?.patientenbrief?.repeatableGroups?.[questionId]?.inheritInstanceTexts)
+      .toBe(true);
+    expect(getPracticeDocumentationConfiguredOutputVariantIds(definition)).toEqual(["patientenbrief"]);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.text).toBe([
+      "Maßnahme: Arzttermin vereinbaren",
+      "Entscheidung: Vereinbart",
+      "DiGA empfohlen",
+      "Unterstützung: Beratung",
+    ].join("\n"));
+    expect(rows[0]?.text).not.toContain("Gemeinsam vereinbart");
+    expect(rows[0]?.text).not.toContain("Verborgener Altwert");
+    expect(rows[1]?.text).toBe("Maßnahme: Labor prüfen\nEntscheidung: Zurückgestellt");
+    expect(rows[1]?.text).not.toContain("Noch kein Ergebnis");
+  });
+
   it("unterdrückt auch im Standardpfad Referenzen auf ausgeblendete gespeicherte Wiederholungswerte", () => {
     const definition = buildPracticeDocumentationBlockDefinition({
       title: "Arbeitsschritte",

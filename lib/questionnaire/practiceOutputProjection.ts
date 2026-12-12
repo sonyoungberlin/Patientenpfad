@@ -12,6 +12,7 @@ import {
   formatDocumentationSegmentAnswer,
   formatRepeatableGroupFieldValue,
   isRepeatableGroupFieldVisible,
+  resolveRepeatableFieldDocumentation,
 } from "./formatAnswer";
 import type { FrozenBlock } from "./frozenBlocks";
 import { buildOptionsByQuestionId, parseMultiSelectValue } from "./multiSelect";
@@ -39,6 +40,7 @@ type RepeatableVariantOutputText = {
 
 type RepeatableGroupOutput = {
   itemType?: Exclude<DocumentationItemType, "heading">;
+  inheritInstanceTexts?: boolean;
   fieldTexts?: Record<string, RepeatableVariantOutputText>;
   optionTexts?: Record<string, Record<string, RepeatableVariantOutputText>>;
 };
@@ -160,6 +162,34 @@ function repeatableOutputText(
   return text || null;
 }
 
+function hasRepeatableOutputConfiguration(output: RepeatableVariantOutputText | undefined): boolean {
+  return Boolean(output && (
+    output.outputMode === "text" ||
+    output.outputMode === "none" ||
+    output.documentationText?.trim() ||
+    output.documentationSegments?.length
+  ));
+}
+
+function repeatableInstanceFieldText(
+  field: RepeatableGroupFieldDef,
+  entry: Record<string, unknown>,
+  fields: RepeatableGroupFieldDef[],
+  references: Set<string>,
+): string | null {
+  const documentationText = resolveRepeatableFieldDocumentation(field, entry, fields, references);
+  if (documentationText?.trim()) return documentationText.trim();
+
+  const value = typeof entry[field.key] === "string" ? (entry[field.key] as string).trim() : "";
+  if (!value) return null;
+  if (field.type === "textarea") {
+    const lines = value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    return lines.length > 0 ? `${field.label}:\n${lines.join("\n")}` : null;
+  }
+  const formattedValue = formatRepeatableGroupFieldValue(field, value);
+  return formattedValue ? `${field.label}: ${formattedValue}` : null;
+}
+
 function repeatableEntries(raw: string): Record<string, unknown>[] {
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -276,12 +306,90 @@ export function buildPracticeOutputProjection(input: {
       if (!raw) continue;
       const entries = repeatableEntries(raw);
       const fields = question.groupSchema ?? [];
-      const group = variant.repeatableGroups?.[question.id];
+      const group = variant.repeatableGroups?.[question.id] ?? variant.repeatableGroups?.__primary;
       for (const entry of entries) {
         const rowTexts: string[] = [];
         const rowReferences = new Set<string>();
         const fieldOutputs = new Map<string, RepeatableVariantOutputText | undefined>();
         const configuredOptions = new Map<string, Set<string>>();
+
+        if (group?.inheritInstanceTexts === true) {
+          const fieldItems = new Map<string, Array<{ text: string; references: Set<string> }>>();
+
+          for (const field of fields) {
+            if (!isRepeatableGroupFieldVisible(field.key, entry, fields)) continue;
+            const value = typeof entry[field.key] === "string" ? (entry[field.key] as string).trim() : "";
+            if (!value) continue;
+
+            const fieldOutput = group.fieldTexts?.[field.key];
+            if (hasRepeatableOutputConfiguration(fieldOutput)) {
+              const references = new Set<string>();
+              const text = fieldOutput?.outputMode === "none"
+                ? null
+                : repeatableOutputText(fieldOutput!, entry, fields, references);
+              fieldItems.set(field.key, text ? [{ text, references }] : []);
+              if (!text && fieldOutput?.outputMode !== "none") sawEmpty = true;
+              continue;
+            }
+
+            const selected = selectedRepeatableValues(field, value);
+            const optionOutputs = group.optionTexts?.[field.key] ?? {};
+            const hasSelectedOptionOutput = selected.some((optionValue) =>
+              hasRepeatableOutputConfiguration(optionOutputs[optionValue]));
+            if (hasSelectedOptionOutput) {
+              const items: Array<{ text: string; references: Set<string> }> = [];
+              const fallbackOptions: string[] = [];
+              for (const optionValue of selected) {
+                const optionOutput = optionOutputs[optionValue];
+                if (!hasRepeatableOutputConfiguration(optionOutput)) {
+                  fallbackOptions.push(optionValue);
+                  continue;
+                }
+                if (optionOutput?.outputMode === "none") continue;
+                const references = new Set<string>();
+                const text = repeatableOutputText(optionOutput!, entry, fields, references);
+                if (text) items.push({ text, references });
+                else sawEmpty = true;
+              }
+              if (fallbackOptions.length > 0) {
+                const fallbackValue = field.type === "multi_select"
+                  ? fallbackOptions.join(", ")
+                  : fallbackOptions[0]!;
+                const fallbackEntry = { ...entry, [field.key]: fallbackValue };
+                const references = new Set<string>();
+                const text = repeatableInstanceFieldText(field, fallbackEntry, fields, references);
+                if (text) items.push({ text, references });
+                else sawEmpty = true;
+              }
+              fieldItems.set(field.key, items);
+              continue;
+            }
+
+            const references = new Set<string>();
+            const text = repeatableInstanceFieldText(field, entry, fields, references);
+            fieldItems.set(field.key, text ? [{ text, references }] : []);
+          }
+
+          for (const [sourceField, items] of fieldItems) {
+            for (const item of items) {
+              for (const referencedField of item.references) {
+                if (referencedField !== sourceField) rowReferences.add(referencedField);
+              }
+            }
+          }
+          for (const [fieldKey, items] of fieldItems) {
+            for (const item of items) {
+              if (!rowReferences.has(fieldKey)) rowTexts.push(item.text);
+            }
+          }
+          if (rowTexts.length > 0) {
+            repeatableItems.push({
+              type: group.itemType ?? blockItemType(block),
+              text: rowTexts.join("\n"),
+            });
+          }
+          continue;
+        }
 
         for (const field of fields) {
           if (!isRepeatableGroupFieldVisible(field.key, entry, fields)) continue;

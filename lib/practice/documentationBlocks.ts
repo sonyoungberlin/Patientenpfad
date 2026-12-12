@@ -46,6 +46,7 @@ export type PracticeDocumentationVariantOutputTextInput = {
 
 export type PracticeDocumentationRepeatableVariantInput = {
   itemType?: Exclude<QuestionnaireBlock["documentationItemType"], "heading" | undefined>;
+  inheritInstanceTexts?: boolean;
   fieldTexts?: Record<string, PracticeDocumentationVariantOutputTextInput>;
   optionTexts?: Record<string, Record<string, PracticeDocumentationVariantOutputTextInput>>;
 };
@@ -103,6 +104,9 @@ export function getPracticeDocumentationOutputVariantIdsWithText(
   return Object.entries(definition.outputVariants ?? {}).flatMap(([variantId, variant]) => {
     const hasOutput = Boolean(variant.documentationText?.trim()) ||
       Boolean(variant.sharedDocumentationText?.trim()) ||
+      (definition.visibleType === "repeatable" &&
+        Object.values(variant.repeatableGroups ?? {}).some((group) => group.inheritInstanceTexts === true) &&
+        definition.questions.some((question) => question.type === "repeatable_group" && (question.groupSchema?.length ?? 0) > 0)) ||
       outputVariantEntries(variant).some(hasOutputVariantText);
     return hasOutput ? [variantId] : [];
   });
@@ -118,6 +122,7 @@ export function getPracticeDocumentationConfiguredOutputVariantIds(
       const group = variant.repeatableGroups?.[question?.id ?? "__primary"] ??
         variant.repeatableGroups?.__primary;
       const fields = question?.groupSchema ?? [];
+      const inheritsInstanceTexts = group?.inheritInstanceTexts === true && fields.length > 0;
       const groupCoverage = fields.length > 0 && fields.every((field) => {
         const fieldOutput = group?.fieldTexts?.[field.key];
         const fieldCovered = Boolean(fieldOutput && (
@@ -141,7 +146,7 @@ export function getPracticeDocumentationConfiguredOutputVariantIds(
         return fieldCovered || optionCovered;
       });
       const rootNoneOnly = variant.outputMode === "none" && !variant.repeatableGroups;
-      return rootHasText || rootNoneOnly || groupCoverage ? [variantId] : [];
+      return rootHasText || rootNoneOnly || inheritsInstanceTexts || groupCoverage ? [variantId] : [];
     }
     const questionsWithOptions = definition.questions.filter((question) => (question.options?.length ?? 0) > 0);
     const optionCoverage = questionsWithOptions.length > 0 && questionsWithOptions.every((question) => {
@@ -618,6 +623,9 @@ function normalizeOutputVariants(raw: unknown): Record<string, PracticeDocumenta
           itemType !== "listItem") {
           throw new Error("Ungültiger Ausgabetyp für Wiederholungsgruppe.");
         }
+        if (rawGroup.inheritInstanceTexts !== undefined && typeof rawGroup.inheritInstanceTexts !== "boolean") {
+          throw new Error("Ungültige Standardausgabe für Wiederholungsgruppe.");
+        }
         let groupFieldTexts: PracticeDocumentationRepeatableVariantInput["fieldTexts"];
         if (rawGroup.fieldTexts !== undefined) {
           if (!isRecord(rawGroup.fieldTexts)) throw new Error("Ungültige Wiederholungsfeld-Ausgabe.");
@@ -641,6 +649,7 @@ function normalizeOutputVariants(raw: unknown): Record<string, PracticeDocumenta
         }
         return [groupId, {
           ...(itemType ? { itemType } : {}),
+          ...(rawGroup.inheritInstanceTexts === true ? { inheritInstanceTexts: true } : {}),
           ...(groupFieldTexts ? { fieldTexts: groupFieldTexts } : {}),
           ...(groupOptionTexts ? { optionTexts: groupOptionTexts } : {}),
         }];
@@ -1390,6 +1399,7 @@ function freezeDocumentationOutputVariants(
           };
           return [resolvedGroupId, {
             ...(group.itemType ? { itemType: group.itemType } : {}),
+            ...(group.inheritInstanceTexts === true ? { inheritInstanceTexts: true } : {}),
             ...(group.fieldTexts ? {
               fieldTexts: Object.fromEntries(Object.entries(group.fieldTexts).map(([fieldId, output]) => [
                 resolveFieldKey(fieldId), mapRepeatableOutputText(output, groupSchema),
