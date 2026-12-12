@@ -837,7 +837,11 @@ export function buildMedicalRecordOutput(input: MedicalRecordNoteInput): Medical
             .map((text) => text.trim());
           const paragraph = paragraphParts.join(" ");
           if (paragraph) {
-            blockItems.push({ type: "bodyText", text: paragraph, legacyText: paragraph });
+            if (block.id === "MEDICAL_STATEMENT") {
+              medicalStatementSentences.push(...paragraphParts);
+            } else {
+              blockItems.push({ type: "bodyText", text: paragraph, legacyText: paragraph });
+            }
           }
         } else {
           if (sharedDocumentationText && documentationTexts.length > 0) {

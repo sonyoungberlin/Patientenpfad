@@ -64,12 +64,13 @@ describe("Workflowpfad ohne doppelte Alltags-Shortcuts", () => {
     mockListActiveCatalogEntries.mockResolvedValue([]);
   });
 
-  it("entfernt den Shortcut für Neue Sitzung, behält die Arbeitsprozessliste", async () => {
+  it("zeigt bei leerer Sitzungsliste weder PDF-Auswahl noch Neusitzungs-Shortcut", async () => {
     const html = renderToStaticMarkup(await WorkflowCasesPage());
 
     expect(html).toContain("Arbeitsprozesse");
-    expect(html).toContain("Übersicht als PDF");
     expect(html).not.toContain("Neue Sitzung starten");
+    expect(html).not.toContain("PDF-Ausgabe");
+    expect(html).not.toContain("Auswahl als PDF");
     expect(html).toContain("Noch keine Sitzungen gespeichert.");
   });
 
