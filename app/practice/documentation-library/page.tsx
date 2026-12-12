@@ -7,6 +7,7 @@ import {
   parsePracticeDocumentationBlockDefinition,
 } from "@/lib/practice/documentationBlocks";
 import { listPracticeDocumentationTemplates } from "@/lib/practice/documentationTemplates";
+import { getFindingReviewStandardTemplateId } from "@/lib/practice/findingReviewStandard";
 import { getInternalTemplatePlacements } from "@/lib/questionnaire/internalBlockLayout";
 import DocumentationLibraryClient from "./DocumentationLibraryClient";
 
@@ -17,13 +18,17 @@ export default async function PracticeDocumentationLibraryPage() {
     PracticeRole.OWNER,
     PracticeRole.ADMIN,
   ]);
-  if (!allowed || !account.current_practice) notFound();
+  const practice = account.current_practice;
+  if (!allowed || !practice) notFound();
 
   const [blocks, templates] = await Promise.all([
-    listPracticeDocumentationBlocks(account.current_practice.id),
-    listPracticeDocumentationTemplates(account.current_practice.id),
+    listPracticeDocumentationBlocks(practice.id),
+    listPracticeDocumentationTemplates(practice.id),
   ]);
   const activeTemplates = templates.filter((template) => template.is_active);
+  const findingReviewStandardInstalled = templates.some((template) =>
+    template.id === getFindingReviewStandardTemplateId(practice.id),
+  );
   const templateUsages = new Map(
     blocks.map((block) => [
       block.id,
@@ -71,6 +76,7 @@ export default async function PracticeDocumentationLibraryPage() {
           usedInTemplates: templateUsages.get(block.id) ?? [],
         }))}
         initialTemplates={templateRows}
+        findingReviewStandardInstalled={findingReviewStandardInstalled}
       />
     </main>
   );

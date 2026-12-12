@@ -313,12 +313,21 @@ function additionalFieldOutputOptions(field: PracticeDocumentationAdditionalFiel
   return [];
 }
 
-export default function DocumentationLibraryClient({ initialBlocks, initialTemplates = [] }: { initialBlocks: BlockRow[]; initialTemplates?: TemplateRow[] }) {
+export default function DocumentationLibraryClient({
+  initialBlocks,
+  initialTemplates = [],
+  findingReviewStandardInstalled = false,
+}: {
+  initialBlocks: BlockRow[];
+  initialTemplates?: TemplateRow[];
+  findingReviewStandardInstalled?: boolean;
+}) {
   const router = useRouter();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const editorFormRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
@@ -805,6 +814,30 @@ export default function DocumentationLibraryClient({ initialBlocks, initialTempl
     }
   }
 
+  async function importFindingReviewStandard() {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const response = await fetch("/api/practice/documentation-library/finding-review", {
+        method: "POST",
+      });
+      const result = await response.json() as { ok?: boolean; status?: string; error?: string };
+      if (!response.ok || !result.ok) {
+        setError(result.error ?? "Standardvorlage konnte nicht übernommen werden.");
+        return;
+      }
+      setNotice(result.status === "already_installed"
+        ? "Die Standardvorlage ist bereits vorhanden. Vorhandene Inhalte wurden nicht geändert."
+        : "Die Standardvorlage wurde in diese Praxisbibliothek übernommen.");
+      router.refresh();
+    } catch {
+      setError("Standardvorlage konnte nicht übernommen werden. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <>
       <div>
@@ -833,6 +866,17 @@ export default function DocumentationLibraryClient({ initialBlocks, initialTempl
         <h2>Steckbrief-Bausteine</h2>
         <p className="text-muted">Die folgenden normalen Bibliotheksbausteine können als Grundlage eigener Steckbriefvorlagen angelegt werden.</p>
         <button type="button" onClick={() => void importProfileBlocks()} disabled={busy}>Steckbrief-Bausteine anlegen</button>
+      </section>
+
+      <section>
+        <h2>Praxisübergreifende Standardvorlage</h2>
+        <p className="text-muted">
+          Die Vorlage „Befundbesprechung und weiteres Vorgehen“ wird nur auf ausdrückliche Aktion in diese Praxisbibliothek kopiert. Sie kann anschließend wie die eigenen Bausteine bearbeitet werden.
+        </p>
+        {findingReviewStandardInstalled
+          ? <p role="status" className="text-muted">Die Standardvorlage ist bereits vorhanden. Eine erneute Übernahme ändert keine vorhandenen Inhalte.</p>
+          : <button type="button" onClick={() => void importFindingReviewStandard()} disabled={busy}>Standardvorlage übernehmen</button>}
+        {notice && <p role="status" className="text-muted">{notice}</p>}
       </section>
 
       <section>

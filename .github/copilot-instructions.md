@@ -1,6 +1,7 @@
 # Copilot instructions
 
 - This project is `sonyoungberlin/Patientenpfad`, hosted in GitHub repository `sonyoungberlin/Patientenpfad`. The productive branch is `main`. The application uses Next.js, React, TypeScript, Prisma, and the existing Neon PostgreSQL database.
+- Product principle: Patientenpfad is a situational conversation and documentation aid that supplements the PVS, not an independent medical record. Primary medical data stays in the PVS; Patientenpfad focuses on structured conversation content, clinical interpretation, counseling, decisions, and next steps. Its text fragments are combined with PVS information in existing document templates and need not be complete standalone letters. Avoid redundant data entry.
 - The project owner works in the browser with GitHub Codespaces and GitHub Copilot, not locally installed VS Code. Do not give local VS Code installation instructions. Codespaces relies on VS Code technology; do not remove or damage its system components.
 - These are the central project rules. At the start of every database or deployment task, read and follow both this file and [the deployment and database runbook](../docs/deployment-and-database.md); keep them consistent and leave technical procedures in the runbook.
 - For development tasks, first read these project rules and the relevant existing code. Reuse existing components, functions, and patterns. Make only the requested change; do not add unsolicited refactors or infrastructure work.
