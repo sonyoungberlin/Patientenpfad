@@ -222,10 +222,78 @@ describe("interne Dokumentationsartefakte", () => {
     const detail = buildQuestionnaireInboxDetail(input);
 
     expect(outputs.activatedVariantIds).toEqual(["facharztbrief", "patientenbrief"]);
+    expect(outputs.configuredVariantIds).toEqual(["facharztbrief", "patientenbrief"]);
     expect(outputs.outputs.map(({ id }) => id)).toEqual(["facharztbrief"]);
     expect(detail.outputVariants?.map(({ id }) => id)).toEqual(["facharztbrief"]);
     expect(detail.unavailableOutputVariants).toEqual([
       { id: "patientenbrief", label: "Patientenbrief" },
     ]);
+  });
+
+  it("unterscheidet fehlende Brieftexte von explizit unterdrückten Ausgaben", () => {
+    const unconfigured = letterSession({
+      frozen_blocks: {
+        schemaVersion: 2,
+        metadata: {
+          documentTitleOption: "bescheinigung",
+          documentTitle: "Bescheinigung",
+          outputVariantIds: ["patientenbrief"],
+        },
+        blocks: [{
+          ...letterBlock,
+          questions: [{
+            ...letterBlock.questions[0]!,
+            documentationText: "Standardtext der alten Vorlage",
+          }],
+          documentationOutputVariants: undefined,
+        }],
+      },
+    });
+    const suppressed = letterSession({
+      frozen_blocks: {
+        schemaVersion: 2,
+        metadata: {
+          documentTitleOption: "bescheinigung",
+          documentTitle: "Bescheinigung",
+          outputVariantIds: ["patientenbrief"],
+        },
+        blocks: [{
+          ...letterBlock,
+          documentationOutputVariants: { patientenbrief: { outputMode: "none" as const } },
+        }],
+      },
+    });
+    const intentionallyEmpty = letterSession({
+      frozen_blocks: {
+        schemaVersion: 2,
+        metadata: {
+          documentTitleOption: "bescheinigung",
+          documentTitle: "Bescheinigung",
+          outputVariantIds: ["patientenbrief"],
+        },
+        blocks: [{
+          ...letterBlock,
+          documentationOutputVariants: { patientenbrief: {} },
+        }],
+      },
+    });
+
+    expect(buildQuestionnaireInboxDetail(unconfigured).noteText)
+      .toContain("Standardtext der alten Vorlage");
+    expect(resolveInternalDocumentationLetterOutputs(unconfigured)).toMatchObject({
+      activatedVariantIds: ["patientenbrief"],
+      configuredVariantIds: [],
+      outputs: [],
+    });
+    expect(resolveInternalDocumentationLetterOutputs(suppressed)).toMatchObject({
+      activatedVariantIds: ["patientenbrief"],
+      configuredVariantIds: ["patientenbrief"],
+      outputs: [],
+    });
+    expect(resolveInternalDocumentationLetterOutputs(intentionallyEmpty)).toMatchObject({
+      activatedVariantIds: ["patientenbrief"],
+      configuredVariantIds: ["patientenbrief"],
+      outputs: [],
+    });
   });
 });

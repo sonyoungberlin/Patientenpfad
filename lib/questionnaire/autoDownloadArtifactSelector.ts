@@ -292,11 +292,11 @@ async function traverseAutoDownloadArtifacts({
           .filter((id): id is InternalDocumentationLetterVariantId =>
             id === "facharztbrief" || id === "patientenbrief");
         if (activatedLetterVariants.length > 0) {
-          const { outputs } = resolveInternalDocumentationLetterOutputs(internalSession);
+          const { configuredVariantIds, outputs } = resolveInternalDocumentationLetterOutputs(internalSession);
           const expectedVariantIds = outputs.map(({ id }) => id);
-          if (expectedVariantIds.length === 0) {
+          if (expectedVariantIds.length === 0 && configuredVariantIds.length > 0) {
             await claimInternalDocumentationXml(session.id, new Date(), deviceEligibility);
-          } else {
+          } else if (expectedVariantIds.length > 0) {
             const expectedDeliveryTypes = expectedVariantIds
               .map(getInternalDocumentationVariantDeliveryType)
               .filter((artifactType): artifactType is NonNullable<typeof artifactType> =>
@@ -359,6 +359,22 @@ async function traverseAutoDownloadArtifacts({
               if (result === STOP_SELECTION) return null;
               if (result) return result;
             }
+          } else {
+            const artifact = buildInternalDocumentationXmlArtifact(internalSession);
+            const result = await acceptBuiltArtifact(
+              { sessionId: session.id, artifactType: "XML", artifact },
+              async () => {
+                if (!deviceHash || !enabledAt) return false;
+                return claimInternalDocumentationXml(
+                  session.id,
+                  new Date(),
+                  deviceEligibility,
+                );
+              },
+              false,
+            );
+            if (result === STOP_SELECTION) return null;
+            if (result) return result;
           }
         } else {
           const artifact = buildInternalDocumentationXmlArtifact(internalSession);

@@ -7,7 +7,7 @@ import {
   type PdfRenderOptions,
 } from "./pdfRenderer";
 import { resolveQuestionnairePdfOptions } from "./questionnaireExportService";
-import { getInternalDocumentOutputVariantIds } from "./frozenBlocks";
+import { getInternalDocumentOutputVariantIds, parseFrozenBlocks } from "./frozenBlocks";
 
 export type InternalDocumentationLetterVariantId = "facharztbrief" | "patientenbrief";
 
@@ -42,14 +42,20 @@ export function resolveInternalDocumentationLetterOutputs(
     .filter((id): id is InternalDocumentationLetterVariantId =>
       id === "facharztbrief" || id === "patientenbrief");
   if (letterVariantIds.length === 0) {
-    return { activatedVariantIds: [], outputs: [] };
+    return { activatedVariantIds: [], configuredVariantIds: [], outputs: [] };
   }
 
+  const configuredBlocks = parseFrozenBlocks(session.frozen_blocks) ?? [];
+  const configuredVariantIds = letterVariantIds.filter((variantId) =>
+    configuredBlocks.some((block) =>
+      Object.hasOwn(block.documentationOutputVariants ?? {}, variantId),
+    ),
+  );
   const activeVariantIds = new Set<string>(letterVariantIds);
   const outputs = buildQuestionnaireInboxDetail(session).outputVariants
     ?.filter((output) => activeVariantIds.has(output.id))
     .filter((output) => output.noteText.trim()) ?? [];
-  return { activatedVariantIds: letterVariantIds, outputs };
+  return { activatedVariantIds: letterVariantIds, configuredVariantIds, outputs };
 }
 
 export type InternalDocumentationArtifactSession = {

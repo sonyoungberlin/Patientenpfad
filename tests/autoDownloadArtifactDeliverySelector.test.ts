@@ -104,6 +104,7 @@ beforeEach(() => {
   resolveGdt.mockReset().mockReturnValue(null);
   resolveLetterOutputs.mockReset().mockReturnValue({
     activatedVariantIds: [],
+    configuredVariantIds: [],
     outputs: [],
   });
 });
@@ -132,6 +133,37 @@ it("verwendet für interne Dokumentation dieselbe Reihenfolge PDF, XML, GDT", as
   await selectNextAutoDownloadArtifactForDelivery({ practiceId: "practice-1", accept });
 
   expect(accepted).toEqual(["PDF", "XML", "GDT"]);
+});
+
+it("liefert genau eine Standard-XML für eine alte Vorlage ohne aktivierte Varianten", async () => {
+  const session = {
+    ...INTERNAL_SESSION,
+    frozen_blocks: {
+      schemaVersion: 2,
+      metadata: {},
+      blocks: [],
+    },
+    auto_pdf_download_claimed_at: new Date(),
+    gdt_download_claimed_at: new Date(),
+  };
+  sessions.findMany
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([session]);
+
+  const result = await selectNextAutoDownloadArtifactForDelivery({
+    practiceId: "practice-1",
+    accept: jest.fn().mockResolvedValue(true),
+  });
+
+  expect(result).toEqual(expect.objectContaining({
+    sessionId: "internal-1",
+    artifactType: "XML",
+  }));
+  expect(result).not.toHaveProperty("outputVariantId");
+  expect(buildInternalXml).toHaveBeenCalledTimes(1);
+  expect(buildInternalXml).toHaveBeenCalledWith(expect.objectContaining({
+    id: "internal-1",
+  }));
 });
 
 it("überspringt Legacy-GDT, bietet aber PDF und XML an", async () => {
@@ -179,6 +211,7 @@ it("liefert aktivierte Briefvarianten einzeln und unterdrückt die Standard-XML"
   };
   resolveLetterOutputs.mockReturnValue({
     activatedVariantIds: ["patientenbrief", "facharztbrief"],
+    configuredVariantIds: ["patientenbrief", "facharztbrief"],
     outputs: [
       { id: "patientenbrief", noteText: "Patienteninhalt" },
       { id: "facharztbrief", noteText: "Facharztinhalt" },
@@ -238,6 +271,78 @@ it("liefert aktivierte Briefvarianten einzeln und unterdrückt die Standard-XML"
   }));
 });
 
+it("liefert genau eine Varianten-XML, wenn nur ein Brieftext konfiguriert ist", async () => {
+  const session = {
+    ...INTERNAL_SESSION,
+    frozen_blocks: {
+      schemaVersion: 2,
+      metadata: { outputVariantIds: ["patientenbrief", "facharztbrief"] },
+      blocks: [],
+    },
+    auto_pdf_download_claimed_at: new Date(),
+    gdt_download_claimed_at: new Date(),
+  };
+  resolveLetterOutputs.mockReturnValue({
+    activatedVariantIds: ["patientenbrief", "facharztbrief"],
+    configuredVariantIds: ["patientenbrief"],
+    outputs: [{ id: "patientenbrief", noteText: "Patienteninhalt" }],
+  });
+  buildInternalXml.mockImplementation((_session, outputVariantId) => ({
+    ...artifact("xml"),
+    filename: `bericht-${outputVariantId}.xml`,
+  }));
+  sessions.findMany
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([session]);
+
+  const result = await selectNextAutoDownloadArtifactForDelivery({
+    practiceId: "practice-1",
+    accept: jest.fn().mockResolvedValue(true),
+  });
+
+  expect(result).toEqual(expect.objectContaining({
+    artifactType: "XML",
+    outputVariantId: "patientenbrief",
+    artifact: expect.objectContaining({ filename: "bericht-patientenbrief.xml" }),
+  }));
+  expect(buildInternalXml).toHaveBeenCalledTimes(1);
+});
+
+it("liefert Standard-XML bei aktivierter, aber nicht konfigurierter Patientenbrief-Variante", async () => {
+  const session = {
+    ...INTERNAL_SESSION,
+    frozen_blocks: {
+      schemaVersion: 2,
+      metadata: { outputVariantIds: ["patientenbrief"] },
+      blocks: [],
+    },
+    auto_pdf_download_claimed_at: new Date(),
+    gdt_download_claimed_at: new Date(),
+  };
+  resolveLetterOutputs.mockReturnValue({
+    activatedVariantIds: ["patientenbrief"],
+    configuredVariantIds: [],
+    outputs: [],
+  });
+  sessions.findMany
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([session]);
+
+  const result = await selectNextAutoDownloadArtifactForDelivery({
+    practiceId: "practice-1",
+    accept: jest.fn().mockResolvedValue(true),
+  });
+
+  expect(result).toEqual(expect.objectContaining({
+    sessionId: "internal-1",
+    artifactType: "XML",
+  }));
+  expect(result).not.toHaveProperty("outputVariantId");
+  expect(buildInternalXml).toHaveBeenCalledWith(expect.objectContaining({
+    id: "internal-1",
+  }));
+});
+
 it("markiert leere aktivierte Briefvarianten als erledigt, ohne Standard-XML zu erzeugen", async () => {
   const session = {
     ...INTERNAL_SESSION,
@@ -251,6 +356,7 @@ it("markiert leere aktivierte Briefvarianten als erledigt, ohne Standard-XML zu 
   };
   resolveLetterOutputs.mockReturnValue({
     activatedVariantIds: ["patientenbrief"],
+    configuredVariantIds: ["patientenbrief"],
     outputs: [],
   });
   sessions.findMany
