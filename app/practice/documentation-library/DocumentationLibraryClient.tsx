@@ -351,7 +351,10 @@ export default function DocumentationLibraryClient({
     const fieldIdForQuestion = new Map(row.definition.questions.slice(1).map((candidate) => [candidate.id, candidate.id]));
     const mapDocumentationSegment = (segment: DocumentationSegment): PracticeDocumentationSegmentInput => {
       if (segment.kind === "text") return segment;
-      if (segment.kind === "answerRef") return { kind: "answerRef", fieldId: fieldIdForQuestion.get(segment.questionId) ?? segment.questionId };
+      if (segment.kind === "answerRef") return {
+        kind: "answerRef",
+        fieldId: segment.questionId === question.id ? "__primary" : fieldIdForQuestion.get(segment.questionId) ?? segment.questionId,
+      };
       return {
         kind: "conditional",
         fieldId: segment.questionId === question.id ? "__primary" : fieldIdForQuestion.get(segment.questionId) ?? segment.questionId,

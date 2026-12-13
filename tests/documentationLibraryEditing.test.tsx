@@ -12,6 +12,7 @@ import {
   parsePracticeDocumentationBlockDefinition,
   resolvePracticeDocumentationBlocks,
   type PracticeDocumentationBlockDefinition,
+  validatePracticeDocumentationBlock,
 } from "@/lib/practice/documentationBlocks";
 
 jest.mock("next/navigation", () => ({
@@ -329,6 +330,95 @@ describe("Dokumentationsbibliothek Inline-Bearbeitung", () => {
     await act(async () => root.unmount());
   });
 
+  it("speichert und bearbeitet Freitext-Ausgaben mit einer Antwortreferenz auf das Primärfeld erneut", async () => {
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+    global.fetch = fetchMock as jest.Mock;
+    const definition = buildPracticeDocumentationBlockDefinition({
+      title: "Freitext",
+      blockType: "text",
+      text: "Angabe",
+    });
+    const container = createContainer();
+    const root = createRoot(container);
+    const renderLibrary = (currentDefinition: PracticeDocumentationBlockDefinition) => (
+      <DocumentationLibraryClient initialBlocks={[{
+        id: currentDefinition.block.id,
+        title: currentDefinition.block.label,
+        definition: currentDefinition,
+        isActive: true,
+      }]} />
+    );
+    await act(async () => root.render(renderLibrary(definition)));
+    await clickEdit(container, "Bearbeiten");
+
+    const composedOutput = Array.from(container.querySelectorAll("fieldset"))
+      .find((fieldset) => fieldset.querySelector("legend")?.textContent === "Zusammengesetzter Ausgabetext (optional)")!;
+    const segmentKind = composedOutput.querySelector<HTMLSelectElement>("select")!;
+    const setSelectValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
+    await act(async () => {
+      setSelectValue?.call(segmentKind, "answerRef");
+      segmentKind.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    const patientVariant = container.querySelector<HTMLElement>('[data-output-variant="patientenbrief"]')!;
+    const variantCheckbox = patientVariant.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    await act(async () => variantCheckbox.click());
+    await act(async () => {
+      Array.from(container.querySelectorAll("summary"))
+        .find((summary) => summary.textContent === "Ausgabevarianten (optional)")?.click();
+    });
+    const variantStatus = patientVariant.querySelector<HTMLSelectElement>(
+      'select[aria-label="Ausgabetext des Bausteins Ausgabestatus"]',
+    )!;
+    await act(async () => {
+      setSelectValue?.call(variantStatus, "text");
+      variantStatus.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const variantText = Array.from(patientVariant.querySelectorAll<HTMLLabelElement>("label"))
+      .find((label) => label.textContent?.includes("Ausgabetext des Bausteins") && label.querySelector("textarea"))
+      ?.querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => {
+      const setTextareaValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setTextareaValue?.call(variantText, "Patientenbrieftext");
+      variantText.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const save = async () => act(async () => {
+      Array.from(container.querySelectorAll("button"))
+        .find((button) => button.textContent === "Speichern")?.click();
+      await Promise.resolve();
+    });
+
+    await save();
+    const firstSave = JSON.parse(fetchMock.mock.calls[0][1].body);
+    const firstValidation = validatePracticeDocumentationBlock(firstSave);
+    if (!firstValidation.ok) throw new Error(firstValidation.error);
+    expect(firstSave.documentationSegments).toEqual([{ kind: "answerRef", fieldId: "__primary" }]);
+    expect(firstSave.outputVariants.patientenbrief.documentationText).toBe("Patientenbrieftext");
+
+    const reopened = buildPracticeDocumentationBlockDefinition(firstValidation.value);
+    await act(async () => root.render(renderLibrary(reopened)));
+    await clickEdit(container, "Bearbeiten");
+    const reopenedComposedOutput = Array.from(container.querySelectorAll("fieldset"))
+      .find((fieldset) => fieldset.querySelector("legend")?.textContent === "Zusammengesetzter Ausgabetext (optional)")!;
+    expect(reopenedComposedOutput.querySelector<HTMLSelectElement>("select")?.value).toBe("answerRef");
+    const reopenedVariantText = Array.from(container.querySelectorAll<HTMLLabelElement>("label"))
+      .find((label) => label.textContent?.includes("Ausgabetext des Bausteins") && label.querySelector("textarea"))
+      ?.querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => {
+      const setTextareaValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setTextareaValue?.call(reopenedVariantText, "Aktualisierter Patientenbrieftext");
+      reopenedVariantText.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await save();
+
+    const secondSave = JSON.parse(fetchMock.mock.calls[1][1].body);
+    expect(validatePracticeDocumentationBlock(secondSave).ok).toBe(true);
+    expect(secondSave.documentationSegments).toEqual([{ kind: "answerRef", fieldId: "__primary" }]);
+    expect(secondSave.outputVariants.patientenbrief.documentationText).toBe("Aktualisierter Patientenbrieftext");
+
+    await act(async () => root.unmount());
+  });
+
   it("speichert und lädt den Status Nicht relevant getrennt von fehlender Konfiguration", async () => {
     const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
     global.fetch = fetchMock as jest.Mock;
@@ -359,8 +449,13 @@ describe("Dokumentationsbibliothek Inline-Bearbeitung", () => {
     const status = container.querySelector<HTMLSelectElement>(
       'select[aria-label="Ausgabe für Option: Verlaufskontrolle Ausgabestatus"]',
     )!;
+    const blockStatus = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Ausgabetext des Bausteins Ausgabestatus"]',
+    )!;
     const setValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
     await act(async () => {
+      setValue?.call(blockStatus, "none");
+      blockStatus.dispatchEvent(new Event("change", { bubbles: true }));
       setValue?.call(status, "none");
       status.dispatchEvent(new Event("change", { bubbles: true }));
     });
@@ -370,6 +465,7 @@ describe("Dokumentationsbibliothek Inline-Bearbeitung", () => {
     });
 
     const savedInput = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(savedInput.outputVariants.facharztbrief).toMatchObject({ outputMode: "none" });
     expect(savedInput.outputVariants.facharztbrief.optionTexts.__primary.followup).toEqual({ outputMode: "none" });
     const reopened = parsePracticeDocumentationBlockDefinition({ ...definition, outputVariants: savedInput.outputVariants });
     await act(async () => root.render(renderLibrary(reopened)));
@@ -382,6 +478,9 @@ describe("Dokumentationsbibliothek Inline-Bearbeitung", () => {
       'select[aria-label="Ausgabe für Option: Verlaufskontrolle Ausgabestatus"]',
     );
     expect(reopenedStatus?.value).toBe("none");
+    expect(container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Ausgabetext des Bausteins Ausgabestatus"]',
+    )?.value).toBe("none");
     expect(Array.from(container.querySelectorAll<HTMLLabelElement>("label"))
       .find((label) => label.textContent?.includes("Ausgabe für Option: Verlaufskontrolle") && label.querySelector("textarea")))
       .toBeUndefined();

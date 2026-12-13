@@ -13,9 +13,9 @@ import {
 import { buildStructuredAppXml } from "@/lib/questionnaire/appTextXml";
 import { buildPracticeOutputProjection } from "@/lib/questionnaire/practiceOutputProjection";
 import { buildSemanticMedicalRecordDocument } from "@/lib/questionnaire/buildMedicalRecordNote";
+import { computeVisibleQuestionIds, evaluateCondition } from "@/lib/questionnaire/conditionalLogic";
 import { resolveRepeatableFieldDocumentation } from "@/lib/questionnaire/formatAnswer";
 import { buildQuestionnairePdfBytes } from "@/lib/questionnaire/pdfRenderer";
-import { evaluateCondition } from "@/lib/questionnaire/conditionalLogic";
 import { buildOptionsByQuestionId } from "@/lib/questionnaire/multiSelect";
 import { validateFrozenAnswers } from "@/lib/questionnaire/validateFrozenAnswers";
 
@@ -1220,6 +1220,96 @@ describe("Dokumentationsbausteine der Praxisbibliothek", () => {
     expect(emptyOption.noteText).not.toContain("Standard Nein");
     expect(emptyOption.semanticDocument.sections.flatMap((section) => section.items)).toHaveLength(0);
     expect(emptyVariant.semanticDocument.sections.flatMap((section) => section.items)).toHaveLength(0);
+  });
+
+  it("gibt bedingte Freitextfelder in Krankenblatt und Patientenbrief aus und lässt nicht sichtbare, leere und explizit ausgelassene Texte weg", () => {
+    const validation = validatePracticeDocumentationBlock({
+      title: "Kontrollplan",
+      blockType: "selection",
+      options: [
+        { value: "selected", label: "Ausgewählt", documentationText: "Standard-Einleitung" },
+        { value: "other", label: "Andere Auswahl", documentationText: "Andere Standardausgabe" },
+      ],
+      additionalFields: [
+        { id: "detail", label: "Zusatzangabe", type: "textarea", showForOptionValues: ["selected"] },
+        { id: "hidden", label: "Nicht sichtbare Angabe", type: "text", showForOptionValues: ["other"] },
+        { id: "unanswered", label: "Unbeantwortete Angabe", type: "text", showForOptionValues: ["selected"] },
+      ],
+      outputVariants: {
+        krankenblatt: {
+          outputMode: "none",
+          optionTexts: { __primary: { selected: { outputMode: "none" } } },
+          fieldTexts: {
+            detail: {
+              outputMode: "text",
+              documentationSegments: [
+                { kind: "text", text: "Krankenblatt: " },
+                { kind: "answerRef", fieldId: "detail" },
+              ],
+            },
+            hidden: { documentationText: "Nicht sichtbarer gespeicherter Wert" },
+            unanswered: { documentationText: "Nicht beantworteter Wert" },
+          },
+        },
+        patientenbrief: {
+          outputMode: "none",
+          optionTexts: { __primary: { selected: { outputMode: "none" } } },
+          fieldTexts: {
+            detail: {
+              outputMode: "text",
+              documentationSegments: [
+                { kind: "text", text: "Patientenbrief: " },
+                { kind: "answerRef", fieldId: "detail" },
+              ],
+            },
+            hidden: { documentationText: "Nicht sichtbarer gespeicherter Wert" },
+            unanswered: { documentationText: "Nicht beantworteter Wert" },
+          },
+        },
+      },
+    });
+    expect(validation.ok).toBe(true);
+    if (!validation.ok) return;
+    const definition = buildPracticeDocumentationBlockDefinition(validation.value);
+    const frozenBlocks = resolvePracticeDocumentationBlocks([{ definition }]);
+    const primaryQuestionId = frozenBlocks[0]!.questions[0]!.id;
+    expect(frozenBlocks[0]?.questions.map((question) => question.id)).toEqual([
+      primaryQuestionId,
+      "detail",
+      "hidden",
+      "unanswered",
+    ]);
+    expect(frozenBlocks[0]?.documentationOutputVariants?.krankenblatt?.fieldTexts).toHaveProperty("detail");
+    const answers = {
+      [primaryQuestionId]: "selected",
+      detail: "Kontrolle in vier Wochen",
+      hidden: "Verborgener Wert",
+      unanswered: "",
+    };
+    const visibleQuestionIds = computeVisibleQuestionIds(
+      frozenBlocks[0]!.conditionalRules,
+      frozenBlocks[0]!.questions.map((question) => question.id),
+      answers,
+    );
+    expect(visibleQuestionIds.has("detail")).toBe(true);
+    expect(visibleQuestionIds.has("hidden")).toBe(false);
+
+    for (const [variantId, expectedText] of [
+      ["krankenblatt", "Krankenblatt: Kontrolle in vier Wochen"],
+      ["patientenbrief", "Patientenbrief: Kontrolle in vier Wochen"],
+    ] as const) {
+      const projection = buildPracticeOutputProjection({ answers, frozenBlocks, outputVariantId: variantId });
+      const xml = buildStructuredAppXml(projection.semanticDocument);
+
+      expect(projection.outputStatus).toBe("text");
+      expect(projection.compactText).toContain(expectedText);
+      expect(projection.compactText).not.toContain("Standard-Einleitung");
+      expect(projection.compactText).not.toContain("Verborgener Wert");
+      expect(projection.compactText).not.toContain("Nicht beantworteter Wert");
+      expect(xml).not.toContain("Standard-Einleitung");
+      expect(xml).not.toContain("\u200B");
+      expect(xml).toContain(expectedText);
+    }
   });
 
   it("unterscheidet in der Projektion bewusst keine Ausgabe von fehlender Konfiguration", () => {

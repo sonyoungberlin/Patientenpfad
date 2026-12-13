@@ -90,17 +90,18 @@ function collectReferences(
   answers: Record<string, string>,
   questionsById: ReadonlyMap<string, QuestionDefinition>,
   result: Set<string>,
+  sourceQuestionId?: string,
 ): void {
   for (const segment of segments ?? []) {
     if (segment.kind === "answerRef") {
-      result.add(segment.questionId);
+      if (segment.questionId !== sourceQuestionId) result.add(segment.questionId);
     } else if (segment.kind === "conditional") {
       const question = questionsById.get(segment.questionId);
       const raw = answers[segment.questionId] ?? "";
       const matches = question?.type === "multi_select"
         ? parseMultiSelectValue(raw, getQuestionOptionValues(question)).includes(segment.optionValue)
         : raw === segment.optionValue;
-      if (matches) collectReferences(segment.segments, answers, questionsById, result);
+      if (matches) collectReferences(segment.segments, answers, questionsById, result, sourceQuestionId);
     }
   }
 }
@@ -294,10 +295,7 @@ export function buildPracticeOutputProjection(input: {
     }
 
     for (const { questionId, output } of fieldOutputs) {
-      collectReferences(output.documentationSegments, answers, questionsById, references);
-      for (const segment of output.documentationSegments ?? []) {
-        if (segment.kind === "answerRef" && segment.questionId !== questionId) references.add(segment.questionId);
-      }
+      collectReferences(output.documentationSegments, answers, questionsById, references, questionId);
     }
 
     const repeatableItems: SemanticDocumentItem[] = [];
