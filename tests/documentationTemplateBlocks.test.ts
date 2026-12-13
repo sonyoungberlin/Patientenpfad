@@ -12,12 +12,25 @@ import {
 } from "@/lib/practice/documentationBlocks";
 import { buildStructuredAppXml } from "@/lib/questionnaire/appTextXml";
 import { buildPracticeOutputProjection } from "@/lib/questionnaire/practiceOutputProjection";
+import { formatSelectedOptionList } from "@/lib/questionnaire/selectedOptionList";
 import { buildSemanticMedicalRecordDocument } from "@/lib/questionnaire/buildMedicalRecordNote";
 import { computeVisibleQuestionIds, evaluateCondition } from "@/lib/questionnaire/conditionalLogic";
 import { resolveRepeatableFieldDocumentation } from "@/lib/questionnaire/formatAnswer";
 import { buildQuestionnairePdfBytes } from "@/lib/questionnaire/pdfRenderer";
 import { buildOptionsByQuestionId } from "@/lib/questionnaire/multiSelect";
 import { validateFrozenAnswers } from "@/lib/questionnaire/validateFrozenAnswers";
+
+describe("Aufzählung im Fließtext formatieren", () => {
+  it.each([
+    [[], ""],
+    [["A"], "A"],
+    [["A", "B"], "A und B"],
+    [["A", "B", "C"], "A, B und C"],
+    [[" A ", "", " B ", "C"], "A, B und C"],
+  ])("formatiert %j als %j", (fragments, expected) => {
+    expect(formatSelectedOptionList(fragments)).toBe(expected);
+  });
+});
 
 async function extractPdfText(bytes: Uint8Array): Promise<string> {
   await PDFDocument.load(bytes);
@@ -1220,6 +1233,201 @@ describe("Dokumentationsbausteine der Praxisbibliothek", () => {
     expect(emptyOption.noteText).not.toContain("Standard Nein");
     expect(emptyOption.semanticDocument.sections.flatMap((section) => section.items)).toHaveLength(0);
     expect(emptyVariant.semanticDocument.sections.flatMap((section) => section.items)).toHaveLength(0);
+  });
+
+  it("validiert Quelltyp, vollständige Optionsabdeckung und nicht-rekursive Variantenfragmente", () => {
+    const listSegment = { kind: "selectedOptionList", fieldId: "__primary" };
+    const base = {
+      title: "Themen",
+      blockType: "list",
+      options: [
+        { value: "sleep", label: "Schlaf", documentationText: "Standard Schlaf" },
+        { value: "activity", label: "Aktivität", documentationText: "Standard Aktivität" },
+      ],
+    };
+    const variant = (optionTexts: Record<string, unknown>) => ({
+      patientenbrief: {
+        documentationSegments: [{ kind: "text", text: "Besprochen: " }, listSegment, { kind: "text", text: "." }],
+        optionTexts,
+      },
+    });
+
+    expect(validatePracticeDocumentationBlock({
+      ...base,
+      outputVariants: variant({ __primary: { sleep: { documentationText: "Schlafqualität" } } }),
+    }).ok).toBe(false);
+    expect(validatePracticeDocumentationBlock({
+      ...base,
+      options: [
+        { ...base.options[0], documentationSegments: [listSegment] },
+        base.options[1],
+      ],
+    }).ok).toBe(false);
+    expect(validatePracticeDocumentationBlock({
+      ...base,
+      outputVariants: variant({ __primary: {
+        sleep: { documentationText: "Schlafqualität" },
+        activity: { documentationSegments: [listSegment] },
+      } }),
+    }).ok).toBe(false);
+    expect(validatePracticeDocumentationBlock({
+      ...base,
+      outputVariants: variant({ __primary: {
+        sleep: { documentationText: "Schlafqualität" },
+        activity: { outputMode: "none" },
+      } }),
+    }).ok).toBe(true);
+    expect(validatePracticeDocumentationBlock({
+      ...base,
+      blockType: "selection",
+      outputVariants: variant({ __primary: {
+        sleep: { documentationText: "Schlafqualität" },
+        activity: { documentationText: "Alltagsbelastbarkeit" },
+      } }),
+    }).ok).toBe(false);
+  });
+
+  it("projiziert variantenspezifische Aufzählungen für Primär- und Zusatzfelder ohne Dopplungen", () => {
+    const validation = validatePracticeDocumentationBlock({
+      title: "Beratung und Therapieziele",
+      blockType: "list",
+      options: [
+        { value: "sleep", label: "Schlaf", documentationText: "Standard Schlaf" },
+        { value: "activity", label: "Aktivität", documentationText: "Standard Aktivität" },
+        { value: "excluded", label: "Nicht angesprochen", documentationText: "Standard ausgeschlossen" },
+      ],
+      additionalFields: [{
+        id: "goals",
+        label: "Therapieziele",
+        type: "multi_select",
+        options: [
+          { value: "sleep_goal", label: "Schlaf verbessern" },
+          { value: "activity_goal", label: "Aktivität steigern" },
+        ],
+        showForOptionValues: ["sleep"],
+      }],
+      outputVariants: {
+        facharztbrief: {
+          documentationSegments: [
+            { kind: "text", text: "Beratungsthemen: " },
+            { kind: "selectedOptionList", fieldId: "__primary" },
+            { kind: "text", text: "." },
+          ],
+          optionTexts: { __primary: {
+            sleep: { documentationText: "Schlafqualität" },
+            activity: { documentationText: "Alltagsbelastbarkeit" },
+            excluded: { outputMode: "none" },
+          } },
+        },
+        patientenbrief: {
+          documentationSegments: [
+            { kind: "text", text: "Therapieziele: " },
+            { kind: "selectedOptionList", fieldId: "goals" },
+            { kind: "text", text: "." },
+          ],
+          optionTexts: { goals: {
+            sleep_goal: { documentationText: "besser schlafen" },
+            activity_goal: { documentationText: "Bewegung schrittweise steigern" },
+          } },
+        },
+        krankenblatt: {
+          documentationSegments: [
+            { kind: "text", text: "Im Gespräch standen " },
+            { kind: "selectedOptionList", fieldId: "__primary" },
+            { kind: "text", text: " im Mittelpunkt." },
+          ],
+          optionTexts: { __primary: {
+            sleep: { documentationText: "Schlaf" },
+            activity: { documentationText: "Aktivität" },
+            excluded: { documentationText: "Alltagsstruktur" },
+          } },
+        },
+      },
+    });
+    expect(validation.ok).toBe(true);
+    if (!validation.ok) return;
+    const frozenBlocks = resolvePracticeDocumentationBlocks([{
+      definition: buildPracticeDocumentationBlockDefinition(validation.value),
+    }]);
+    const questionId = frozenBlocks[0]!.questions[0]!.id;
+    const answers = {
+      [questionId]: "sleep, activity, excluded",
+      goals: "sleep_goal, activity_goal",
+    };
+    const project = (outputVariantId: string) => buildPracticeOutputProjection({ answers, frozenBlocks, outputVariantId })
+      .semanticDocument.sections.flatMap((section) => section.items)
+      .filter((item) => item.type !== "heading")
+      .map((item) => item.text);
+
+    expect(project("facharztbrief")).toEqual(["Beratungsthemen: Schlafqualität und Alltagsbelastbarkeit."]);
+    expect(project("patientenbrief")).toEqual(["Therapieziele: besser schlafen und Bewegung schrittweise steigern."]);
+    expect(project("krankenblatt")).toEqual(["Im Gespräch standen Schlaf, Aktivität und Alltagsstruktur im Mittelpunkt."]);
+
+    const incompleteFrozenBlocks = JSON.parse(JSON.stringify(frozenBlocks)) as typeof frozenBlocks;
+    delete incompleteFrozenBlocks[0]!.documentationOutputVariants!.facharztbrief!.optionTexts![questionId]!.activity;
+    const incompleteProjection = buildPracticeOutputProjection({
+      answers,
+      frozenBlocks: incompleteFrozenBlocks,
+      outputVariantId: "facharztbrief",
+    });
+    expect(incompleteProjection.noteText).not.toContain("Beratungsthemen:");
+
+    const excludedProjection = buildPracticeOutputProjection({
+      answers: { [questionId]: "excluded", goals: "sleep_goal, activity_goal" },
+      frozenBlocks,
+      outputVariantId: "patientenbrief",
+    });
+    expect(excludedProjection.noteText).toBe("");
+    expect(excludedProjection.semanticDocument.sections.flatMap((section) => section.items)).toHaveLength(0);
+  });
+
+  it("hält Aufzählungsfragmente und verbrauchte Optionen je wiederholbarem Eintrag getrennt", () => {
+    const validation = validatePracticeDocumentationBlock({
+      title: "Therapieziele je Eintrag",
+      blockType: "repeatable",
+      additionalFields: [{
+        id: "goals",
+        label: "Therapieziele",
+        type: "multi_select",
+        options: [
+          { value: "sleep", label: "Schlaf" },
+          { value: "activity", label: "Aktivität" },
+        ],
+      }],
+      outputVariants: {
+        patientenbrief: {
+          repeatableGroups: { __primary: {
+            fieldTexts: { goals: { documentationSegments: [
+              { kind: "text", text: "Ziele: " },
+              { kind: "selectedOptionList", fieldId: "goals" },
+              { kind: "text", text: "." },
+            ] } },
+            optionTexts: { goals: {
+              sleep: { documentationText: "besser schlafen" },
+              activity: { documentationText: "mehr Bewegung" },
+            } },
+          } },
+        },
+      },
+    });
+    expect(validation.ok).toBe(true);
+    if (!validation.ok) return;
+    const frozenBlocks = resolvePracticeDocumentationBlocks([{
+      definition: buildPracticeDocumentationBlockDefinition(validation.value),
+    }]);
+    const questionId = frozenBlocks[0]!.questions[0]!.id;
+    const projection = buildPracticeOutputProjection({
+      answers: { [questionId]: JSON.stringify([{ goals: "sleep, activity" }, { goals: "activity" }]) },
+      frozenBlocks,
+      outputVariantId: "patientenbrief",
+    });
+    const rows = projection.semanticDocument.sections.flatMap((section) => section.items)
+      .filter((item) => item.type !== "heading");
+
+    expect(rows.map((item) => item.text)).toEqual([
+      "Ziele: besser schlafen und mehr Bewegung.",
+      "Ziele: mehr Bewegung.",
+    ]);
   });
 
   it("gibt bedingte Freitextfelder in Krankenblatt und Patientenbrief aus und lässt nicht sichtbare, leere und explizit ausgelassene Texte weg", () => {

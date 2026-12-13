@@ -419,6 +419,109 @@ describe("Dokumentationsbibliothek Inline-Bearbeitung", () => {
     await act(async () => root.unmount());
   });
 
+  it("speichert und lädt Aufzählungen im Fließtext samt Quellenwahl und Vorschau", async () => {
+    const originalFetch = global.fetch;
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+    global.fetch = fetchMock as jest.Mock;
+    const definition = buildPracticeDocumentationBlockDefinition({
+      title: "Beratungsthemen",
+      blockType: "list",
+      options: [
+        { value: "sleep", label: "Schlaf", documentationText: "Standard Schlaf" },
+        { value: "activity", label: "Aktivität", documentationText: "Standard Aktivität" },
+      ],
+    });
+    const container = createContainer();
+    const root = createRoot(container);
+    const renderLibrary = (currentDefinition: PracticeDocumentationBlockDefinition) => (
+      <DocumentationLibraryClient initialBlocks={[{
+        id: currentDefinition.block.id,
+        title: currentDefinition.block.label,
+        definition: currentDefinition,
+        isActive: true,
+      }]} />
+    );
+    const setSelectValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
+    const setTextareaValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    await act(async () => root.render(renderLibrary(definition)));
+    await clickEdit(container, "Bearbeiten");
+
+    const patientVariant = container.querySelector<HTMLElement>('[data-output-variant="patientenbrief"]')!;
+    await act(async () => patientVariant.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await act(async () => {
+      Array.from(container.querySelectorAll("summary"))
+        .find((summary) => summary.textContent === "Ausgabevarianten (optional)")?.click();
+    });
+    const chooseTextMode = async (label: string) => {
+      const status = container.querySelector<HTMLSelectElement>(`select[aria-label="${label} Ausgabestatus"]`)!;
+      await act(async () => {
+        setSelectValue?.call(status, "text");
+        status.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    };
+    await chooseTextMode("Ausgabetext des Bausteins");
+    const composeDetails = Array.from(patientVariant.querySelectorAll("details"))
+      .find((details) => details.querySelector("summary")?.textContent === "Zusammengesetzten Ausgabetext bearbeiten")!;
+    await act(async () => composeDetails.querySelector("summary")?.click());
+    await act(async () => {
+      Array.from(composeDetails.querySelectorAll("button"))
+        .find((button) => button.textContent === "Segment hinzufügen")?.click();
+    });
+    const listKind = patientVariant.querySelector<HTMLSelectElement>(
+      'select[aria-label="Ausgabetext des Bausteins Segmentart 1"]',
+    )!;
+    await act(async () => {
+      setSelectValue?.call(listKind, "selectedOptionList");
+      listKind.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(patientVariant.textContent).toContain("Für 2 ausgewählte Optionen fehlen noch Varianten-Ausgabetexte");
+
+    for (const [label, text] of [["Schlaf", "Schlafberatung"], ["Aktivität", "Bewegungsaufbau"]]) {
+      await chooseTextMode(`Ausgabe für Option: ${label}`);
+      const textarea = Array.from(patientVariant.querySelectorAll<HTMLLabelElement>("label"))
+        .find((candidate) => candidate.textContent?.includes(`Ausgabe für Option: ${label}`) && candidate.querySelector("textarea"))
+        ?.querySelector<HTMLTextAreaElement>("textarea")!;
+      await act(async () => {
+        setTextareaValue?.call(textarea, text);
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    expect(patientVariant.textContent).toContain("Vorschau: Schlafberatung und Bewegungsaufbau");
+    await act(async () => {
+      Array.from(container.querySelectorAll("button"))
+        .find((button) => button.textContent === "Speichern")?.click();
+      await Promise.resolve();
+    });
+
+    const savedInput = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(savedInput.outputVariants.patientenbrief).toMatchObject({
+      documentationSegments: [{ kind: "selectedOptionList", fieldId: "__primary" }],
+      optionTexts: { __primary: {
+        sleep: { outputMode: "text", documentationText: "Schlafberatung" },
+        activity: { outputMode: "text", documentationText: "Bewegungsaufbau" },
+      } },
+    });
+    const reopened = parsePracticeDocumentationBlockDefinition({
+      ...definition,
+      outputVariants: savedInput.outputVariants,
+    });
+    await act(async () => root.render(renderLibrary(reopened)));
+    await clickEdit(container, "Bearbeiten");
+    await act(async () => {
+      Array.from(container.querySelectorAll("summary"))
+        .find((summary) => summary.textContent === "Ausgabevarianten (optional)")?.click();
+    });
+    const reopenedSection = container.querySelector<HTMLElement>('[data-output-variant="patientenbrief"]')!;
+    expect(reopenedSection.querySelector<HTMLSelectElement>(
+      'select[aria-label="Ausgabetext des Bausteins Segmentart 1"]',
+    )?.value).toBe("selectedOptionList");
+    expect(reopenedSection.textContent).toContain("Vorschau: Schlafberatung und Bewegungsaufbau");
+    expect(reopenedSection.textContent).not.toContain("ausgewählte Optionen fehlen");
+
+    global.fetch = originalFetch;
+    await act(async () => root.unmount());
+  });
+
   it("speichert und lädt den Status Nicht relevant getrennt von fehlender Konfiguration", async () => {
     const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
     global.fetch = fetchMock as jest.Mock;

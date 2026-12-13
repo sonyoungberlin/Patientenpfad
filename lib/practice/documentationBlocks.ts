@@ -78,6 +78,7 @@ function hasOutputVariantSegments(raw: unknown): boolean {
   return Array.isArray(raw) && raw.some((segment) => isRecord(segment) && (
     (segment.kind === "text" && typeof segment.text === "string" && Boolean(segment.text.trim())) ||
     segment.kind === "answerRef" ||
+    segment.kind === "selectedOptionList" ||
     (segment.kind === "conditional" && hasOutputVariantSegments(segment.segments))
   ));
 }
@@ -213,6 +214,7 @@ export type PracticeDocumentationOptionInput = {
 export type PracticeDocumentationSegmentInput =
   | { kind: "text"; text: string }
   | { kind: "answerRef"; fieldId: string }
+  | { kind: "selectedOptionList"; fieldId: string }
   | { kind: "conditional"; fieldId: string; optionValue: string; segments: PracticeDocumentationSegmentInput[] };
 
 export type PracticeDocumentationFieldOptionInput = {
@@ -264,17 +266,19 @@ function segmentReferencesOption(
   fieldId: string,
   optionValue: string,
 ): boolean {
-  return segments?.some((segment) => segment.kind === "conditional" && (
-    (segment.fieldId === fieldId && segment.optionValue === optionValue) ||
-    segmentReferencesOption(segment.segments, fieldId, optionValue)
-  )) ?? false;
+  return segments?.some((segment) => segment.kind === "selectedOptionList"
+    ? segment.fieldId === fieldId
+    : segment.kind === "conditional" && (
+      (segment.fieldId === fieldId && segment.optionValue === optionValue) ||
+      segmentReferencesOption(segment.segments, fieldId, optionValue)
+    )) ?? false;
 }
 
 function segmentReferencesField(
   segments: PracticeDocumentationSegmentInput[] | undefined,
   fieldId: string,
 ): boolean {
-  return segments?.some((segment) => segment.kind === "answerRef"
+  return segments?.some((segment) => segment.kind === "answerRef" || segment.kind === "selectedOptionList"
     ? segment.fieldId === fieldId
     : segment.kind === "conditional" && (
       segment.fieldId === fieldId || segmentReferencesField(segment.segments, fieldId)
@@ -299,7 +303,7 @@ function remapSegmentField(
 ): PracticeDocumentationSegmentInput[] | undefined {
   return segments?.map((segment) => segment.kind === "text"
     ? segment
-    : segment.kind === "answerRef"
+    : segment.kind === "answerRef" || segment.kind === "selectedOptionList"
       ? { ...segment, fieldId: segment.fieldId === oldFieldId ? newFieldId : segment.fieldId }
       : {
         ...segment,
@@ -703,7 +707,7 @@ function normalizeSegments(raw: unknown): PracticeDocumentationSegmentInput[] | 
     throw new Error("Der Ausgabetext enthält ungültige Segmente.");
   }
   return raw.map((item) => {
-    if (!isRecord(item) || (item.kind !== "text" && item.kind !== "answerRef" && item.kind !== "conditional")) {
+    if (!isRecord(item) || (item.kind !== "text" && item.kind !== "answerRef" && item.kind !== "selectedOptionList" && item.kind !== "conditional")) {
       throw new Error("Der Ausgabetext enthält ein ungültiges Segment.");
     }
     if (item.kind === "text") {
@@ -719,6 +723,9 @@ function normalizeSegments(raw: unknown): PracticeDocumentationSegmentInput[] | 
         optionValue: normalizeText(item.optionValue, "Bedingungswert", 240),
         segments: normalizeSegments(item.segments) ?? [],
       };
+    }
+    if (item.kind === "selectedOptionList") {
+      return { kind: "selectedOptionList", fieldId: normalizeText(item.fieldId, "Mehrfachauswahlreferenz", 160) };
     }
     return { kind: "answerRef", fieldId: normalizeText(item.fieldId, "Zusatzfeld-Referenz", 160) };
   });
@@ -855,16 +862,39 @@ export function validatePracticeDocumentationBlock(input: unknown): ValidationRe
             ? ["ja"]
             : (field.options ?? []).map((option) => option.value),
       )]));
-      const validateRepeatableSegments = (segments: PracticeDocumentationSegmentInput[]): void => {
+      const containsSelectedOptionList = (segments: PracticeDocumentationSegmentInput[] | undefined): boolean =>
+        segments?.some((segment) => segment.kind === "selectedOptionList" ||
+          (segment.kind === "conditional" && containsSelectedOptionList(segment.segments))) ?? false;
+      const validateRepeatableSegments = (
+        segments: PracticeDocumentationSegmentInput[],
+        group?: PracticeDocumentationRepeatableVariantInput,
+      ): void => {
         for (const segment of segments) {
           if (segment.kind === "answerRef" && !repeatableFieldIds.has(segment.fieldId)) {
             throw new Error("Der Ausgabetext verweist auf ein unbekanntes Wiederholungsfeld.");
+          }
+          if (segment.kind === "selectedOptionList") {
+            const field = repeatableFieldById.get(segment.fieldId);
+            if (!group || field?.type !== "multi_select") {
+              throw new Error("Aufzählungen im Fließtext benötigen ein Mehrfachauswahlfeld in einer Ausgabevariante.");
+            }
+            const optionOutputs = group.optionTexts?.[segment.fieldId] ?? {};
+            for (const option of field.options ?? []) {
+              const output = optionOutputs[option.value];
+              if (!hasVariantOutputConfiguration(output)) {
+                throw new Error("Für jede Option der Fließtext-Aufzählung muss ein Ausgabetext oder ‚keine Ausgabe‘ festgelegt sein.");
+              }
+              if (output?.outputMode !== "none" && containsSelectedOptionList(output.documentationSegments)) {
+                throw new Error("Optionsfragmente einer Fließtext-Aufzählung dürfen keine weitere Fließtext-Aufzählung enthalten.");
+              }
+            }
+            continue;
           }
           if (segment.kind === "conditional") {
             if (!repeatableFieldIds.has(segment.fieldId) || !(repeatableOptions.get(segment.fieldId)?.has(segment.optionValue) ?? false)) {
               throw new Error("Die bedingte Ausgabe verweist auf ein unbekanntes Wiederholungsfeld oder Auswahlwert.");
             }
-            validateRepeatableSegments(segment.segments);
+            validateRepeatableSegments(segment.segments, group);
           }
         }
       };
@@ -888,16 +918,44 @@ export function validatePracticeDocumentationBlock(input: unknown): ValidationRe
           for (const output of [
             ...Object.values(group.fieldTexts ?? {}),
             ...Object.values(group.optionTexts ?? {}).flatMap((options) => Object.values(options)),
-          ]) validateRepeatableSegments(output.documentationSegments ?? []);
+          ]) validateRepeatableSegments(output.documentationSegments ?? [], group);
         }
       }
     } else if (Object.values(value.outputVariants ?? {}).some((variant) => variant.repeatableGroups)) {
       throw new Error("Wiederholungs-Ausgabevarianten sind nur für Detailblöcke zulässig.");
     }
-    const validateSegments = (segments: PracticeDocumentationSegmentInput[], currentIndex: number): void => {
+    const containsSelectedOptionList = (segments: PracticeDocumentationSegmentInput[] | undefined): boolean =>
+      segments?.some((segment) => segment.kind === "selectedOptionList" ||
+        (segment.kind === "conditional" && containsSelectedOptionList(segment.segments))) ?? false;
+    const validateSegments = (
+      segments: PracticeDocumentationSegmentInput[],
+      currentIndex: number,
+      optionTexts?: Record<string, Record<string, PracticeDocumentationVariantOutputTextInput>>,
+    ): void => {
       for (const segment of segments) {
         if (segment.kind === "answerRef") {
           if (segment.fieldId !== "__primary" && !fieldIds.has(segment.fieldId)) throw new Error("Der Ausgabetext verweist auf eine unbekannte Zusatzangabe.");
+          continue;
+        }
+        if (segment.kind === "selectedOptionList") {
+          const sourceField = additionalFields.find((field) => field.id === segment.fieldId);
+          const isPrimaryMultiSelect = segment.fieldId === "__primary" && normalizedType === "list";
+          if (!optionTexts || (!isPrimaryMultiSelect && sourceField?.type !== "multi_select")) {
+            throw new Error("Aufzählungen im Fließtext benötigen ein Mehrfachauswahlfeld in einer Ausgabevariante.");
+          }
+          const sourceValues = isPrimaryMultiSelect
+            ? (value.options ?? []).map((option) => option.value ?? option.label)
+            : (sourceField?.options ?? []).map((option) => option.value);
+          const outputs = optionTexts[segment.fieldId] ?? {};
+          for (const optionValue of sourceValues) {
+            const output = outputs[optionValue];
+            if (!hasVariantOutputConfiguration(output)) {
+              throw new Error("Für jede Option der Fließtext-Aufzählung muss ein Ausgabetext oder ‚keine Ausgabe‘ festgelegt sein.");
+            }
+            if (output?.outputMode !== "none" && containsSelectedOptionList(output.documentationSegments)) {
+              throw new Error("Optionsfragmente einer Fließtext-Aufzählung dürfen keine weitere Fließtext-Aufzählung enthalten.");
+            }
+          }
           continue;
         }
         if (segment.kind === "conditional") {
@@ -905,7 +963,7 @@ export function validatePracticeDocumentationBlock(input: unknown): ValidationRe
           if (!optionValuesFor(segment.fieldId).has(segment.optionValue)) {
             throw new Error("Die bedingte Ausgabe verweist auf einen unbekannten Auswahlwert.");
           }
-          validateSegments(segment.segments, currentIndex + 1);
+          validateSegments(segment.segments, currentIndex + 1, optionTexts);
         }
       }
     };
@@ -913,10 +971,10 @@ export function validatePracticeDocumentationBlock(input: unknown): ValidationRe
     if (value.documentationSegments) validateSegments(value.documentationSegments, additionalFields.length);
     const validFieldIds = new Set(["__primary", ...fieldIds]);
     for (const variant of Object.values(value.outputVariants ?? {})) {
-      if (variant.documentationSegments) validateSegments(variant.documentationSegments, additionalFields.length);
+      if (variant.documentationSegments) validateSegments(variant.documentationSegments, additionalFields.length, variant.optionTexts);
       for (const [fieldId, output] of Object.entries(variant.fieldTexts ?? {})) {
         if (!validFieldIds.has(fieldId)) throw new Error("Eine Ausgabevariante verweist auf ein unbekanntes Feld.");
-        if (output.documentationSegments) validateSegments(output.documentationSegments, additionalFields.length);
+        if (output.documentationSegments) validateSegments(output.documentationSegments, additionalFields.length, variant.optionTexts);
       }
       for (const [fieldId, optionOutputs] of Object.entries(variant.optionTexts ?? {})) {
         if (!validFieldIds.has(fieldId)) throw new Error("Eine Ausgabevariante verweist auf unbekannte Auswahlfelder.");
@@ -927,7 +985,7 @@ export function validatePracticeDocumentationBlock(input: unknown): ValidationRe
           throw new Error("Eine Ausgabevariante verweist auf eine unbekannte Auswahloption.");
         }
         for (const output of Object.values(optionOutputs)) {
-          if (output.documentationSegments) validateSegments(output.documentationSegments, additionalFields.length);
+          if (output.documentationSegments) validateSegments(output.documentationSegments, additionalFields.length, variant.optionTexts);
         }
       }
     }
@@ -1094,6 +1152,7 @@ export function buildPracticeDocumentationBlockDefinition(
       const mapSegment = (segment: PracticeDocumentationSegmentInput): RepeatableDocumentationSegment => {
         if (segment.kind === "text") return segment;
         if (segment.kind === "answerRef") return { kind: "fieldRef", fieldKey: segment.fieldId };
+        if (segment.kind === "selectedOptionList") return { kind: "selectedOptionList", fieldKey: segment.fieldId };
         return {
           kind: "conditional",
           fieldKey: segment.fieldId,
@@ -1166,6 +1225,10 @@ export function buildPracticeDocumentationBlockDefinition(
     const mapSegment = (segment: PracticeDocumentationSegmentInput): DocumentationSegment => {
       if (segment.kind === "text") return segment;
       if (segment.kind === "answerRef") return { kind: "answerRef", questionId: fieldQuestionIds.get(segment.fieldId) ?? "" };
+      if (segment.kind === "selectedOptionList") return {
+        kind: "selectedOptionList",
+        questionId: segment.fieldId === "__primary" ? primaryQuestion.id : fieldQuestionIds.get(segment.fieldId) ?? "",
+      };
       const sourceField = segment.fieldId === "__primary"
         ? undefined
         : input.additionalFields?.find((field) => field.id === segment.fieldId);
@@ -1190,6 +1253,12 @@ export function buildPracticeDocumentationBlockDefinition(
     if (segment.kind === "text") return segment;
     if (segment.kind === "answerRef") {
       return { kind: "answerRef", questionId: segment.fieldId === "__primary" ? primaryQuestion.id : fieldQuestionIds.get(segment.fieldId) ?? "" };
+    }
+    if (segment.kind === "selectedOptionList") {
+      return {
+        kind: "selectedOptionList",
+        questionId: segment.fieldId === "__primary" ? primaryQuestion.id : fieldQuestionIds.get(segment.fieldId) ?? "",
+      };
     }
     const sourceField = segment.fieldId === "__primary"
       ? undefined
@@ -1318,6 +1387,9 @@ function freezeDocumentationOutputVariants(
       if (segment.kind === "answerRef") {
         return { kind: "answerRef", questionId: questionIdForField(segment.fieldId) };
       }
+      if (segment.kind === "selectedOptionList") {
+        return { kind: "selectedOptionList", questionId: questionIdForField(segment.fieldId) };
+      }
       return {
         kind: "conditional",
         questionId: questionIdForField(segment.fieldId),
@@ -1343,6 +1415,7 @@ function freezeDocumentationOutputVariants(
       : groupSchema.find((candidate) => candidate.key === segment.fieldId);
     const fieldKey = field?.key ?? segment.fieldId;
     if (segment.kind === "answerRef") return { kind: "fieldRef", fieldKey };
+    if (segment.kind === "selectedOptionList") return { kind: "selectedOptionList", fieldKey };
     const option = field?.options?.find((candidate) => (
       getQuestionOptionValue(candidate) === segment.optionValue ||
       (typeof candidate !== "string" && candidate.label === segment.optionValue)

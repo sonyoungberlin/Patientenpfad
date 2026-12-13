@@ -21,6 +21,7 @@ import type {
 } from "@/lib/practice/documentationBlocks";
 import type { DocumentationSegment, RepeatableDocumentationSegment } from "@/lib/questionnaire/blockCatalog";
 import { PRACTICE_DOCUMENTATION_PROFILE_BLOCKS } from "@/lib/practice/documentationProfileBlocks";
+import { formatSelectedOptionList } from "@/lib/questionnaire/selectedOptionList";
 
 type BlockRow = {
   id: string;
@@ -54,6 +55,7 @@ type Draft = {
 type SegmentSource = {
   id: string;
   label: string;
+  isMultiSelect: boolean;
   options: Array<{ value: string; label: string }>;
 };
 
@@ -61,6 +63,7 @@ function DocumentationVariantOutputEditor({
   label,
   value,
   sources,
+  optionTexts = {},
   disabled,
   useInstanceDefault = false,
   onChange,
@@ -68,6 +71,7 @@ function DocumentationVariantOutputEditor({
   label: string;
   value: PracticeDocumentationVariantOutputTextInput;
   sources: SegmentSource[];
+  optionTexts?: Record<string, Record<string, PracticeDocumentationVariantOutputTextInput>>;
   disabled: boolean;
   useInstanceDefault?: boolean;
   onChange: (value: PracticeDocumentationVariantOutputTextInput) => void;
@@ -132,6 +136,32 @@ function DocumentationVariantOutputEditor({
             const conditionalSource = segment.kind === "conditional"
               ? sources.find((source) => source.id === segment.fieldId)
               : undefined;
+            const optionListSource = segment.kind === "selectedOptionList"
+              ? sources.find((source) => source.id === segment.fieldId)
+              : undefined;
+            const listOptions = optionListSource?.options ?? [];
+            const missingListOptions = listOptions.filter((option) => {
+              const output = optionTexts[optionListSource?.id ?? ""]?.[option.value];
+              return !output || (output.outputMode !== "none" && output.outputMode !== "text" &&
+                !output.documentationText?.trim() && !output.documentationSegments?.length);
+            });
+            const listFragments = listOptions.flatMap((option) => {
+              const output = optionTexts[optionListSource?.id ?? ""]?.[option.value];
+              if (!output || output.outputMode === "none") return [];
+              const fragment = output.documentationText?.trim() || (output.documentationSegments ?? [])
+                .map((nested) => nested.kind === "text" ? nested.text : "…")
+                .join("").trim();
+              return fragment ? [fragment] : [];
+            });
+            const listPreview = formatSelectedOptionList(listFragments.slice(0, 3));
+            const previewText = segments.map((part) => part.kind === "text"
+              ? part.text
+              : part.kind === "answerRef"
+                ? "…"
+                : part.kind === "selectedOptionList"
+                  ? listPreview || "…"
+                  : part.segments.map((nested) => nested.kind === "text" ? nested.text : "…").join("")
+            ).join("").trim();
             return <div key={index} style={{ display: "grid", gap: "0.35rem", borderBottom: "1px solid #ddd", paddingBottom: "0.4rem" }}>
               <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
                 <select
@@ -141,6 +171,10 @@ function DocumentationVariantOutputEditor({
                     const kind = event.target.value;
                     if (kind === "text") updateSegment(index, { kind: "text", text: "" });
                     else if (kind === "answerRef") updateSegment(index, { kind: "answerRef", fieldId: firstSourceId });
+                    else if (kind === "selectedOptionList") {
+                      const source = sources.find((candidate) => candidate.isMultiSelect);
+                      updateSegment(index, { kind: "selectedOptionList", fieldId: source?.id ?? "" });
+                    }
                     else {
                       const source = sources.find((candidate) => candidate.options.length > 0);
                       updateSegment(index, {
@@ -156,6 +190,7 @@ function DocumentationVariantOutputEditor({
                 >
                   <option value="text">Fester Text</option>
                   <option value="answerRef">Antwortreferenz</option>
+                  {sources.some((source) => source.isMultiSelect) && <option value="selectedOptionList">Aufzählung im Fließtext</option>}
                   {sources.some((source) => source.options.length > 0) && <option value="conditional">Bedingung</option>}
                 </select>
                 {segment.kind === "text" && <input
@@ -170,6 +205,20 @@ function DocumentationVariantOutputEditor({
                   onChange={(event) => updateSegment(index, { fieldId: event.target.value })}
                   disabled={disabled}
                 >{sources.map((source) => <option key={source.id} value={source.id}>{source.label}</option>)}</select>}
+                {segment.kind === "selectedOptionList" && <>
+                  <select
+                    aria-label={`${label} Mehrfachauswahlfeld ${index + 1}`}
+                    value={segment.fieldId}
+                    onChange={(event) => updateSegment(index, { fieldId: event.target.value })}
+                    disabled={disabled}
+                  >{sources.filter((source) => source.isMultiSelect).map((source) => <option key={source.id} value={source.id}>{source.label}</option>)}</select>
+                  {missingListOptions.length > 0 && <p role="alert" className="text-error text-small" style={{ margin: 0 }}>
+                    Für {missingListOptions.length} ausgewählte Option{missingListOptions.length === 1 ? " fehlt" : "en fehlen"} noch Varianten-Ausgabetexte oder eine ausdrückliche Ausschlussmarkierung.
+                  </p>}
+                  <p className="text-muted text-small" style={{ margin: 0 }}>
+                    Vorschau: {previewText || "Der Satz erscheint nur, wenn mindestens ein Fragment ausgegeben wird."}
+                  </p>
+                </>}
                 {segment.kind === "conditional" && <>
                   <select
                     aria-label={`${label} Bedingungsfeld ${index + 1}`}
@@ -355,6 +404,10 @@ export default function DocumentationLibraryClient({
         kind: "answerRef",
         fieldId: segment.questionId === question.id ? "__primary" : fieldIdForQuestion.get(segment.questionId) ?? segment.questionId,
       };
+      if (segment.kind === "selectedOptionList") return {
+        kind: "selectedOptionList",
+        fieldId: segment.questionId === question.id ? "__primary" : fieldIdForQuestion.get(segment.questionId) ?? segment.questionId,
+      };
       return {
         kind: "conditional",
         fieldId: segment.questionId === question.id ? "__primary" : fieldIdForQuestion.get(segment.questionId) ?? segment.questionId,
@@ -365,6 +418,7 @@ export default function DocumentationLibraryClient({
     const mapRepeatableDocumentationSegment = (segment: RepeatableDocumentationSegment): PracticeDocumentationSegmentInput => {
       if (segment.kind === "text") return segment;
       if (segment.kind === "fieldRef") return { kind: "answerRef", fieldId: segment.fieldKey };
+      if (segment.kind === "selectedOptionList") return { kind: "selectedOptionList", fieldId: segment.fieldKey };
       return {
         kind: "conditional",
         fieldId: segment.fieldKey,
@@ -427,17 +481,20 @@ export default function DocumentationLibraryClient({
     {
       id: "__primary",
       label: "Primäre Frage",
+      isMultiSelect: draft.blockType === "list",
       options: draft.options.map((option) => ({ value: option.value ?? option.label, label: option.label })),
     },
     ...draft.additionalFields.map((field, index) => ({
       id: field.id ?? `__new_${index}`,
       label: field.label || "Unbenannte Zusatzangabe",
+      isMultiSelect: field.type === "multi_select",
       options: field.options ?? [],
     })),
   ];
   const repeatableVariantSegmentSources: SegmentSource[] = draft.additionalFields.map((field, index) => ({
     id: field.id ?? `__new_${index}`,
     label: field.label || "Unbenannte Zusatzangabe",
+    isMultiSelect: field.type === "multi_select",
     options: additionalFieldOutputOptions(field),
   }));
 
@@ -988,7 +1045,7 @@ export default function DocumentationLibraryClient({
                     <option value="answerRef">Zusatzangabe</option>
                     <option value="conditional">Bedingte Variante</option>
                   </select>
-                  {segment.kind === "text" ? <input value={segment.text} onChange={(event) => updateOptionSegment(index, segmentIndex, { text: event.target.value })} disabled={busy} /> : segment.kind === "answerRef" ? <select value={segment.fieldId} onChange={(event) => updateOptionSegment(index, segmentIndex, { fieldId: event.target.value })} disabled={busy}><option value="">Zusatzangabe wählen</option>{draft.additionalFields.map((field) => <option key={field.id} value={field.id}>{field.label || "Unbenannte Zusatzangabe"}</option>)}</select> : <>
+                  {segment.kind === "text" ? <input value={segment.text} onChange={(event) => updateOptionSegment(index, segmentIndex, { text: event.target.value })} disabled={busy} /> : segment.kind === "answerRef" ? <select value={segment.fieldId} onChange={(event) => updateOptionSegment(index, segmentIndex, { fieldId: event.target.value })} disabled={busy}><option value="">Zusatzangabe wählen</option>{draft.additionalFields.map((field) => <option key={field.id} value={field.id}>{field.label || "Unbenannte Zusatzangabe"}</option>)}</select> : segment.kind === "conditional" ? <>
                     <select value={segment.fieldId} onChange={(event) => updateOptionSegment(index, segmentIndex, { fieldId: event.target.value })} disabled={busy}>
                       <option value="__primary">Primäre Auswahl</option>
                       {draft.additionalFields.map((field) => <option key={field.id} value={field.id}>{field.label || "Unbenannte Zusatzangabe"}</option>)}
@@ -999,7 +1056,7 @@ export default function DocumentationLibraryClient({
                     <span>Variante:</span>
                     {segment.segments.map((nested, nestedIndex) => <span key={nestedIndex} style={{ display: "inline-flex", gap: "0.25rem" }}><select value={nested.kind} onChange={(event) => updateConditionalSegment(index, segmentIndex, nestedIndex, event.target.value === "text" ? { kind: "text", text: "" } : { kind: "answerRef", fieldId: draft.additionalFields[0]?.id ?? "" })} disabled={busy}><option value="text">Fester Text</option><option value="answerRef">Zusatzangabe</option></select>{nested.kind === "text" ? <input value={nested.text} onChange={(event) => updateConditionalSegment(index, segmentIndex, nestedIndex, { text: event.target.value })} disabled={busy} /> : <select value={nested.fieldId} onChange={(event) => updateConditionalSegment(index, segmentIndex, nestedIndex, { fieldId: event.target.value })} disabled={busy}><option value="">Zusatzangabe wählen</option>{draft.additionalFields.map((field) => <option key={field.id} value={field.id}>{field.label || "Unbenannte Zusatzangabe"}</option>)}</select>}<button type="button" onClick={() => setDraft((current) => ({ ...current, options: current.options.map((candidate, candidateIndex) => candidateIndex === index ? { ...candidate, documentationSegments: (candidate.documentationSegments ?? []).map((entry, entryIndex) => entryIndex === segmentIndex && entry.kind === "conditional" ? { ...entry, segments: entry.segments.filter((_, currentNestedIndex) => currentNestedIndex !== nestedIndex) } : entry) } : candidate) }))} disabled={busy}>Entfernen</button></span>)}
                     <button type="button" onClick={() => setDraft((current) => ({ ...current, options: current.options.map((candidate, candidateIndex) => candidateIndex === index ? { ...candidate, documentationSegments: (candidate.documentationSegments ?? []).map((entry, entryIndex) => entryIndex === segmentIndex && entry.kind === "conditional" ? { ...entry, segments: [...entry.segments, { kind: "text", text: "" }] } : entry) } : candidate) }))} disabled={busy}>Variantensegment hinzufügen</button>
-                  </>}
+                  </> : <span>Aufzählung im Fließtext ist nur in Ausgabevarianten verfügbar.</span>}
                   <button type="button" onClick={() => setDraft((current) => ({ ...current, options: current.options.map((candidate, candidateIndex) => candidateIndex === index ? { ...candidate, documentationSegments: (candidate.documentationSegments ?? []).filter((_, currentIndex) => currentIndex !== segmentIndex) } : candidate) }))} disabled={busy}>Entfernen</button>
                 </div>)}
                 <button type="button" onClick={() => updateOption(index, { documentationSegments: [...(option.documentationSegments ?? []), { kind: "text", text: "" }] })} disabled={busy}>Segment hinzufügen</button>
@@ -1041,6 +1098,7 @@ export default function DocumentationLibraryClient({
                     label="Ausgabetext des Bausteins"
                     value={{ outputMode: variant.outputMode, documentationText: variant.documentationText, documentationSegments: variant.documentationSegments }}
                     sources={variantSegmentSources}
+                    optionTexts={variant.optionTexts}
                     disabled={busy}
                     onChange={(output) => updateVariant(id, output)}
                   />
@@ -1057,6 +1115,7 @@ export default function DocumentationLibraryClient({
                       label={`Ausgabe für Option: ${option.label || `Option ${index + 1}`}`}
                       value={variant.optionTexts?.__primary?.[optionValue] ?? {}}
                       sources={variantSegmentSources}
+                      optionTexts={variant.optionTexts}
                       disabled={busy}
                       onChange={(output) => updateVariantField(id, "optionTexts", "__primary", optionValue, output)}
                     />;
@@ -1068,6 +1127,7 @@ export default function DocumentationLibraryClient({
                         label={`Ausgabe für Zusatzangabe: ${field.label || `Feld ${index + 1}`}`}
                         value={variant.fieldTexts?.[fieldId] ?? {}}
                         sources={variantSegmentSources}
+                        optionTexts={variant.optionTexts}
                         disabled={busy}
                         onChange={(output) => updateVariantField(id, "fieldTexts", fieldId, null, output)}
                       />
@@ -1076,6 +1136,7 @@ export default function DocumentationLibraryClient({
                         label={`Ausgabe für ${field.label}: ${option.label}`}
                         value={variant.optionTexts?.[fieldId]?.[option.value] ?? {}}
                         sources={variantSegmentSources}
+                        optionTexts={variant.optionTexts}
                         disabled={busy}
                         onChange={(output) => updateVariantField(id, "optionTexts", fieldId, option.value, output)}
                       />)}
@@ -1119,6 +1180,7 @@ export default function DocumentationLibraryClient({
                           label={`Ausgabe für Detailfeld: ${field.label || `Feld ${index + 1}`}`}
                           value={repeatableGroup?.fieldTexts?.[fieldId] ?? {}}
                           sources={repeatableVariantSegmentSources}
+                          optionTexts={repeatableGroup?.optionTexts}
                           disabled={busy}
                           useInstanceDefault={repeatableGroup?.inheritInstanceTexts === true}
                           onChange={(output) => updateRepeatableVariantField(id, "fieldTexts", fieldId, null, output)}
@@ -1128,6 +1190,7 @@ export default function DocumentationLibraryClient({
                           label={`Ausgabe für ${field.label || `Feld ${index + 1}`}: ${option.label}`}
                           value={repeatableGroup?.optionTexts?.[fieldId]?.[option.value] ?? {}}
                           sources={repeatableVariantSegmentSources}
+                          optionTexts={repeatableGroup?.optionTexts}
                           disabled={busy}
                           useInstanceDefault={repeatableGroup?.inheritInstanceTexts === true}
                           onChange={(output) => updateRepeatableVariantField(id, "optionTexts", fieldId, option.value, output)}
