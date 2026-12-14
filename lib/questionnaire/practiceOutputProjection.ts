@@ -27,6 +27,8 @@ type VariantOutputText = {
 };
 
 type VariantBlockOutput = VariantOutputText & {
+  outputFormat?: "lines" | "prose";
+  introductionText?: string;
   sharedDocumentationText?: string;
   fieldTexts?: Record<string, VariantOutputText>;
   optionTexts?: Record<string, Record<string, VariantOutputText>>;
@@ -174,6 +176,33 @@ function blockItemType(block: FrozenBlock): SemanticDocumentItem["type"] {
   return itemType === "measurement" || itemType === "listItem" || itemType === "freeText"
     ? itemType
     : "bodyText";
+}
+
+function mergeAdjacentSameTypeItems(items: SemanticDocumentItem[]): SemanticDocumentItem[] {
+  const merged: SemanticDocumentItem[] = [];
+  for (const item of items) {
+    const previous = merged[merged.length - 1];
+    if (previous && previous.type === item.type && item.type !== "heading") {
+      merged[merged.length - 1] = {
+        ...previous,
+        text: `${previous.text.trim()} ${item.text.trim()}`,
+      };
+    } else {
+      merged.push({ ...item });
+    }
+  }
+  return merged;
+}
+
+function repeatableEntryText(
+  texts: string[],
+  outputFormat: VariantBlockOutput["outputFormat"],
+): string {
+  if (outputFormat !== "prose") return texts.join("\n");
+  return texts
+    .map((text) => text.split(/\r\n?|\n/).map((line) => line.trim()).filter(Boolean).join(" "))
+    .filter(Boolean)
+    .join(" ");
 }
 
 function selectedRepeatableValues(field: RepeatableGroupFieldDef, value: string): string[] {
@@ -514,7 +543,7 @@ export function buildPracticeOutputProjection(input: {
           if (rowTexts.length > 0) {
             repeatableItems.push({
               type: group.itemType ?? blockItemType(block),
-              text: rowTexts.join("\n"),
+              text: repeatableEntryText(rowTexts, variant.outputFormat),
             });
           }
           continue;
@@ -612,7 +641,7 @@ export function buildPracticeOutputProjection(input: {
         if (rowTexts.length > 0) {
           repeatableItems.push({
             type: group?.itemType ?? blockItemType(block),
-            text: rowTexts.join("\n"),
+            text: repeatableEntryText(rowTexts, variant.outputFormat),
           });
         }
       }
@@ -640,17 +669,24 @@ export function buildPracticeOutputProjection(input: {
     items.push(...fieldOutputs
       .filter(({ questionId }) => !references.has(questionId))
       .map(({ text }) => ({ type: itemType, text })));
-    items.push(...repeatableItems);
 
-    if (items.length === 0) continue;
-  compactTextParts.push(...items.map((item) => item.text));
+    const blockItems = variant.outputFormat === "prose"
+      ? mergeAdjacentSameTypeItems(items)
+      : items;
+    const outputItems = [...blockItems, ...repeatableItems];
+    if (outputItems.length === 0) continue;
+
+    const itemsWithIntroduction = variant.introductionText?.trim()
+      ? [{ type: "bodyText" as const, text: variant.introductionText.trim() }, ...outputItems]
+      : outputItems;
+    compactTextParts.push(...itemsWithIntroduction.map((item) => item.text));
     const sectionIndex = block.section === 2 ? 1 : block.section === 3 ? 2 : 0;
     document.sections[sectionIndex].items.push({
       type: "heading",
       text: block.label,
       headingLevel: block.structuredHeadingLevel ?? 1,
       headingVisibility: block.structuredHeadingVisibility ?? "visible",
-    }, ...items);
+    }, ...itemsWithIntroduction);
   }
 
   const noteText = document.sections.flatMap((section) => section.items.map((item) => item.text)).join("\n");

@@ -76,6 +76,8 @@ export type FrozenBlock = {
   /** Praxisformulierungen pro Ausgabeart, eingefroren beim Start der Sitzung. */
   documentationOutputVariants?: Record<string, {
     outputMode?: "text" | "none";
+    outputFormat?: "lines" | "prose";
+    introductionText?: string;
     documentationText?: string;
     documentationSegments?: DocumentationSegment[];
     sharedDocumentationText?: string;

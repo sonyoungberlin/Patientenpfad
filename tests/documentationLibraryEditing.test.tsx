@@ -331,6 +331,95 @@ describe("Dokumentationsbibliothek Inline-Bearbeitung", () => {
     await act(async () => root.unmount());
   });
 
+  it("bearbeitet Ausgabeformat, Einleitung und Freitext-Eingabehinweise", async () => {
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+    global.fetch = fetchMock as jest.Mock;
+    const definition = buildPracticeDocumentationBlockDefinition({
+      title: "Maßnahmen",
+      blockType: "repeatable",
+      additionalFields: [{
+        id: "details",
+        label: "Maßnahmendetails",
+        type: "textarea",
+        helperText: "Stichpunkte genügen.",
+      }],
+      outputVariants: {
+        patientenbrief: {
+          outputFormat: "prose",
+          introductionText: "Folgende Maßnahmen haben wir besprochen:",
+          repeatableGroups: { __primary: { inheritInstanceTexts: true } },
+        },
+      },
+    });
+    const container = createContainer();
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<DocumentationLibraryClient initialBlocks={[{
+        id: definition.block.id,
+        title: definition.block.label,
+        definition,
+        isActive: true,
+      }]} />);
+    });
+
+    await clickEdit(container, "Bearbeiten");
+    const inputHint = Array.from(container.querySelectorAll<HTMLLabelElement>("label"))
+      .find((label) => label.textContent?.includes("Eingabehinweis") && label.querySelector("textarea"))
+      ?.querySelector<HTMLTextAreaElement>("textarea");
+    expect(inputHint?.value).toBe("Stichpunkte genügen.");
+
+    await act(async () => {
+      Array.from(container.querySelectorAll("summary"))
+        .find((summary) => summary.textContent === "Ausgabevarianten (optional)")?.click();
+    });
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="Ausgabeformat Patientenbrief"]')?.value).toBe("prose");
+    const introduction = Array.from(container.querySelectorAll<HTMLLabelElement>("label"))
+      .find((label) => label.textContent?.includes("Einleitungstext (optional)") && label.querySelector("textarea"))
+      ?.querySelector<HTMLTextAreaElement>("textarea");
+    expect(introduction?.value).toBe("Folgende Maßnahmen haben wir besprochen:");
+
+    await act(async () => {
+      Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Speichern")?.click();
+      await Promise.resolve();
+    });
+    const savedInput = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(savedInput.outputVariants.patientenbrief).toMatchObject({
+      outputFormat: "prose",
+      introductionText: "Folgende Maßnahmen haben wir besprochen:",
+    });
+    expect(savedInput.additionalFields[0].helperText).toBe("Stichpunkte genügen.");
+    expect(validatePracticeDocumentationBlock(savedInput).ok).toBe(true);
+
+    await act(async () => root.unmount());
+  });
+
+  it("lädt den Eingabehinweis am primären Freitextfeld in den Editor", async () => {
+    const definition = buildPracticeDocumentationBlockDefinition({
+      title: "Ärztlicher Freitext",
+      blockType: "text",
+      text: "Was wurde besprochen?",
+      helperText: "Stichpunkte sind ausreichend.",
+    });
+    const container = createContainer();
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<DocumentationLibraryClient initialBlocks={[{
+        id: definition.block.id,
+        title: definition.block.label,
+        definition,
+        isActive: true,
+      }]} />);
+    });
+
+    await clickEdit(container, "Bearbeiten");
+    const inputHint = Array.from(container.querySelectorAll<HTMLLabelElement>("label"))
+      .find((label) => label.textContent?.includes("Eingabehinweis") && label.querySelector("textarea"))
+      ?.querySelector<HTMLTextAreaElement>("textarea");
+    expect(inputHint?.value).toBe("Stichpunkte sind ausreichend.");
+
+    await act(async () => root.unmount());
+  });
+
   it("speichert und bearbeitet Freitext-Ausgaben mit einer Antwortreferenz auf das Primärfeld erneut", async () => {
     const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
     global.fetch = fetchMock as jest.Mock;

@@ -13,6 +13,7 @@ import {
 import { buildStructuredAppXml } from "@/lib/questionnaire/appTextXml";
 import { buildPracticeOutputProjection } from "@/lib/questionnaire/practiceOutputProjection";
 import { formatSelectedOptionList } from "@/lib/questionnaire/selectedOptionList";
+import { parseFrozenBlocks } from "@/lib/questionnaire/frozenBlocks";
 import { buildSemanticMedicalRecordDocument } from "@/lib/questionnaire/buildMedicalRecordNote";
 import { computeVisibleQuestionIds, evaluateCondition } from "@/lib/questionnaire/conditionalLogic";
 import { resolveRepeatableFieldDocumentation } from "@/lib/questionnaire/formatAnswer";
@@ -2073,5 +2074,146 @@ describe("Dokumentationsbausteine der Praxisbibliothek", () => {
 
     expect(frozen[0]).toEqual(expect.objectContaining({ section: 3, order: 0 }));
     expect(frozen[0].questions.map(({ text }) => text)).toEqual(["Gewicht", "Zusatznotiz"]);
+  });
+
+  it("normalisiert, speichert und friert Ausgabeformat, Einleitung und Freitext-Eingabehinweise ein", () => {
+    const validation = validatePracticeDocumentationBlock({
+      title: "Maßnahmen",
+      blockType: "repeatable",
+      additionalFields: [
+        { id: "measure", label: "Maßnahme", type: "textarea", helperText: "Stichpunkte genügen." },
+      ],
+      outputVariants: {
+        patientenbrief: {
+          outputFormat: "prose",
+          introductionText: "Folgende Maßnahmen haben wir besprochen:",
+          repeatableGroups: { __primary: { inheritInstanceTexts: true } },
+        },
+      },
+    });
+
+    expect(validation.ok).toBe(true);
+    if (!validation.ok) return;
+    const definition = buildPracticeDocumentationBlockDefinition(validation.value);
+    const reopened = parsePracticeDocumentationBlockDefinition(definition);
+    const frozen = resolvePracticeDocumentationBlocks([{ definition: reopened }]);
+    const restored = parseFrozenBlocks(JSON.parse(JSON.stringify(frozen)));
+
+    expect(reopened.questions[0]?.groupSchema?.[0]?.helperText).toBe("Stichpunkte genügen.");
+    expect(restored?.[0]?.questions[0]?.groupSchema?.[0]?.helperText).toBe("Stichpunkte genügen.");
+    expect(restored?.[0]?.documentationOutputVariants?.patientenbrief).toMatchObject({
+      outputFormat: "prose",
+      introductionText: "Folgende Maßnahmen haben wir besprochen:",
+    });
+    expect(validatePracticeDocumentationBlock({
+      title: "Ungültige Variante",
+      blockType: "text",
+      outputVariants: { patientenbrief: { outputFormat: "paragraphs" } },
+    }).ok).toBe(false);
+  });
+
+  it("verbindet Fließtext je Baustein, lässt Einleitungen bei leeren Inhalten weg und hält Wiederholungseinträge getrennt", () => {
+    const validation = validatePracticeDocumentationBlock({
+      title: "Maßnahmen",
+      blockType: "repeatable",
+      additionalFields: [
+        { id: "measure", label: "Maßnahme", type: "textarea", helperText: "Stichpunkte genügen." },
+        { id: "timeframe", label: "Zeitrahmen", type: "text" },
+      ],
+      outputVariants: {
+        patientenbrief: {
+          outputFormat: "prose",
+          introductionText: "Folgende Maßnahmen haben wir besprochen:",
+          repeatableGroups: { __primary: { inheritInstanceTexts: true } },
+        },
+      },
+    });
+    expect(validation.ok).toBe(true);
+    if (!validation.ok) return;
+    const definition = buildPracticeDocumentationBlockDefinition(validation.value);
+    const frozenBlocks = resolvePracticeDocumentationBlocks([{ definition }]);
+    const questionId = frozenBlocks[0]!.questions[0]!.id;
+    const answers = {
+      [questionId]: JSON.stringify([
+        { measure: "Rehabilitation empfohlen.\nSie sind noch unsicher.", timeframe: "individuell" },
+        { measure: "Laboruntersuchung vereinbart.", timeframe: "innerhalb einer Woche" },
+      ]),
+    };
+    const projection = buildPracticeOutputProjection({
+      answers,
+      frozenBlocks,
+      outputVariantId: "patientenbrief",
+    });
+    const items = projection.semanticDocument.sections.flatMap((section) => section.items);
+    const contentItems = items.filter((item) => item.type !== "heading");
+    const xml = buildStructuredAppXml(projection.semanticDocument);
+
+    expect(contentItems).toEqual([
+      { type: "bodyText", text: "Folgende Maßnahmen haben wir besprochen:" },
+      { type: "bodyText", text: "Maßnahme: Rehabilitation empfohlen. Sie sind noch unsicher. Zeitrahmen: individuell" },
+      { type: "bodyText", text: "Maßnahme: Laboruntersuchung vereinbart. Zeitrahmen: innerhalb einer Woche" },
+    ]);
+    expect(xml).toContain('<appExport version="2.0">');
+    expect(xml).toContain('<item type="bodyText">Folgende Maßnahmen haben wir besprochen:</item>');
+    expect(xml).toContain('<item type="bodyText">Maßnahme: Rehabilitation empfohlen. Sie sind noch unsicher. Zeitrahmen: individuell</item>');
+    expect(xml).toContain('<item type="bodyText">Maßnahme: Laboruntersuchung vereinbart. Zeitrahmen: innerhalb einer Woche</item>');
+    expect(xml).not.toContain("Stichpunkte genügen.");
+
+    const emptyProjection = buildPracticeOutputProjection({
+      answers: { [questionId]: "" },
+      frozenBlocks,
+      outputVariantId: "patientenbrief",
+    });
+    expect(emptyProjection.semanticDocument.sections.flatMap((section) => section.items)).toHaveLength(0);
+
+    const legacyFrozenBlocks = structuredClone(frozenBlocks);
+    delete legacyFrozenBlocks[0]!.documentationOutputVariants!.patientenbrief!.outputFormat;
+    const legacyProjection = buildPracticeOutputProjection({
+      answers,
+      frozenBlocks: legacyFrozenBlocks,
+      outputVariantId: "patientenbrief",
+    });
+    const legacyRows = legacyProjection.semanticDocument.sections.flatMap((section) => section.items)
+      .filter((item) => item.type === "bodyText" && item.text.startsWith("Maßnahme:"));
+    expect(legacyRows).toHaveLength(2);
+    expect(legacyRows[0]?.text).toContain("\n");
+  });
+
+  it("führt im Fließtextmodus keine unterschiedlichen semantischen Ausgabetypen zusammen", () => {
+    const definition = buildPracticeDocumentationBlockDefinition({
+      title: "Beratung",
+      blockType: "list",
+      documentationItemType: "listItem",
+      options: [
+        { value: "first", label: "Erster Punkt", documentationText: "Standard eins." },
+        { value: "second", label: "Zweiter Punkt", documentationText: "Standard zwei." },
+      ],
+      outputVariants: {
+        patientenbrief: {
+          outputFormat: "prose",
+          sharedDocumentationText: "Einleitender Fließtext.",
+          optionTexts: {
+            __primary: {
+              first: { documentationText: "Erster Punkt." },
+              second: { documentationText: "Zweiter Punkt." },
+            },
+          },
+        },
+      },
+    });
+    const frozenBlocks = resolvePracticeDocumentationBlocks([{ definition }]);
+    const questionId = frozenBlocks[0]!.questions[0]!.id;
+    const projection = buildPracticeOutputProjection({
+      answers: { [questionId]: "first,second" },
+      frozenBlocks,
+      outputVariantId: "patientenbrief",
+    });
+    const contentItems = projection.semanticDocument.sections.flatMap((section) => section.items)
+      .filter((item) => item.type !== "heading");
+
+    expect(contentItems).toEqual([
+      { type: "bodyText", text: "Einleitender Fließtext." },
+      { type: "listItem", text: "Erster Punkt. Zweiter Punkt." },
+    ]);
   });
 });

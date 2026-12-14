@@ -52,6 +52,8 @@ export type PracticeDocumentationRepeatableVariantInput = {
 };
 
 export type PracticeDocumentationOutputVariantInput = PracticeDocumentationVariantOutputTextInput & {
+  outputFormat?: "lines" | "prose";
+  introductionText?: string;
   sharedDocumentationText?: string;
   fieldTexts?: Record<string, PracticeDocumentationVariantOutputTextInput>;
   optionTexts?: Record<string, Record<string, PracticeDocumentationVariantOutputTextInput>>;
@@ -232,6 +234,7 @@ export type PracticeDocumentationAdditionalFieldInput = {
   showForFieldId?: string;
   maxLength?: number;
   unit?: string;
+  helperText?: string;
   documentationText?: string;
   documentationSegments?: PracticeDocumentationSegmentInput[];
 };
@@ -241,6 +244,7 @@ export type PracticeDocumentationBlockInput = {
   blockType: PracticeDocumentationBlockType;
   documentationItemType?: "bodyText" | "listItem";
   text?: string;
+  helperText?: string;
   unit?: string;
   required?: boolean;
   options?: PracticeDocumentationOptionInput[];
@@ -530,6 +534,12 @@ function normalizeText(value: unknown, label: string, maxLength: number): string
   return normalized;
 }
 
+function normalizeOptionalText(value: unknown, label: string, maxLength: number): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw new Error(`${label} muss Text sein.`);
+  return value.trim() ? normalizeText(value, label, maxLength) : undefined;
+}
+
 function normalizeDocumentContent(value: unknown, label: string): string {
   if (typeof value !== "string") throw new Error(`${label} ist erforderlich.`);
   const normalized = value.trim();
@@ -603,6 +613,15 @@ function normalizeOutputVariants(
       throw new Error(`${rootContext}: Variantenkonfiguration ist ungültig.`);
     }
     const rootOutput = normalizeVariantOutputText(rawVariant, rootContext);
+    if (rawVariant.outputFormat !== undefined &&
+      rawVariant.outputFormat !== "lines" && rawVariant.outputFormat !== "prose") {
+      throw new Error(`${rootContext}: unbekanntes Ausgabeformat.`);
+    }
+    const introductionText = normalizeOptionalText(
+      rawVariant.introductionText,
+      variantOutputContext(blockTitle, variantId, "Einleitungstext"),
+      PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH,
+    );
     const sharedDocumentationText = rawVariant.sharedDocumentationText === undefined
       ? undefined
       : typeof rawVariant.sharedDocumentationText === "string" && rawVariant.sharedDocumentationText.trim() === ""
@@ -702,6 +721,8 @@ function normalizeOutputVariants(
 
     variants[variantId] = {
       ...rootOutput,
+      ...(rawVariant.outputFormat ? { outputFormat: rawVariant.outputFormat } : {}),
+      ...(introductionText ? { introductionText } : {}),
       ...(sharedDocumentationText !== undefined ? { sharedDocumentationText } : {}),
       ...(fieldTexts ? { fieldTexts } : {}),
       ...(optionTexts ? { optionTexts } : {}),
@@ -793,6 +814,7 @@ function normalizeAdditionalFields(raw: unknown, requireCondition = true, blockT
       throw new Error("Ungültiger Typ für Zusatzangabe.");
     }
     const options = type === "select" || type === "multi_select" ? normalizeFieldOptions(item.options) : undefined;
+    const helperText = normalizeOptionalText(item.helperText, `Eingabehinweis für „${fieldLabel}“`, PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH);
     if (requireCondition && (!Array.isArray(item.showForOptionValues) || item.showForOptionValues.length === 0)) {
       throw new Error("Jede Zusatzangabe benötigt mindestens eine Auswahloption.");
     }
@@ -809,6 +831,7 @@ function normalizeAdditionalFields(raw: unknown, requireCondition = true, blockT
       ...(item.showForFieldId !== undefined ? { showForFieldId: normalizeText(item.showForFieldId, "Bedingungsfrage", 160) } : {}),
       ...(typeof item.maxLength === "number" ? { maxLength: Math.max(1, Math.min(2000, Math.floor(item.maxLength))) } : {}),
       ...(typeof item.unit === "string" && item.unit.trim() ? { unit: normalizeText(item.unit, "Einheit", 40) } : {}),
+      ...(helperText ? { helperText } : {}),
       ...(typeof item.documentationText === "string" && item.documentationText.trim() ? { documentationText: normalizeText(item.documentationText, outputContext, PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH) } : {}),
       ...(item.documentationSegments ? { documentationSegments: normalizeSegments(item.documentationSegments, outputContext) } : {}),
     };
@@ -852,6 +875,8 @@ export function validatePracticeDocumentationBlock(input: unknown): ValidationRe
         PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH,
       );
     }
+    const helperText = normalizeOptionalText(input.helperText, "Eingabehinweis", PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH);
+    if (helperText) value.helperText = helperText;
     if (normalizedType === "measurement" && input.unit !== undefined && input.unit !== "") {
       value.unit = normalizeText(input.unit, "Einheit", 40);
     }
@@ -1053,7 +1078,12 @@ function questionForInput(
   existing?: QuestionDefinition,
 ): QuestionDefinition {
   const id = existing?.id ?? createId("question");
-  const common = { id, text: input.text ?? input.title, required: input.required === true };
+  const common = {
+    id,
+    text: input.text ?? input.title,
+    required: input.required === true,
+    ...(input.helperText ? { helperText: input.helperText } : {}),
+  };
   if (input.blockType === "repeatable") {
     return {
       ...common,
@@ -1191,6 +1221,7 @@ export function buildPracticeDocumentationBlockDefinition(
       ...(field.type === "multi_select" ? { options: field.options } : {}),
       ...(field.maxLength ? { maxLength: field.maxLength } : {}),
       ...(field.unit ? { unit: field.unit } : {}),
+      ...(field.helperText ? { helperText: field.helperText } : {}),
     } satisfies QuestionDefinition;
   });
   const allQuestions = [primaryQuestion, ...additionalQuestions];
@@ -1216,7 +1247,9 @@ export function buildPracticeDocumentationBlockDefinition(
         required: field.required === true,
         ...(field.maxLength ? { maxLength: field.maxLength } : {}),
         ...(field.options ? { options: field.options } : {}),
-        ...(field.unit ? { helperText: field.unit } : {}),
+        ...(field.helperText || field.unit ? {
+          helperText: [field.helperText, field.unit].filter(Boolean).join(" · "),
+        } : {}),
         ...(field.documentationText ? { documentationText: field.documentationText } : {}),
         ...(field.documentationSegments ? { documentationSegments: field.documentationSegments.map(mapSegment) } : {}),
         ...(field.showForFieldId ? { conditionalOn: field.showForFieldId } : {}),
@@ -1543,6 +1576,8 @@ function freezeDocumentationOutputVariants(
           }];
         })),
       } : {}),
+      ...(variant.outputFormat ? { outputFormat: variant.outputFormat } : {}),
+      ...(variant.introductionText ? { introductionText: variant.introductionText } : {}),
     },
   ]));
 }

@@ -42,6 +42,7 @@ type Draft = {
   blockType: PracticeDocumentationBlockType;
   documentationItemType: "bodyText" | "listItem";
   text: string;
+  helperText: string;
   unit: string;
   required: boolean;
   sharedDocumentationText: string;
@@ -327,6 +328,7 @@ const emptyDraft = (): Draft => ({
   blockType: "text",
   documentationItemType: "bodyText",
   text: "",
+  helperText: "",
   unit: "",
   required: false,
   sharedDocumentationText: "",
@@ -432,6 +434,7 @@ export default function DocumentationLibraryClient({
       blockType: row.definition.visibleType,
       documentationItemType: row.definition.block.documentationItemType === "listItem" ? "listItem" : "bodyText",
       text: question.documentationText ?? question.text,
+      helperText: question.helperText ?? "",
       unit: question.unit ?? "",
       required: question.required,
       sharedDocumentationText: question.sharedDocumentationText ?? "",
@@ -449,6 +452,7 @@ export default function DocumentationLibraryClient({
           ...(field.conditionalOn ? { showForFieldId: field.conditionalOn } : {}),
           showForOptionValues: field.conditionalValues ?? (field.conditionalValue ? [field.conditionalValue] : []),
           ...(field.maxLength ? { maxLength: field.maxLength } : {}),
+          ...(field.helperText ? { helperText: field.helperText } : {}),
           ...(field.documentationText ? { documentationText: field.documentationText } : {}),
           ...(field.documentationSegments ? { documentationSegments: field.documentationSegments.map(mapRepeatableDocumentationSegment) } : {}),
         }))
@@ -465,6 +469,7 @@ export default function DocumentationLibraryClient({
           ...(sourceQuestionId !== question.id ? { showForFieldId: sourceQuestionId } : {}),
           ...(fieldQuestion.maxLength ? { maxLength: fieldQuestion.maxLength } : {}),
           ...(fieldQuestion.unit ? { unit: fieldQuestion.unit } : {}),
+          ...(fieldQuestion.helperText ? { helperText: fieldQuestion.helperText } : {}),
         };
       }),
       allowedTemplateCategories: row.definition.allowedTemplateCategories ?? ["documentation"],
@@ -966,6 +971,14 @@ export default function DocumentationLibraryClient({
         {(draft.blockType === "text" || draft.blockType === "paragraph" || draft.blockType === "hint") && (
           <label>{draft.blockType === "paragraph" ? "Inhalt" : "Eingabeaufforderung"}<textarea value={draft.text} onChange={(event) => setDraft((current) => ({ ...current, text: event.target.value }))} rows={draft.blockType === "paragraph" ? 10 : 4} required disabled={busy} /></label>
         )}
+        {(draft.blockType === "text" || draft.blockType === "hint") && (
+          <label>Eingabehinweis (optional, wird nicht exportiert)<textarea
+            value={draft.helperText}
+            onChange={(event) => setDraft((current) => ({ ...current, helperText: event.target.value }))}
+            rows={2}
+            disabled={busy}
+          /></label>
+        )}
         {draft.blockType === "measurement" && (
           <label>Einheit<input value={draft.unit} onChange={(event) => setDraft((current) => ({ ...current, unit: event.target.value }))} maxLength={40} disabled={busy} /></label>
         )}
@@ -1072,7 +1085,20 @@ export default function DocumentationLibraryClient({
           {draft.additionalFields.map((field, index) => <div key={field.id} style={{ display: "grid", gap: "0.4rem", borderBottom: "1px solid #ddd", paddingBottom: "0.75rem" }}>
             <label>Feldbezeichnung<input value={field.label} onChange={(event) => updateField(index, { label: event.target.value })} required disabled={busy} /></label>
             {draft.blockType === "repeatable" && <label>Instanz-Ausgabetext (optional)<textarea value={field.documentationText ?? ""} onChange={(event) => updateField(index, { documentationText: event.target.value })} rows={2} disabled={busy} /></label>}
-            <label>Feldtyp<select value={field.type} onChange={(event) => updateField(index, { type: event.target.value as PracticeDocumentationAdditionalFieldInput["type"], options: event.target.value === "select" || event.target.value === "multi_select" ? (field.options ?? [newFieldOption()]) : undefined })} disabled={busy}><option value="text">Kurzer Text</option><option value="textarea">Längerer Text</option><option value="date">Datum</option><option value="time">Uhrzeit</option><option value="month">Monat/Jahr</option><option value="number">Zahl</option><option value="select">Auswahl</option><option value="multi_select">Mehrfachauswahl</option><option value="yes_no">Ja/Nein</option><option value="checkbox">Kontrollfeld</option></select></label>
+            <label>Feldtyp<select value={field.type} onChange={(event) => {
+              const type = event.target.value as PracticeDocumentationAdditionalFieldInput["type"];
+              updateField(index, {
+                type,
+                options: type === "select" || type === "multi_select" ? (field.options ?? [newFieldOption()]) : undefined,
+                ...((type === "text" || type === "textarea") ? {} : { helperText: undefined }),
+              });
+            }} disabled={busy}><option value="text">Kurzer Text</option><option value="textarea">Längerer Text</option><option value="date">Datum</option><option value="time">Uhrzeit</option><option value="month">Monat/Jahr</option><option value="number">Zahl</option><option value="select">Auswahl</option><option value="multi_select">Mehrfachauswahl</option><option value="yes_no">Ja/Nein</option><option value="checkbox">Kontrollfeld</option></select></label>
+            {(field.type === "text" || field.type === "textarea") && <label>Eingabehinweis (optional, wird nicht exportiert)<textarea
+              value={field.helperText ?? ""}
+              onChange={(event) => updateField(index, { helperText: event.target.value })}
+              rows={2}
+              disabled={busy}
+            /></label>}
             {(field.type === "select" || field.type === "multi_select") && <fieldset><legend>Auswahloptionen</legend>{(field.options ?? []).map((choice, choiceIndex) => <div key={choice.value} style={{ display: "flex", gap: "0.4rem" }}><input value={choice.label} placeholder="Bezeichnung" onChange={(event) => updateField(index, { options: (field.options ?? []).map((candidate, currentIndex) => currentIndex === choiceIndex ? { ...candidate, label: event.target.value } : candidate) })} disabled={busy} /><input value={choice.value} placeholder="Wert" onChange={(event) => updateField(index, { options: (field.options ?? []).map((candidate, currentIndex) => currentIndex === choiceIndex ? { ...candidate, value: event.target.value } : candidate) })} disabled={busy} />{(field.options ?? []).length > 1 && <button type="button" onClick={() => removeOption(field.id ?? "", choice.value)} disabled={busy}>Option entfernen</button>}</div>)}<button type="button" onClick={() => updateField(index, { options: [...(field.options ?? []), newFieldOption()] })} disabled={busy}>Auswahloption hinzufügen</button></fieldset>}
             <fieldset><legend>Anzeigen wenn</legend><select value={field.showForFieldId ?? "__primary"} onChange={(event) => updateField(index, { showForFieldId: event.target.value === "__primary" ? undefined : event.target.value, showForOptionValues: [] })} disabled={busy}><option value="__primary">Primäre Auswahl</option>{draft.additionalFields.slice(0, index).map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.label || "Unbenannte Zusatzangabe"}</option>)}</select>{(field.showForFieldId ? (() => { const source = draft.additionalFields.find((candidate) => candidate.id === field.showForFieldId); return source?.type === "yes_no" ? [{ value: "ja", label: "Ja" }, { value: "nein", label: "Nein" }] : source?.options ?? []; })() : (draft.blockType === "selection" || draft.blockType === "list" ? draft.options : [])).map((option) => { const value = typeof option === "string" ? option : (option.value ?? option.label); const label = typeof option === "string" ? option : option.label; const selectedValues = field.showForOptionValues ?? []; return <label key={value} style={{ display: "block" }}><input type="checkbox" checked={selectedValues.includes(value)} onChange={(event) => updateField(index, { showForOptionValues: event.target.checked ? [...selectedValues, value] : selectedValues.filter((candidate) => candidate !== value) })} disabled={busy} /> {label || "Unbenannte Option"}</label>; })}</fieldset>
             <label style={{ display: "flex", gap: "0.5rem" }}><input type="checkbox" checked={field.required === true} onChange={(event) => updateField(index, { required: event.target.checked })} disabled={busy} />Pflichtangabe, wenn sichtbar</label>
@@ -1094,6 +1120,22 @@ export default function DocumentationLibraryClient({
                   {label}
                 </label>
                 {variant && <div style={{ display: "grid", gap: "0.6rem", marginTop: "0.5rem" }}>
+                  <label>Ausgabeformat<select
+                    aria-label={`Ausgabeformat ${label}`}
+                    value={variant.outputFormat ?? "lines"}
+                    onChange={(event) => updateVariant(id, { outputFormat: event.target.value as "lines" | "prose" })}
+                    disabled={busy}
+                  >
+                    <option value="lines">Einzelne Zeilen</option>
+                    <option value="prose">Zusammenhängender Fließtext</option>
+                  </select></label>
+                  <label>Einleitungstext (optional)<textarea
+                    value={variant.introductionText ?? ""}
+                    onChange={(event) => updateVariant(id, { introductionText: event.target.value })}
+                    rows={2}
+                    maxLength={1000}
+                    disabled={busy}
+                  /></label>
                   <DocumentationVariantOutputEditor
                     label="Ausgabetext des Bausteins"
                     value={{ outputMode: variant.outputMode, documentationText: variant.documentationText, documentationSegments: variant.documentationSegments }}
