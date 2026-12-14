@@ -534,10 +534,24 @@ function normalizeText(value: unknown, label: string, maxLength: number): string
   return normalized;
 }
 
-function normalizeOptionalText(value: unknown, label: string, maxLength: number): string | undefined {
+function normalizeOptionalText(
+  value: unknown,
+  label: string,
+  maxLength: number,
+  allowLineBreaks = false,
+): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "string") throw new Error(`${label} muss Text sein.`);
-  return value.trim() ? normalizeText(value, label, maxLength) : undefined;
+  const normalized = allowLineBreaks ? value.replace(/\r\n?/g, "\n").trim() : value.trim();
+  if (!normalized) return undefined;
+  if (allowLineBreaks) {
+    if (normalized.length > maxLength) throw new Error(`${label} überschreitet die maximale Länge von ${maxLength} Zeichen.`);
+    if (/[\u0000-\u0009\u000B-\u001F\u007F]/.test(normalized)) {
+      throw new Error(`${label} enthält unzulässige Steuerzeichen.`);
+    }
+    return normalized;
+  }
+  return normalizeText(normalized, label, maxLength);
 }
 
 function normalizeDocumentContent(value: unknown, label: string): string {
@@ -621,6 +635,7 @@ function normalizeOutputVariants(
       rawVariant.introductionText,
       variantOutputContext(blockTitle, variantId, "Einleitungstext"),
       PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH,
+      true,
     );
     const sharedDocumentationText = rawVariant.sharedDocumentationText === undefined
       ? undefined

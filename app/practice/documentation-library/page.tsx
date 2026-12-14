@@ -7,7 +7,10 @@ import {
   parsePracticeDocumentationBlockDefinition,
 } from "@/lib/practice/documentationBlocks";
 import { listPracticeDocumentationTemplates } from "@/lib/practice/documentationTemplates";
-import { getFindingReviewStandardTemplateId } from "@/lib/practice/findingReviewStandard";
+import {
+  isFindingReviewStandardTemplateId,
+  isFindingReviewStandardTemplateName,
+} from "@/lib/practice/findingReviewStandard";
 import { getInternalTemplatePlacements } from "@/lib/questionnaire/internalBlockLayout";
 import DocumentationLibraryClient from "./DocumentationLibraryClient";
 
@@ -26,8 +29,9 @@ export default async function PracticeDocumentationLibraryPage() {
     listPracticeDocumentationTemplates(practice.id),
   ]);
   const activeTemplates = templates.filter((template) => template.is_active);
-  const findingReviewStandardInstalled = templates.some((template) =>
-    template.id === getFindingReviewStandardTemplateId(practice.id),
+  const standardPackageInstalled = templates.some((template) =>
+    isFindingReviewStandardTemplateId(template.id, practice.id) ||
+    isFindingReviewStandardTemplateName(template.name),
   );
   const templateUsages = new Map(
     blocks.map((block) => [
@@ -76,7 +80,7 @@ export default async function PracticeDocumentationLibraryPage() {
           usedInTemplates: templateUsages.get(block.id) ?? [],
         }))}
         initialTemplates={templateRows}
-        findingReviewStandardInstalled={findingReviewStandardInstalled}
+        standardPackageInstalled={standardPackageInstalled}
       />
     </main>
   );

@@ -420,6 +420,32 @@ describe("Dokumentationsbibliothek Inline-Bearbeitung", () => {
     await act(async () => root.unmount());
   });
 
+  it("ersetzt das zentrale Standardpaket nur nach ausdrücklicher Bestätigung", async () => {
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true, status: "replaced" }) });
+    const confirmMock = jest.fn().mockReturnValue(false);
+    global.fetch = fetchMock as jest.Mock;
+    window.confirm = confirmMock;
+    const container = createContainer();
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<DocumentationLibraryClient initialBlocks={[]} standardPackageInstalled />);
+    });
+
+    await clickEdit(container, "Standardpaket ausdrücklich ersetzen");
+    expect(fetchMock).not.toHaveBeenCalled();
+    confirmMock.mockReturnValue(true);
+    await clickEdit(container, "Standardpaket ausdrücklich ersetzen");
+
+    expect(confirmMock).toHaveBeenCalledWith(expect.stringContaining("Bestehende Änderungen"));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/practice/documentation-library/finding-review",
+      { method: "PUT" },
+    );
+    expect(container.textContent).toContain("Bereits gestartete Sitzungen bleiben unverändert.");
+
+    await act(async () => root.unmount());
+  });
+
   it("speichert und bearbeitet Freitext-Ausgaben mit einer Antwortreferenz auf das Primärfeld erneut", async () => {
     const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
     global.fetch = fetchMock as jest.Mock;

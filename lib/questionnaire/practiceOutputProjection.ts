@@ -363,6 +363,8 @@ export function buildPracticeOutputProjection(input: {
   let sawUnconfigured = false;
   const derivedValues = computeAllDerivedValues(answers);
   const blocks = sortFrozenBlocksByLayout(input.frozenBlocks);
+  const firstBlockId = blocks[0]?.id;
+  let deferredFirstBlockIntroduction: string | undefined;
   const visibleBlockIds = computeVisibleBlockIds(
     blocks.flatMap((block) => block.conditionalRules),
     blocks,
@@ -674,13 +676,26 @@ export function buildPracticeOutputProjection(input: {
       ? mergeAdjacentSameTypeItems(items)
       : items;
     const outputItems = [...blockItems, ...repeatableItems];
-    if (outputItems.length === 0) continue;
+    if (outputItems.length === 0) {
+      if (block.id === firstBlockId && variant.introductionText?.trim()) {
+        deferredFirstBlockIntroduction = variant.introductionText.trim();
+      }
+      continue;
+    }
 
     const itemsWithIntroduction = variant.introductionText?.trim()
       ? [{ type: "bodyText" as const, text: variant.introductionText.trim() }, ...outputItems]
       : outputItems;
-    compactTextParts.push(...itemsWithIntroduction.map((item) => item.text));
     const sectionIndex = block.section === 2 ? 1 : block.section === 3 ? 2 : 0;
+    if (deferredFirstBlockIntroduction) {
+      compactTextParts.push(deferredFirstBlockIntroduction);
+      document.sections[sectionIndex].items.push({
+        type: "bodyText",
+        text: deferredFirstBlockIntroduction,
+      });
+      deferredFirstBlockIntroduction = undefined;
+    }
+    compactTextParts.push(...itemsWithIntroduction.map((item) => item.text));
     document.sections[sectionIndex].items.push({
       type: "heading",
       text: block.label,

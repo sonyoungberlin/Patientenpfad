@@ -367,11 +367,11 @@ function additionalFieldOutputOptions(field: PracticeDocumentationAdditionalFiel
 export default function DocumentationLibraryClient({
   initialBlocks,
   initialTemplates = [],
-  findingReviewStandardInstalled = false,
+  standardPackageInstalled = false,
 }: {
   initialBlocks: BlockRow[];
   initialTemplates?: TemplateRow[];
-  findingReviewStandardInstalled?: boolean;
+  standardPackageInstalled?: boolean;
 }) {
   const router = useRouter();
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -903,6 +903,33 @@ export default function DocumentationLibraryClient({
     }
   }
 
+  async function replaceFindingReviewStandard() {
+    const confirmed = window.confirm(
+      "Das zentrale Standardpaket mit allen drei Vorlagen und den zugehörigen Standardbausteinen wird in dieser Praxis ersetzt. " +
+      "Vorlagen mit den drei Standardnamen werden aktualisiert; andere eigene Vorlagen werden nicht geändert. Bestehende Änderungen an den Standardvorlagen und ihren Standardbausteinen gehen verloren. " +
+      "Bei einer gemeinsamen Nutzung von Standardbausteinen in anderen Vorlagen wird der Vorgang vollständig abgebrochen. " +
+      "Bereits gestartete Sitzungen behalten ihren eingefrorenen Stand. Möchten Sie das Standardpaket jetzt ausdrücklich ersetzen?",
+    );
+    if (!confirmed) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const response = await fetch("/api/practice/documentation-library/finding-review", { method: "PUT" });
+      const result = await response.json() as { ok?: boolean; status?: string; error?: string };
+      if (!response.ok || !result.ok) {
+        setError(result.error ?? "Standardpaket konnte nicht ersetzt werden.");
+        return;
+      }
+      setNotice("Das zentrale Standardpaket mit allen drei Vorlagen wurde ersetzt. Bereits gestartete Sitzungen bleiben unverändert.");
+      router.refresh();
+    } catch {
+      setError("Standardpaket konnte nicht ersetzt werden. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <>
       <div>
@@ -934,13 +961,16 @@ export default function DocumentationLibraryClient({
       </section>
 
       <section>
-        <h2>Praxisübergreifende Standardvorlage</h2>
+        <h2>Praxisübergreifendes Standardpaket</h2>
         <p className="text-muted">
-          Die Vorlage „Befundbesprechung und weiteres Vorgehen“ wird nur auf ausdrückliche Aktion in diese Praxisbibliothek kopiert. Sie kann anschließend wie die eigenen Bausteine bearbeitet werden.
+          Das Paket enthält „Befundbesprechung und weiteres Vorgehen“, „Persönlicher Versorgungsplan“ und „Gesundheitsuntersuchung“. Gemeinsame Bausteine werden nur einmal angelegt. Die Übernahme erfolgt ausdrücklich und ändert keine bereits vorhandenen Inhalte.
         </p>
-        {findingReviewStandardInstalled
-          ? <p role="status" className="text-muted">Die Standardvorlage ist bereits vorhanden. Eine erneute Übernahme ändert keine vorhandenen Inhalte.</p>
-          : <button type="button" onClick={() => void importFindingReviewStandard()} disabled={busy}>Standardvorlage übernehmen</button>}
+        {standardPackageInstalled
+          ? <>
+            <p role="status" className="text-muted">Das Standardpaket ist bereits vorhanden. Eine normale erneute Übernahme ändert keine vorhandenen Inhalte.</p>
+            <button type="button" onClick={() => void replaceFindingReviewStandard()} disabled={busy}>Standardpaket ausdrücklich ersetzen</button>
+          </>
+          : <button type="button" onClick={() => void importFindingReviewStandard()} disabled={busy}>Standardpaket übernehmen</button>}
         {notice && <p role="status" className="text-muted">{notice}</p>}
       </section>
 
