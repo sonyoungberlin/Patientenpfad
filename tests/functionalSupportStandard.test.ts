@@ -1,7 +1,7 @@
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     $transaction: jest.fn(),
-    practiceDocumentationBlock: { findUnique: jest.fn(), create: jest.fn() },
+    practiceDocumentationBlock: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
     practiceDocumentationTemplate: { findUnique: jest.fn(), findMany: jest.fn(), create: jest.fn() },
   },
 }));
@@ -15,14 +15,19 @@ import {
 } from "@/lib/practice/documentationBlocks";
 import {
   buildFunctionalSupportStandardDefinitions,
+  FUNCTIONAL_SUPPORT_ACTIVITY_FIELDS,
   FUNCTIONAL_SUPPORT_STANDARD_BLOCKS,
   FUNCTIONAL_SUPPORT_STANDARD_NAME,
   FUNCTIONAL_SUPPORT_STANDARD_OUTPUT_VARIANTS,
+  FUNCTIONAL_SUPPORT_TASK_OPTION_LABELS,
   getFunctionalSupportStandardBlockId,
   getFunctionalSupportStandardPlacements,
   getFunctionalSupportStandardTemplateId,
 } from "@/lib/practice/functionalSupportStandard";
-import { installFunctionalSupportStandard } from "@/lib/practice/installFunctionalSupportStandard";
+import {
+  installFunctionalSupportStandard,
+  updateFunctionalSupportStandardLabels,
+} from "@/lib/practice/installFunctionalSupportStandard";
 import { buildPracticeOutputProjection } from "@/lib/questionnaire/practiceOutputProjection";
 import { computeVisibleQuestionIds } from "@/lib/questionnaire/conditionalLogic";
 
@@ -123,6 +128,29 @@ describe("functional support central standard", () => {
       visibleAreaAnswers,
     );
     expect(visibleAfterYes.has(supportQuestion.id)).toBe(true);
+  });
+
+  it("shows the requested labels for all 31 functional task answers without changing their codes", () => {
+    const expectedOptions = [
+      { value: "S", label: "Selbstständig" },
+      { value: "E", label: "Selbstständig, aber erschwert" },
+      { value: "H", label: "Selbstständig mit Hilfsmittel" },
+      { value: "A", label: "Anleitung oder Beaufsichtigung erforderlich" },
+      { value: "T", label: "Teilweise körperliche Hilfe erforderlich" },
+      { value: "V", label: "Weitgehende oder vollständige Übernahme" },
+      { value: "U", label: "Nicht beurteilbar" },
+      { value: "–", label: "Nicht zutreffend" },
+    ];
+    const functionalTasks = buildFrozenStandard().frozenBlocks.flatMap((block) =>
+      block.questions.filter((question) => question.options?.some((option) =>
+        typeof option !== "string" && option.value === "S",
+      )),
+    );
+
+    expect(functionalTasks).toHaveLength(31);
+    for (const task of functionalTasks) {
+      expect(task.options).toEqual(expectedOptions);
+    }
   });
 
   it("does not report hidden task answers or let them trigger support details", () => {
@@ -250,6 +278,7 @@ describe("functional support central standard", () => {
       practiceDocumentationBlock: {
         findUnique: jest.fn().mockResolvedValue(null),
         create: jest.fn().mockResolvedValue({}),
+        update: jest.fn().mockResolvedValue({}),
       },
     };
     transaction.mockImplementation(async (callback: (value: typeof tx) => unknown) => callback(tx));
@@ -290,6 +319,102 @@ describe("functional support central standard", () => {
     expect(tx.practiceDocumentationTemplate.create).not.toHaveBeenCalled();
     expect(tx.practiceDocumentationBlock.findUnique).not.toHaveBeenCalled();
     expect(tx.practiceDocumentationBlock.create).not.toHaveBeenCalled();
+  });
+
+  it("updates only the eight answer labels in an installed package", async () => {
+    const storedDefinitions = new Map<string, Record<string, unknown>>();
+    for (const { key, definition } of buildFunctionalSupportStandardDefinitions(practiceId)) {
+      storedDefinitions.set(
+        getFunctionalSupportStandardBlockId(practiceId, key),
+        structuredClone(definition) as unknown as Record<string, unknown>,
+      );
+    }
+    for (const { areaKey, fieldId } of FUNCTIONAL_SUPPORT_ACTIVITY_FIELDS) {
+      const definition = storedDefinitions.get(getFunctionalSupportStandardBlockId(practiceId, areaKey))!;
+      const questions = definition.questions as Array<Record<string, unknown>>;
+      const question = questions.find((candidate) => candidate.id === fieldId)!;
+      question.options = (question.options as Array<Record<string, unknown>>).map((option) => ({
+        ...option,
+        label: option.value,
+      }));
+    }
+    const expectedDefinitions = new Map(
+      [...storedDefinitions].map(([id, definition]) => [id, structuredClone(definition)]),
+    );
+    for (const { areaKey, fieldId } of FUNCTIONAL_SUPPORT_ACTIVITY_FIELDS) {
+      const definition = expectedDefinitions.get(getFunctionalSupportStandardBlockId(practiceId, areaKey))!;
+      const questions = definition.questions as Array<Record<string, unknown>>;
+      const question = questions.find((candidate) => candidate.id === fieldId)!;
+      question.options = (question.options as Array<Record<string, unknown>>).map((option) => ({
+        ...option,
+        label: FUNCTIONAL_SUPPORT_TASK_OPTION_LABELS[option.value as keyof typeof FUNCTIONAL_SUPPORT_TASK_OPTION_LABELS] ?? option.label,
+      }));
+    }
+    const tx = {
+      practiceDocumentationTemplate: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: getFunctionalSupportStandardTemplateId(practiceId),
+          practice_id: practiceId,
+        }),
+      },
+      practiceDocumentationBlock: {
+        findUnique: jest.fn().mockImplementation(({ where }: { where: { id: string } }) => Promise.resolve({
+          id: where.id,
+          practice_id: practiceId,
+          is_active: true,
+          definition: storedDefinitions.get(where.id),
+        })),
+        update: jest.fn().mockResolvedValue({}),
+      },
+    };
+    transaction.mockImplementation(async (callback: (value: typeof tx) => unknown) => callback(tx));
+
+    await expect(updateFunctionalSupportStandardLabels(practiceId)).resolves.toEqual({ status: "updated" });
+
+    const expectedUpdatedBlockIds = new Set(FUNCTIONAL_SUPPORT_ACTIVITY_FIELDS.map(({ areaKey }) =>
+      getFunctionalSupportStandardBlockId(practiceId, areaKey),
+    ));
+    expect(tx.practiceDocumentationBlock.update).toHaveBeenCalledTimes(expectedUpdatedBlockIds.size);
+    for (const [call] of tx.practiceDocumentationBlock.update.mock.calls) {
+      expect(expectedUpdatedBlockIds.has(call.where.id)).toBe(true);
+      expect(call.data.definition).toEqual(expectedDefinitions.get(call.where.id));
+      expectedUpdatedBlockIds.delete(call.where.id);
+    }
+    expect(expectedUpdatedBlockIds.size).toBe(0);
+  });
+
+  it("does not partially update labels when an installed task block is missing", async () => {
+    const definitions = buildFunctionalSupportStandardDefinitions(practiceId);
+    const lastArea = FUNCTIONAL_SUPPORT_ACTIVITY_FIELDS.at(-1)!.areaKey;
+    const missingBlockId = getFunctionalSupportStandardBlockId(practiceId, lastArea);
+    const definitionsById = new Map(definitions.map(({ key, definition }) => [
+      getFunctionalSupportStandardBlockId(practiceId, key),
+      definition,
+    ]));
+    const tx = {
+      practiceDocumentationTemplate: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: getFunctionalSupportStandardTemplateId(practiceId),
+          practice_id: practiceId,
+        }),
+      },
+      practiceDocumentationBlock: {
+        findUnique: jest.fn().mockImplementation(({ where }: { where: { id: string } }) => {
+          if (where.id === missingBlockId) return Promise.resolve(null);
+          return Promise.resolve({
+            id: where.id,
+            practice_id: practiceId,
+            is_active: true,
+            definition: definitionsById.get(where.id),
+          });
+        }),
+        update: jest.fn(),
+      },
+    };
+    transaction.mockImplementation(async (callback: (value: typeof tx) => unknown) => callback(tx));
+
+    await expect(updateFunctionalSupportStandardLabels(practiceId)).resolves.toMatchObject({ status: "conflict" });
+    expect(tx.practiceDocumentationBlock.update).not.toHaveBeenCalled();
   });
 
   it("generates example reports for two functional profiles", () => {

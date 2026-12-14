@@ -138,16 +138,19 @@ const areaAnswers = ["Ja", "Nein – Gesamter Bereich uneingeschränkt", "Unklar
 const sourceOptions = ["Eigenanamnese", "Fremdanamnese", "Ärztlicher Befund"] as const;
 const functionalCodes = ["S", "E", "H", "A", "T", "V", "U", "–"] as const;
 const functionalCodeLabels = [
-  "S – Selbstständig ohne relevante Einschränkung",
-  "E – Selbstständig, aber erschwert, verlangsamt oder unter Beschwerden",
-  "H – Selbstständig mithilfe eines Hilfsmittels",
-  "A – Personelle Anleitung, Erinnerung, Vorbereitung oder Beaufsichtigung erforderlich",
-  "T – Teilweise körperliche Unterstützung erforderlich",
-  "V – Weitgehende oder vollständige Übernahme erforderlich",
-  "U – Unklar / nicht beurteilbar",
-  "– – Nicht zutreffend",
+  "Selbstständig",
+  "Selbstständig, aber erschwert",
+  "Selbstständig mit Hilfsmittel",
+  "Anleitung oder Beaufsichtigung erforderlich",
+  "Teilweise körperliche Hilfe erforderlich",
+  "Weitgehende oder vollständige Übernahme",
+  "Nicht beurteilbar",
+  "Nicht zutreffend",
 ] as const;
 const functionalOptions = functionalCodes.map((value, index) => ({ value, label: functionalCodeLabels[index]! }));
+export const FUNCTIONAL_SUPPORT_TASK_OPTION_LABELS = Object.fromEntries(
+  functionalOptions.map(({ value, label }) => [value, label]),
+) as Record<(typeof functionalCodes)[number], string>;
 const helpFrequency = ["Mehrmals täglich", "Täglich", "Mehrmals wöchentlich", "Wöchentlich oder seltener", "Unregelmäßig", "Unklar"] as const;
 const supportRequiredCodes = ["A", "T", "V"] as const;
 const aidAndHelpCodes = ["H", "A", "T", "V"] as const;
@@ -340,7 +343,9 @@ for (const area of areas) {
   const activityFieldOutputs: Record<string, string | null> = {};
   for (const [fieldId, label] of area.tasks) {
     activityFields.push({ areaKey: area.key, fieldId, label });
-    areaFields.push(field(fieldId, label, "select", functionalOptions.map(({ value }) => value), "__primary", ["Ja"]));
+    const taskField = field(fieldId, label, "select", [], "__primary", ["Ja"]);
+    taskField.options = functionalOptions;
+    areaFields.push(taskField);
     taskOutputs[fieldId] = Object.fromEntries(functionalCodes.map((code) => [
       code,
       code === "–" ? null : code === "S"
@@ -742,6 +747,7 @@ blockInputs.push({
 });
 
 export const FUNCTIONAL_SUPPORT_STANDARD_BLOCKS: readonly BlockInput[] = blockInputs;
+export const FUNCTIONAL_SUPPORT_ACTIVITY_FIELDS: readonly { areaKey: string; fieldId: string; label: string }[] = activityFields;
 
 export function getFunctionalSupportStandardTemplateId(practiceId: string): string {
   return `standard_${FUNCTIONAL_SUPPORT_STANDARD_KEY}_${practiceId}`;

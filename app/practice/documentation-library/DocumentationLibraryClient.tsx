@@ -930,6 +930,34 @@ export default function DocumentationLibraryClient({
     }
   }
 
+  async function updateFunctionalSupportStandardLabels() {
+    const confirmed = window.confirm(
+      "Es werden ausschließlich die Beschriftungen der acht Antwortoptionen in den 31 Tätigkeitsfeldern aktualisiert. " +
+      "Interne Antwortcodes, Bedingungen, Ausgabelogik und sonstige Bausteininhalte bleiben unverändert. " +
+      "Bereits begonnene Sitzungen behalten ihren eingefrorenen Stand. Möchten Sie die Beschriftungen jetzt aktualisieren?",
+    );
+    if (!confirmed) return;
+    setBusy(true);
+    setError(null);
+    setFunctionalSupportNotice(null);
+    try {
+      const response = await fetch("/api/practice/documentation-library/functional-support", { method: "PUT" });
+      const result = await response.json() as { ok?: boolean; status?: string; error?: string };
+      if (!response.ok || !result.ok) {
+        setError(result.error ?? "Beschriftungen konnten nicht aktualisiert werden.");
+        return;
+      }
+      setFunctionalSupportNotice(result.status === "already_up_to_date"
+        ? "Die Antwortbeschriftungen sind bereits aktuell."
+        : "Die Antwortbeschriftungen der 31 Tätigkeitsfelder wurden aktualisiert.");
+      router.refresh();
+    } catch {
+      setError("Beschriftungen konnten nicht aktualisiert werden. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function replaceFindingReviewStandard() {
     const confirmed = window.confirm(
       "Das zentrale Standardpaket mit den beiden Vorlagen und den zugehörigen Standardbausteinen wird in dieser Praxis ersetzt. " +
@@ -1007,7 +1035,10 @@ export default function DocumentationLibraryClient({
           „Funktionelle Einschränkungen und Unterstützungsbedarf“ wird unabhängig vom bestehenden Standardpaket übernommen.
         </p>
         {functionalSupportStandardInstalled
-          ? <p role="status" className="text-muted">Die Standardvorlage ist bereits vorhanden. Eine erneute Übernahme ändert keine vorhandenen Inhalte.</p>
+          ? <>
+            <p role="status" className="text-muted">Die Standardvorlage ist bereits vorhanden. Eine erneute Übernahme ändert keine vorhandenen Inhalte.</p>
+            <button type="button" onClick={() => void updateFunctionalSupportStandardLabels()} disabled={busy}>Antwortbeschriftungen aktualisieren</button>
+          </>
           : <button type="button" onClick={() => void importFunctionalSupportStandard()} disabled={busy}>Standardvorlage übernehmen</button>}
         {functionalSupportNotice && <p role="status" className="text-muted">{functionalSupportNotice}</p>}
       </section>
