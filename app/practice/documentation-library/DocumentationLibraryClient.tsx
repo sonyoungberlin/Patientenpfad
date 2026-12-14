@@ -368,10 +368,12 @@ export default function DocumentationLibraryClient({
   initialBlocks,
   initialTemplates = [],
   standardPackageInstalled = false,
+  functionalSupportStandardInstalled = false,
 }: {
   initialBlocks: BlockRow[];
   initialTemplates?: TemplateRow[];
   standardPackageInstalled?: boolean;
+  functionalSupportStandardInstalled?: boolean;
 }) {
   const router = useRouter();
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -379,6 +381,7 @@ export default function DocumentationLibraryClient({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [functionalSupportNotice, setFunctionalSupportNotice] = useState<string | null>(null);
   const editorFormRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
@@ -903,6 +906,30 @@ export default function DocumentationLibraryClient({
     }
   }
 
+  async function importFunctionalSupportStandard() {
+    setBusy(true);
+    setError(null);
+    setFunctionalSupportNotice(null);
+    try {
+      const response = await fetch("/api/practice/documentation-library/functional-support", {
+        method: "POST",
+      });
+      const result = await response.json() as { ok?: boolean; status?: string; error?: string };
+      if (!response.ok || !result.ok) {
+        setError(result.error ?? "Standardvorlage konnte nicht übernommen werden.");
+        return;
+      }
+      setFunctionalSupportNotice(result.status === "already_installed"
+        ? "Die Standardvorlage ist bereits vorhanden. Vorhandene Inhalte wurden nicht geändert."
+        : "Die Standardvorlage wurde in diese Praxisbibliothek übernommen.");
+      router.refresh();
+    } catch {
+      setError("Standardvorlage konnte nicht übernommen werden. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function replaceFindingReviewStandard() {
     const confirmed = window.confirm(
       "Das zentrale Standardpaket mit den beiden Vorlagen und den zugehörigen Standardbausteinen wird in dieser Praxis ersetzt. " +
@@ -972,6 +999,17 @@ export default function DocumentationLibraryClient({
           </>
           : <button type="button" onClick={() => void importFindingReviewStandard()} disabled={busy}>Standardpaket übernehmen</button>}
         {notice && <p role="status" className="text-muted">{notice}</p>}
+      </section>
+
+      <section>
+        <h2>Weitere zentrale Standardvorlage</h2>
+        <p className="text-muted">
+          „Funktionelle Einschränkungen und Unterstützungsbedarf“ wird unabhängig vom bestehenden Standardpaket übernommen.
+        </p>
+        {functionalSupportStandardInstalled
+          ? <p role="status" className="text-muted">Die Standardvorlage ist bereits vorhanden. Eine erneute Übernahme ändert keine vorhandenen Inhalte.</p>
+          : <button type="button" onClick={() => void importFunctionalSupportStandard()} disabled={busy}>Standardvorlage übernehmen</button>}
+        {functionalSupportNotice && <p role="status" className="text-muted">{functionalSupportNotice}</p>}
       </section>
 
       <section>

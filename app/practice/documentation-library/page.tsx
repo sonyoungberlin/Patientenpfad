@@ -11,6 +11,10 @@ import {
   isFindingReviewStandardTemplateId,
   isFindingReviewStandardTemplateName,
 } from "@/lib/practice/findingReviewStandard";
+import {
+  isFunctionalSupportStandardTemplateId,
+  isFunctionalSupportStandardTemplateName,
+} from "@/lib/practice/functionalSupportStandard";
 import { getInternalTemplatePlacements } from "@/lib/questionnaire/internalBlockLayout";
 import DocumentationLibraryClient from "./DocumentationLibraryClient";
 
@@ -32,6 +36,10 @@ export default async function PracticeDocumentationLibraryPage() {
   const standardPackageInstalled = templates.some((template) =>
     isFindingReviewStandardTemplateId(template.id, practice.id) ||
     isFindingReviewStandardTemplateName(template.name),
+  );
+  const functionalSupportStandardInstalled = templates.some((template) =>
+    isFunctionalSupportStandardTemplateId(template.id, practice.id) ||
+    isFunctionalSupportStandardTemplateName(template.name),
   );
   const templateUsages = new Map(
     blocks.map((block) => [
@@ -81,6 +89,7 @@ export default async function PracticeDocumentationLibraryPage() {
         }))}
         initialTemplates={templateRows}
         standardPackageInstalled={standardPackageInstalled}
+        functionalSupportStandardInstalled={functionalSupportStandardInstalled}
       />
     </main>
   );
