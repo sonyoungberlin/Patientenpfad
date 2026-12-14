@@ -905,8 +905,8 @@ export default function DocumentationLibraryClient({
 
   async function replaceFindingReviewStandard() {
     const confirmed = window.confirm(
-      "Das zentrale Standardpaket mit allen drei Vorlagen und den zugehörigen Standardbausteinen wird in dieser Praxis ersetzt. " +
-      "Vorlagen mit den drei Standardnamen werden aktualisiert; andere eigene Vorlagen werden nicht geändert. Bestehende Änderungen an den Standardvorlagen und ihren Standardbausteinen gehen verloren. " +
+      "Das zentrale Standardpaket mit den beiden Vorlagen und den zugehörigen Standardbausteinen wird in dieser Praxis ersetzt. " +
+      "Vorlagen mit den beiden Standardnamen werden aktualisiert; andere eigene Vorlagen werden nicht geändert. Bestehende Änderungen an den Standardvorlagen und ihren Standardbausteinen gehen verloren. " +
       "Bei einer gemeinsamen Nutzung von Standardbausteinen in anderen Vorlagen wird der Vorgang vollständig abgebrochen. " +
       "Bereits gestartete Sitzungen behalten ihren eingefrorenen Stand. Möchten Sie das Standardpaket jetzt ausdrücklich ersetzen?",
     );
@@ -921,7 +921,7 @@ export default function DocumentationLibraryClient({
         setError(result.error ?? "Standardpaket konnte nicht ersetzt werden.");
         return;
       }
-      setNotice("Das zentrale Standardpaket mit allen drei Vorlagen wurde ersetzt. Bereits gestartete Sitzungen bleiben unverändert.");
+      setNotice("Das zentrale Standardpaket mit beiden Vorlagen wurde ersetzt. Bereits gestartete Sitzungen bleiben unverändert.");
       router.refresh();
     } catch {
       setError("Standardpaket konnte nicht ersetzt werden. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
@@ -963,7 +963,7 @@ export default function DocumentationLibraryClient({
       <section>
         <h2>Praxisübergreifendes Standardpaket</h2>
         <p className="text-muted">
-          Das Paket enthält „Befundbesprechung und weiteres Vorgehen“, „Persönlicher Versorgungsplan“ und „Gesundheitsuntersuchung“. Gemeinsame Bausteine werden nur einmal angelegt. Die Übernahme erfolgt ausdrücklich und ändert keine bereits vorhandenen Inhalte.
+          Das Paket enthält „Befundbesprechung und weiteres Vorgehen“ und „Persönlicher Versorgungsplan“. Gemeinsame Bausteine werden nur einmal angelegt. Die Übernahme erfolgt ausdrücklich und ändert keine bereits vorhandenen Inhalte.
         </p>
         {standardPackageInstalled
           ? <>

@@ -20,6 +20,8 @@ import {
 import {
   FINDING_REVIEW_STANDARD_BLOCKS,
   FINDING_REVIEW_STANDARD_TEMPLATES,
+  HEALTH_CHECK_STANDARD_KEY,
+  HEALTH_CHECK_STANDARD_NAME,
   getFindingReviewStandardBlockId,
   getFindingReviewStandardTemplateId,
   getFindingReviewStandardTemplatePackageId,
@@ -187,33 +189,6 @@ const carePlanAnswers = {
   }],
 };
 
-const healthCheckAnswers = {
-  "health-history": "Keine zusätzlichen gesundheitlichen Anliegen genannt.",
-  "risk-factors": "tabakkonsum,familiaere_belastung",
-  "health-results": [{ result: "auffaellig", context: "Kontrolle innerhalb von vier Wochen." }],
-  "patient-view": "beschwerdefrei",
-  "functional-limitations": "mobilitaet",
-  "patient-concerns": "Frage zum passenden Vorsorgeintervall.",
-  counseling: "gesundheitliche_risiken,folgen_ohne_behandlung",
-  understanding: "verstanden",
-  "therapy-goals": [{ goal: "Regelmäßige Bewegung in den Alltag integrieren." }],
-  prevention: "vorsorge,bewegung,rauchstopp",
-  immunization: "pruefbedarf",
-  measures: [{
-    measure_type: "labor",
-    recommended: "ja",
-    patient_decision: "einverstanden",
-    implementation_status: "heute_veranlasst",
-    responsible_party: "hausarztpraxis",
-    timeframe: "vier_wochen",
-  }],
-  controls: [{
-    control_type: "hausarzt",
-    timeframe: "vier_wochen",
-    responsible_party: "hausarztpraxis",
-  }],
-};
-
 describe("praxisübergreifendes Standardpaket für interne Dokumentation", () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -234,9 +209,13 @@ describe("praxisübergreifendes Standardpaket für interne Dokumentation", () =>
     });
   });
 
-  it("validiert alle gemeinsamen Bausteine und alle drei Vorlagen für jede Ausgabeart", () => {
+  it("validiert die beiden Standardvorlagen und ihre Bausteine für jede Ausgabeart", () => {
     const built = buildStandardBlocks();
     const referencedKeys = FINDING_REVIEW_STANDARD_TEMPLATES.flatMap(({ sections }) => sections.flat());
+    expect(FINDING_REVIEW_STANDARD_TEMPLATES.map(({ name }) => name)).toEqual([
+      "Befundbesprechung und weiteres Vorgehen",
+      "Persönlicher Versorgungsplan",
+    ]);
     expect(new Set(referencedKeys).size).toBe(FINDING_REVIEW_STANDARD_BLOCKS.length);
     expect(referencedKeys.length).toBeGreaterThan(new Set(referencedKeys).size);
     for (const { entry, definition } of built) {
@@ -253,7 +232,7 @@ describe("praxisübergreifendes Standardpaket für interne Dokumentation", () =>
     }
   });
 
-  it("installiert Bausteine und drei Vorlagen atomar mit stabilen IDs", async () => {
+  it("installiert Bausteine und beide Vorlagen atomar mit stabilen IDs", async () => {
     const result = await installFindingReviewStandard(practiceId);
 
     expect(result).toEqual({ status: "installed", templateId: getFindingReviewStandardTemplateId(practiceId) });
@@ -316,6 +295,23 @@ describe("praxisübergreifendes Standardpaket für interne Dokumentation", () =>
     expect(templateDb.create).not.toHaveBeenCalled();
   });
 
+  it("behandelt eine vorhandene Gesundheitsuntersuchung bei der Übernahme als eigenständige Praxisvorlage", async () => {
+    const healthTemplateId = getFindingReviewStandardTemplatePackageId(practiceId, HEALTH_CHECK_STANDARD_KEY);
+    templateDb.findMany.mockResolvedValue([{
+      id: healthTemplateId,
+      name: HEALTH_CHECK_STANDARD_NAME,
+      block_layout: { schemaVersion: 1, placements: [], outputVariantIds: [...outputVariants] },
+    }]);
+
+    await expect(installFindingReviewStandard(practiceId)).resolves.toMatchObject({ status: "installed" });
+
+    expect(templateDb.update).not.toHaveBeenCalled();
+    expect(templateDb.create).toHaveBeenCalledTimes(2);
+    expect(templateDb.create).not.toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ id: healthTemplateId }),
+    }));
+  });
+
   it("bricht die erstmalige Übernahme vor Schreibvorgängen ab, wenn ein Baustein deaktiviert ist", async () => {
     const disabledBlockId = getFindingReviewStandardBlockId(practiceId, FINDING_REVIEW_STANDARD_BLOCKS[3]!.key);
     blockDb.findUnique.mockImplementation(({ where }: { where: { id: string } }) =>
@@ -327,10 +323,20 @@ describe("praxisübergreifendes Standardpaket für interne Dokumentation", () =>
     expect(templateDb.create).not.toHaveBeenCalled();
   });
 
-  it("ersetzt das explizit angeforderte Paket atomar und lässt fremde Vorlagen unangetastet", async () => {
+  it("ersetzt das Paket, ohne Gesundheitsvorlage oder deren eigene Bausteine anzufassen", async () => {
+    const healthTemplateId = getFindingReviewStandardTemplatePackageId(practiceId, HEALTH_CHECK_STANDARD_KEY);
+    const healthBlockId = getFindingReviewStandardBlockId(practiceId, "health-history");
     templateDb.findMany.mockResolvedValue([{
       id: getFindingReviewStandardTemplateId(practiceId),
       block_layout: { schemaVersion: 1, placements: [], outputVariantIds: [...outputVariants] },
+    }, {
+      id: healthTemplateId,
+      name: HEALTH_CHECK_STANDARD_NAME,
+      block_layout: {
+        schemaVersion: 1,
+        placements: [{ blockId: healthBlockId, section: 1, order: 0 }],
+        outputVariantIds: [...outputVariants],
+      },
     }]);
     blockDb.findUnique.mockImplementation(({ where }: { where: { id: string } }) =>
       ({ id: where.id, practice_id: practiceId }),
@@ -345,6 +351,8 @@ describe("praxisübergreifendes Standardpaket für interne Dokumentation", () =>
     expect(blockDb.update).toHaveBeenCalledTimes(FINDING_REVIEW_STANDARD_BLOCKS.length);
     expect(templateDb.update).toHaveBeenCalledTimes(1);
     expect(templateDb.create).toHaveBeenCalledTimes(FINDING_REVIEW_STANDARD_TEMPLATES.length - 1);
+    expect(templateDb.update).not.toHaveBeenCalledWith(expect.objectContaining({ where: { id: healthTemplateId } }));
+    expect(blockDb.update).not.toHaveBeenCalledWith(expect.objectContaining({ where: { id: healthBlockId } }));
   });
 
   it("verwendet beim ausdrücklichen Ersetzen manuell angelegte Vorlagen anhand ihres kanonischen Namens wieder", async () => {
@@ -426,14 +434,15 @@ describe("praxisübergreifendes Standardpaket für interne Dokumentation", () =>
     const measures = byKey.get("measures")!;
     expect(findings.additionalFields?.map(({ id }) => id)).not.toContain("diagnosis_details");
     expect(measures.additionalFields?.map(({ id }) => id)).not.toContain("medication_details");
-    expect(byKey.get("health-results")?.additionalFields?.map(({ id }) => id)).not.toContain("labor_value");
+    expect(byKey.has("health-history")).toBe(false);
+    expect(byKey.has("risk-factors")).toBe(false);
+    expect(byKey.has("health-results")).toBe(false);
   });
 
-  it("liefert für alle drei Vorlagen vollständige repräsentative Ausgaben aller Varianten", () => {
+  it("liefert für beide Vorlagen vollständige repräsentative Ausgaben aller Varianten", () => {
     const examples = Object.fromEntries([
       [FINDING_REVIEW_STANDARD_TEMPLATES[0]!, findingAnswers],
       [FINDING_REVIEW_STANDARD_TEMPLATES[1]!, carePlanAnswers],
-      [FINDING_REVIEW_STANDARD_TEMPLATES[2]!, healthCheckAnswers],
     ].map(([template, answers]) => {
       const standardTemplate = template as typeof FINDING_REVIEW_STANDARD_TEMPLATES[number];
       return [standardTemplate.key, {
@@ -495,65 +504,6 @@ Eine medikamentöse Behandlung wurde besprochen. Eine Umstellung wurde besproche
 Eine fachärztliche Kontrolle ist vorgesehen. Zeitpunkt: innerhalb von vier Wochen. Zuständig ist die Facharztpraxis.
 
 Bitte achten Sie auf folgendes Warnsymptom: Zunehmende Atemnot. Falls es auftritt: Zeitnahe ärztliche Vorstellung.",
-  },
-  "health-check": {
-    "facharztbrief": "",
-    "krankenblatt": "Anamnese: Keine zusätzlichen gesundheitlichen Anliegen genannt.
-
-Risikofaktoren: Tabakkonsum und familiäre Belastung.
-
-Auffälligkeit eingeordnet. Einordnung: Kontrolle innerhalb von vier Wochen.
-
-Beschwerdefrei.
-
-Funktion: Mobilität eingeschränkt.
-
-Anliegen: Frage zum passenden Vorsorgeintervall.
-
-Besprochen: Risiken und Folgen ohne Behandlung.
-
-Verständnis bestätigt.
-
-Ziel: Regelmäßige Bewegung in den Alltag integrieren.
-
-Besprochen: Vorsorge, Bewegung und Rauchstopp.
-
-Impfstatus-Prüfung offen.
-
-Labor. Empfohlen. Zustimmung. Heute veranlasst. Hausarztpraxis zuständig. 4 Wo.
-
-Hausarztkontrolle. 4 Wo. Hausarztpraxis zuständig.",
-    "patientenbrief": "Liebe Patientin, lieber Patient,
-
-bei Ihrer Gesundheitsuntersuchung haben wir die im Gespräch erfassten gesundheitlichen Angaben festgehalten.
-
-Sie haben folgende gesundheitliche Angaben gemacht: Keine zusätzlichen gesundheitlichen Anliegen genannt.
-
-Im Gespräch wurden folgende Risikofaktoren festgehalten: Tabakkonsum und familiäre Belastung.
-
-Eine Auffälligkeit wurde eingeordnet. Für die nächsten Schritte wurde festgehalten: Kontrolle innerhalb von vier Wochen.
-
-Sie berichten, beschwerdefrei zu sein.
-
-Sie berichten über folgende funktionelle Einschränkungen: Mobilität eingeschränkt.
-
-Sie haben folgende Anliegen angesprochen: Frage zum passenden Vorsorgeintervall.
-
-Zu den besprochenen Themen gehörten: gesundheitliche Risiken und mögliche Folgen ohne Behandlung.
-
-Sie haben bestätigt, die besprochenen Inhalte verstanden zu haben.
-
-Als Therapieziel wurde genannt: Regelmäßige Bewegung in den Alltag integrieren.
-
-Besprochene Präventionsthemen: Vorsorge, Bewegung und Rauchstopp.
-
-Der Impfstatus soll noch geprüft werden.
-
-Folgende Maßnahmen und das weitere Vorgehen haben wir gemeinsam besprochen:
-
-Eine Laborkontrolle wurde als nächster Schritt besprochen. Wir empfehlen Ihnen diesen Schritt. Sie sind damit einverstanden. Die Umsetzung wurde heute veranlasst. Die Hausarztpraxis ist zuständig. Zeitrahmen: innerhalb von vier Wochen.
-
-Eine hausärztliche Kontrolle ist vorgesehen. Zeitpunkt: innerhalb von vier Wochen. Zuständig ist die Hausarztpraxis.",
   },
   "personal-care-plan": {
     "facharztbrief": "Für die weitere Mitbehandlung informieren wir Sie über folgende Punkte:
@@ -677,11 +627,6 @@ Bitte achten Sie auf folgendes Warnsymptom: Deutliche Verschlechterung der Selbs
         answers: { "patient-view": "unveraendert" },
         greeting: "Liebe Patientin, lieber Patient,\n\nwir haben Ihre aktuelle Versorgungssituation gemeinsam eingeordnet",
       },
-      {
-        templateKey: "health-check",
-        answers: { "risk-factors": "tabakkonsum" },
-        greeting: "Liebe Patientin, lieber Patient,\n\nbei Ihrer Gesundheitsuntersuchung",
-      },
     ];
 
     for (const testCase of cases) {
@@ -733,6 +678,7 @@ Bitte achten Sie auf folgendes Warnsymptom: Deutliche Verschlechterung der Selbs
 
   it("erkennt manuell angelegte Vorlagen über ihre kanonischen Namen", () => {
     expect(isFindingReviewStandardTemplateName(FINDING_REVIEW_STANDARD_TEMPLATES[0]!.name)).toBe(true);
+    expect(isFindingReviewStandardTemplateName(HEALTH_CHECK_STANDARD_NAME)).toBe(false);
     expect(isFindingReviewStandardTemplateName("Eigene Vorlage")).toBe(false);
   });
 });

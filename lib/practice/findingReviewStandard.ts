@@ -1659,8 +1659,6 @@ const blocks: FindingReviewStandardBlock[] = [
   { key: "health-results", section: 1, input: healthResultsBlock },
 ];
 
-export const FINDING_REVIEW_STANDARD_BLOCKS: readonly FindingReviewStandardBlock[] = blocks;
-
 export const FINDING_REVIEW_STANDARD_TEMPLATES: readonly FindingReviewStandardTemplate[] = [
   {
     key: FINDING_REVIEW_STANDARD_KEY,
@@ -1680,20 +1678,15 @@ export const FINDING_REVIEW_STANDARD_TEMPLATES: readonly FindingReviewStandardTe
       ["care-organization", "plan-agreements", "controls", "safety-net", "co-provider"],
     ],
   },
-  {
-    key: HEALTH_CHECK_STANDARD_KEY,
-    name: HEALTH_CHECK_STANDARD_NAME,
-    sections: [
-      ["health-history", "risk-factors", "health-results", "patient-view", "functional-limitations", "patient-concerns"],
-      ["counseling", "understanding", "therapy-goals", "prevention", "immunization", "measures"],
-      ["controls", "safety-net", "co-provider"],
-    ],
-  },
 ];
 
-const packageBlockKeys = new Set(blocks.map(({ key }) => key));
+const availableBlockKeys = new Set(blocks.map(({ key }) => key));
+const packageBlockKeys = new Set(FINDING_REVIEW_STANDARD_TEMPLATES.flatMap(({ sections }) => sections.flat()));
+export const FINDING_REVIEW_STANDARD_BLOCKS: readonly FindingReviewStandardBlock[] =
+  blocks.filter(({ key }) => packageBlockKeys.has(key));
+
 if (FINDING_REVIEW_STANDARD_TEMPLATES.some((template) =>
-  template.sections.flat().some((key) => !packageBlockKeys.has(key)),
+  template.sections.flat().some((key) => !availableBlockKeys.has(key)),
 )) {
   throw new Error("Die zentrale Standardvorlage verweist auf einen unbekannten Baustein.");
 }
