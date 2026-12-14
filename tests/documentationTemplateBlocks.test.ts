@@ -413,7 +413,7 @@ describe("Dokumentationsbausteine der Praxisbibliothek", () => {
 
     expect(validation).toEqual({
       ok: false,
-      error: "Ausgabetext oder eine strukturierte Ausgabekomposition ist erforderlich.",
+      error: "Baustein „Unvollständige Auswahl“, Standardausgabe für Option „Reiseunfähig“: Text oder mindestens ein gültiges Segment ist erforderlich.",
     });
   });
 

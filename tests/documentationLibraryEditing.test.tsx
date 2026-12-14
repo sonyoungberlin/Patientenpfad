@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 import DocumentationTemplatesClient from "@/app/practice/documentation-templates/DocumentationTemplatesClient";
 import DocumentationLibraryClient from "@/app/practice/documentation-library/DocumentationLibraryClient";
 import { QuestionnaireFormClient } from "@/app/q/[token]/QuestionnaireFormClient";
+import { FINDING_REVIEW_STANDARD_BLOCKS } from "@/lib/practice/findingReviewStandard";
 import {
   buildPracticeDocumentationBlockDefinition,
   parsePracticeDocumentationBlockDefinition,
@@ -517,6 +518,124 @@ describe("Dokumentationsbibliothek Inline-Bearbeitung", () => {
     )?.value).toBe("selectedOptionList");
     expect(reopenedSection.textContent).toContain("Vorschau: Schlafberatung und Bewegungsaufbau");
     expect(reopenedSection.textContent).not.toContain("ausgewählte Optionen fehlen");
+
+    global.fetch = originalFetch;
+    await act(async () => root.unmount());
+  });
+
+  it("speichert funktionelle Einschränkungen mit none, Fließtextliste und leerem Feldtext über den Editor-PATCH", async () => {
+    const originalFetch = global.fetch;
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+    global.fetch = fetchMock as jest.Mock;
+    const standardInput = FINDING_REVIEW_STANDARD_BLOCKS.find((block) => block.key === "functional-limitations")!.input;
+    const outputVariants = { ...standardInput.outputVariants! };
+    for (const variantId of ["patientenbrief", "krankenblatt"] as const) {
+      const variant = outputVariants[variantId]!;
+      const primaryOptions = { ...variant.optionTexts?.__primary };
+      primaryOptions.sonstige = { outputMode: "none" };
+      outputVariants[variantId] = {
+        ...variant,
+        outputMode: "text",
+        documentationText: "",
+        documentationSegments: [
+          { kind: "text", text: variantId === "patientenbrief" ? "Funktionelle Einschränkungen: " : "Funktionelle Einschränkungen dokumentiert: " },
+          { kind: "selectedOptionList", fieldId: "__primary" },
+          { kind: "text", text: "." },
+        ],
+        optionTexts: { ...variant.optionTexts, __primary: primaryOptions },
+        fieldTexts: {
+          ...variant.fieldTexts,
+          functional_limitation_other: {
+            outputMode: "text",
+            documentationText: "",
+            documentationSegments: [
+              { kind: "text", text: variantId === "patientenbrief" ? "Als weitere funktionelle Einschränkung wurde festgehalten: " : "Weitere funktionelle Einschränkung: " },
+              { kind: "answerRef", fieldId: "functional_limitation_other" },
+            ],
+          },
+        },
+      };
+    }
+    const definition = buildPracticeDocumentationBlockDefinition({ ...standardInput, outputVariants });
+    const container = createContainer();
+    const root = createRoot(container);
+    await act(async () => root.render(<DocumentationLibraryClient initialBlocks={[{
+      id: definition.block.id,
+      title: definition.block.label,
+      definition,
+      isActive: true,
+    }]} />));
+    await clickEdit(container, "Bearbeiten");
+    await act(async () => {
+      Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Speichern")?.click();
+      await Promise.resolve();
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(`/api/practice/documentation-library/${definition.block.id}`, expect.objectContaining({ method: "PATCH" }));
+    expect(container.querySelector('[role="alert"]')?.textContent).toBeUndefined();
+    const savedInput = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(savedInput.outputVariants.patientenbrief.optionTexts.__primary.sonstige).toEqual({ outputMode: "none" });
+    expect(savedInput.outputVariants.patientenbrief.fieldTexts.functional_limitation_other).toEqual({
+      outputMode: "text",
+      documentationText: "",
+      documentationSegments: [
+        { kind: "text", text: "Als weitere funktionelle Einschränkung wurde festgehalten: " },
+        { kind: "answerRef", fieldId: "functional_limitation_other" },
+      ],
+    });
+    expect(validatePracticeDocumentationBlock(savedInput).ok).toBe(true);
+
+    global.fetch = originalFetch;
+    await act(async () => root.unmount());
+  });
+
+  it("zeigt beim Speichern den vollständigen Kontext eines ungültigen Funktionseinschränkungssegments", async () => {
+    const originalFetch = global.fetch;
+    const standardInput = FINDING_REVIEW_STANDARD_BLOCKS.find((block) => block.key === "functional-limitations")!.input;
+    const patientVariant = standardInput.outputVariants!.patientenbrief!;
+    const fieldOutput = patientVariant.fieldTexts!.functional_limitation_other!;
+    const outputVariants = {
+      ...standardInput.outputVariants,
+      patientenbrief: {
+        ...patientVariant,
+        fieldTexts: {
+          ...patientVariant.fieldTexts,
+          functional_limitation_other: {
+            ...fieldOutput,
+            documentationSegments: fieldOutput.documentationSegments!.map((segment, index) =>
+              segment.kind === "text" && index === 0 ? { ...segment, text: "   " } : segment),
+          },
+        },
+      },
+    };
+    const definition = buildPracticeDocumentationBlockDefinition({ ...standardInput, outputVariants });
+    const fetchMock = jest.fn().mockImplementation(async (_url: string, options: { body: string }) => {
+      const validation = validatePracticeDocumentationBlock(JSON.parse(options.body));
+      return {
+        ok: validation.ok,
+        json: async () => validation.ok ? { ok: true } : { ok: false, error: validation.error },
+      };
+    });
+    global.fetch = fetchMock as jest.Mock;
+    const container = createContainer();
+    const root = createRoot(container);
+    await act(async () => root.render(<DocumentationLibraryClient initialBlocks={[{
+      id: definition.block.id,
+      title: definition.block.label,
+      definition,
+      isActive: true,
+    }]} />));
+    await clickEdit(container, "Bearbeiten");
+    await act(async () => {
+      Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Speichern")?.click();
+      await Promise.resolve();
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      "Baustein „Funktionelle Einschränkungen (falls vorhanden)“, Ausgabevariante „Patientenbrief“, Ausgabe für Zusatzangabe „Weitere funktionelle Einschränkung“, Segment 1: Festtext darf nicht leer sein.",
+    );
 
     global.fetch = originalFetch;
     await act(async () => root.unmount());

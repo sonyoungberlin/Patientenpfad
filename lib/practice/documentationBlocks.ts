@@ -525,41 +525,52 @@ function normalizeText(value: unknown, label: string, maxLength: number): string
   if (typeof value !== "string") throw new Error(`${label} ist erforderlich.`);
   const normalized = value.trim();
   if (!normalized) throw new Error(`${label} darf nicht leer sein.`);
-  if (normalized.length > maxLength || /[\u0000-\u001F\u007F]/.test(normalized)) {
-    throw new Error(`${label} ist ungültig.`);
-  }
+  if (normalized.length > maxLength) throw new Error(`${label} überschreitet die maximale Länge von ${maxLength} Zeichen.`);
+  if (/[\u0000-\u001F\u007F]/.test(normalized)) throw new Error(`${label} enthält unzulässige Steuerzeichen.`);
   return normalized;
 }
 
 function normalizeDocumentContent(value: unknown, label: string): string {
   if (typeof value !== "string") throw new Error(`${label} ist erforderlich.`);
   const normalized = value.trim();
-  if (!normalized || /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(normalized)) {
-    throw new Error(`${label} ist ungültig.`);
-  }
+  if (!normalized) throw new Error(`${label} darf nicht leer sein.`);
+  if (/[\u0000-\u0008\u000B\u000C-\u001F\u007F]/.test(normalized)) throw new Error(`${label} enthält unzulässige Steuerzeichen.`);
   return normalized;
 }
 
-function normalizeVariantOutputText(raw: unknown): PracticeDocumentationVariantOutputTextInput {
-  if (!isRecord(raw)) throw new Error("Ungültiger variantenbezogener Ausgabetext.");
+const OUTPUT_VARIANT_LABELS: Record<string, string> = {
+  facharztbrief: "Facharztbrief",
+  patientenbrief: "Patientenbrief",
+  krankenblatt: "Krankenblatt",
+};
+
+function variantOutputContext(blockTitle: string, variantId: string, subject: string): string {
+  return `Baustein „${blockTitle}“, Ausgabevariante „${OUTPUT_VARIANT_LABELS[variantId] ?? variantId}“, ${subject}`;
+}
+
+function normalizeVariantOutputText(
+  raw: unknown,
+  context: string,
+): PracticeDocumentationVariantOutputTextInput {
+  if (!isRecord(raw)) throw new Error(`${context}: Ausgabekonfiguration ist ungültig.`);
   if (raw.outputMode !== undefined && raw.outputMode !== "text" && raw.outputMode !== "none") {
-    throw new Error("Ungültiger Status für Varianten-Ausgabetext.");
+    throw new Error(`${context}: unbekannter Ausgabestatus.`);
   }
   const documentationText = raw.documentationText === undefined
     ? undefined
     : typeof raw.documentationText === "string" && raw.documentationText.trim() === ""
       ? ""
-      : normalizeDocumentContent(raw.documentationText, "Varianten-Ausgabetext");
+      : normalizeDocumentContent(raw.documentationText, `${context}, Textfeld`);
   if (documentationText && documentationText.length > PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH) {
-    throw new Error("Varianten-Ausgabetext ist ungültig.");
+    throw new Error(`${context}, Textfeld überschreitet die maximale Länge von ${PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH} Zeichen.`);
   }
-  const documentationSegments = normalizeSegments(raw.documentationSegments);
+  const documentationSegments = normalizeSegments(raw.documentationSegments, context);
   const hasContent = Boolean(documentationText?.trim()) || Boolean(documentationSegments?.length);
   if (raw.outputMode === "none" && hasContent) {
-    throw new Error("Eine bewusst ausgelassene Ausgabe darf keinen Ausgabetext enthalten.");
+    throw new Error(`${context}: Status „keine Ausgabe“ ist mit Text oder Segmenten nicht vereinbar.`);
   }
   if (raw.outputMode === "text" && !hasContent) {
-    throw new Error("Ein vorhandener Ausgabetext darf nicht leer sein.");
+    throw new Error(`${context}: Status „Text vorhanden“ benötigt Text oder mindestens ein Segment.`);
   }
   return {
     ...(raw.outputMode ? { outputMode: raw.outputMode } : {}),
@@ -568,24 +579,37 @@ function normalizeVariantOutputText(raw: unknown): PracticeDocumentationVariantO
   };
 }
 
-function normalizeOutputVariants(raw: unknown): Record<string, PracticeDocumentationOutputVariantInput> | undefined {
+function normalizeOutputVariants(
+  raw: unknown,
+  blockTitle: string,
+  additionalFields: PracticeDocumentationAdditionalFieldInput[],
+  primaryOptions: PracticeDocumentationOptionInput[],
+): Record<string, PracticeDocumentationOutputVariantInput> | undefined {
   if (raw === undefined) return undefined;
   if (!isRecord(raw) || Object.keys(raw).length > 20) {
     throw new Error("Ungültige Dokumentausgabevarianten.");
   }
+  const fieldLabel = (fieldId: string) => fieldId === "__primary"
+    ? "primäre Frage"
+    : additionalFields.find((field) => field.id === fieldId)?.label ?? `Feld ${fieldId}`;
+  const optionLabel = (fieldId: string, optionValue: string) => (fieldId === "__primary"
+    ? primaryOptions
+    : additionalFields.find((field) => field.id === fieldId)?.options ?? [])
+    .find((option) => (option.value ?? option.label) === optionValue)?.label ?? optionValue;
   const variants: Record<string, PracticeDocumentationOutputVariantInput> = {};
   for (const [variantId, rawVariant] of Object.entries(raw)) {
+    const rootContext = variantOutputContext(blockTitle, variantId, "Ausgabe des Bausteins");
     if (!ID_PATTERN.test(variantId) || !isRecord(rawVariant)) {
-      throw new Error("Ungültige Dokumentausgabevariante.");
+      throw new Error(`${rootContext}: Variantenkonfiguration ist ungültig.`);
     }
-    const rootOutput = normalizeVariantOutputText(rawVariant);
+    const rootOutput = normalizeVariantOutputText(rawVariant, rootContext);
     const sharedDocumentationText = rawVariant.sharedDocumentationText === undefined
       ? undefined
       : typeof rawVariant.sharedDocumentationText === "string" && rawVariant.sharedDocumentationText.trim() === ""
         ? ""
-        : normalizeDocumentContent(rawVariant.sharedDocumentationText, "Gemeinsamer Varianten-Ausgabetext");
+        : normalizeDocumentContent(rawVariant.sharedDocumentationText, variantOutputContext(blockTitle, variantId, "gemeinsamer Ausgabetext"));
     if (sharedDocumentationText && sharedDocumentationText.length > PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH) {
-      throw new Error("Gemeinsamer Varianten-Ausgabetext ist ungültig.");
+      throw new Error(`${variantOutputContext(blockTitle, variantId, "gemeinsamer Ausgabetext")} überschreitet die maximale Länge von ${PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH} Zeichen.`);
     }
 
     let fieldTexts: PracticeDocumentationOutputVariantInput["fieldTexts"];
@@ -593,7 +617,11 @@ function normalizeOutputVariants(raw: unknown): Record<string, PracticeDocumenta
       if (!isRecord(rawVariant.fieldTexts)) throw new Error("Ungültige Feld-Ausgabevariante.");
       fieldTexts = Object.fromEntries(Object.entries(rawVariant.fieldTexts).map(([fieldId, output]) => {
         if (fieldId !== "__primary" && !ID_PATTERN.test(fieldId)) throw new Error("Ungültige Feldreferenz in Ausgabevariante.");
-        return [fieldId, normalizeVariantOutputText(output)];
+        return [fieldId, normalizeVariantOutputText(output, variantOutputContext(
+          blockTitle,
+          variantId,
+          fieldId === "__primary" ? "Ausgabe der primären Frage" : `Ausgabe für Zusatzangabe „${fieldLabel(fieldId)}“`,
+        ))];
       }));
     }
 
@@ -606,7 +634,11 @@ function normalizeOutputVariants(raw: unknown): Record<string, PracticeDocumenta
         }
         return [fieldId, Object.fromEntries(Object.entries(rawOptions).map(([optionValue, output]) => {
           if (!optionValue || optionValue.length > 160) throw new Error("Ungültiger Optionswert in Ausgabevariante.");
-          return [optionValue, normalizeVariantOutputText(output)];
+          return [optionValue, normalizeVariantOutputText(output, variantOutputContext(
+            blockTitle,
+            variantId,
+            `Ausgabe für ${fieldLabel(fieldId)}, Option „${optionLabel(fieldId, optionValue)}“`,
+          ))];
         }))];
       }));
     }
@@ -635,7 +667,11 @@ function normalizeOutputVariants(raw: unknown): Record<string, PracticeDocumenta
           if (!isRecord(rawGroup.fieldTexts)) throw new Error("Ungültige Wiederholungsfeld-Ausgabe.");
           groupFieldTexts = Object.fromEntries(Object.entries(rawGroup.fieldTexts).map(([fieldId, output]) => {
             if (!ID_PATTERN.test(fieldId)) throw new Error("Ungültige Wiederholungsfeldreferenz.");
-            return [fieldId, normalizeVariantOutputText(output)];
+            return [fieldId, normalizeVariantOutputText(output, variantOutputContext(
+              blockTitle,
+              variantId,
+              `Ausgabe für Wiederholungsfeld „${fieldLabel(fieldId)}“`,
+            ))];
           }));
         }
         let groupOptionTexts: PracticeDocumentationRepeatableVariantInput["optionTexts"];
@@ -647,7 +683,11 @@ function normalizeOutputVariants(raw: unknown): Record<string, PracticeDocumenta
             }
             return [fieldId, Object.fromEntries(Object.entries(rawOptions).map(([optionValue, output]) => {
               if (!optionValue || optionValue.length > 160) throw new Error("Ungültiger Wiederholungsoptionswert.");
-              return [optionValue, normalizeVariantOutputText(output)];
+              return [optionValue, normalizeVariantOutputText(output, variantOutputContext(
+                blockTitle,
+                variantId,
+                `Ausgabe für Wiederholungsfeld „${fieldLabel(fieldId)}“, Option „${optionLabel(fieldId, optionValue)}“`,
+              ))];
             }))];
           }));
         }
@@ -671,13 +711,15 @@ function normalizeOutputVariants(raw: unknown): Record<string, PracticeDocumenta
   return variants;
 }
 
-function normalizeOptions(raw: unknown): PracticeDocumentationOptionInput[] {
+function normalizeOptions(raw: unknown, blockTitle: string): PracticeDocumentationOptionInput[] {
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > 50) {
     throw new Error("Auswahl und Aufzählung benötigen mindestens eine Option.");
   }
   const values = new Set<string>();
-  return raw.map((item) => {
+  return raw.map((item, index) => {
     if (!isRecord(item)) throw new Error("Ungültige Option.");
+    const optionLabel = typeof item.label === "string" && item.label.trim() ? item.label.trim() : `Option ${index + 1}`;
+    const outputContext = `Baustein „${blockTitle}“, Standardausgabe für Option „${optionLabel}“`;
     const value = item.value === undefined || item.value === ""
       ? undefined
       : normalizeText(item.value, "Options-ID", 160);
@@ -685,12 +727,12 @@ function normalizeOptions(raw: unknown): PracticeDocumentationOptionInput[] {
       throw new Error("Options-ID ist ungültig oder doppelt vorhanden.");
     }
     if (value) values.add(value);
-    const documentationSegments = normalizeSegments(item.documentationSegments);
+    const documentationSegments = normalizeSegments(item.documentationSegments, outputContext);
     const documentationText = typeof item.documentationText === "string" && item.documentationText.trim()
-      ? normalizeText(item.documentationText, "Ausgabetext", PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH)
+      ? normalizeText(item.documentationText, outputContext, PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH)
       : undefined;
     if (!documentationText && !documentationSegments) {
-      throw new Error("Ausgabetext oder eine strukturierte Ausgabekomposition ist erforderlich.");
+      throw new Error(`${outputContext}: Text oder mindestens ein gültiges Segment ist erforderlich.`);
     }
     return {
       ...(value ? { value } : {}),
@@ -701,42 +743,48 @@ function normalizeOptions(raw: unknown): PracticeDocumentationOptionInput[] {
   });
 }
 
-function normalizeSegments(raw: unknown): PracticeDocumentationSegmentInput[] | undefined {
+function normalizeSegments(raw: unknown, context = "Ausgabetext"): PracticeDocumentationSegmentInput[] | undefined {
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw) || raw.length === 0 || raw.length > 50) {
-    throw new Error("Der Ausgabetext enthält ungültige Segmente.");
+    throw new Error(`${context}: Segmentliste muss 1 bis 50 Segmente enthalten.`);
   }
-  return raw.map((item) => {
+  return raw.map((item, index) => {
+    const segmentContext = `${context}, Segment ${index + 1}`;
     if (!isRecord(item) || (item.kind !== "text" && item.kind !== "answerRef" && item.kind !== "selectedOptionList" && item.kind !== "conditional")) {
-      throw new Error("Der Ausgabetext enthält ein ungültiges Segment.");
+      throw new Error(`${segmentContext}: unbekannter Segmenttyp.`);
     }
     if (item.kind === "text") {
-      if (typeof item.text !== "string" || !item.text.trim() || item.text.length > PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH || /[\u0000-\u001F\u007F]/.test(item.text)) {
-        throw new Error("Ausgabetext ist ungültig.");
+      if (typeof item.text !== "string") throw new Error(`${segmentContext}: Festtext muss eine Zeichenkette sein.`);
+      if (!item.text.trim()) throw new Error(`${segmentContext}: Festtext darf nicht leer sein.`);
+      if (item.text.length > PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH) {
+        throw new Error(`${segmentContext}: Festtext überschreitet die maximale Länge von ${PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH} Zeichen.`);
       }
+      if (/[\u0000-\u001F\u007F]/.test(item.text)) throw new Error(`${segmentContext}: Festtext enthält unzulässige Steuerzeichen.`);
       return { kind: "text", text: item.text };
     }
     if (item.kind === "conditional") {
       return {
         kind: "conditional",
-        fieldId: normalizeText(item.fieldId, "Bedingungsfrage", 160),
-        optionValue: normalizeText(item.optionValue, "Bedingungswert", 240),
-        segments: normalizeSegments(item.segments) ?? [],
+        fieldId: normalizeText(item.fieldId, `${segmentContext}: Bedingungsfrage`, 160),
+        optionValue: normalizeText(item.optionValue, `${segmentContext}: Bedingungswert`, 240),
+        segments: normalizeSegments(item.segments, `${segmentContext}, Bedingung`) ?? [],
       };
     }
     if (item.kind === "selectedOptionList") {
-      return { kind: "selectedOptionList", fieldId: normalizeText(item.fieldId, "Mehrfachauswahlreferenz", 160) };
+      return { kind: "selectedOptionList", fieldId: normalizeText(item.fieldId, `${segmentContext}: Mehrfachauswahlfeld`, 160) };
     }
-    return { kind: "answerRef", fieldId: normalizeText(item.fieldId, "Zusatzfeld-Referenz", 160) };
+    return { kind: "answerRef", fieldId: normalizeText(item.fieldId, `${segmentContext}: Antwortreferenz`, 160) };
   });
 }
 
-function normalizeAdditionalFields(raw: unknown, requireCondition = true): PracticeDocumentationAdditionalFieldInput[] {
+function normalizeAdditionalFields(raw: unknown, requireCondition = true, blockTitle = "Dokumentationsbaustein"): PracticeDocumentationAdditionalFieldInput[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw) || raw.length > 20) throw new Error("Zu viele Zusatzangaben.");
   const ids = new Set<string>();
   return raw.map((item) => {
     if (!isRecord(item)) throw new Error("Ungültige Zusatzangabe.");
+    const fieldLabel = typeof item.label === "string" && item.label.trim() ? item.label.trim() : "Unbenannte Zusatzangabe";
+    const outputContext = `Baustein „${blockTitle}“, Standardausgabe für Zusatzangabe „${fieldLabel}“`;
     const id = item.id === undefined ? undefined : normalizeText(item.id, "Zusatzfeld-ID", 160);
     if (id && (!ID_PATTERN.test(id) || ids.has(id))) throw new Error("Zusatzfeld-ID ist ungültig oder doppelt vorhanden.");
     if (id) ids.add(id);
@@ -761,8 +809,8 @@ function normalizeAdditionalFields(raw: unknown, requireCondition = true): Pract
       ...(item.showForFieldId !== undefined ? { showForFieldId: normalizeText(item.showForFieldId, "Bedingungsfrage", 160) } : {}),
       ...(typeof item.maxLength === "number" ? { maxLength: Math.max(1, Math.min(2000, Math.floor(item.maxLength))) } : {}),
       ...(typeof item.unit === "string" && item.unit.trim() ? { unit: normalizeText(item.unit, "Einheit", 40) } : {}),
-      ...(typeof item.documentationText === "string" && item.documentationText.trim() ? { documentationText: normalizeText(item.documentationText, "Ausgabetext", PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH) } : {}),
-      ...(item.documentationSegments ? { documentationSegments: normalizeSegments(item.documentationSegments) } : {}),
+      ...(typeof item.documentationText === "string" && item.documentationText.trim() ? { documentationText: normalizeText(item.documentationText, outputContext, PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH) } : {}),
+      ...(item.documentationSegments ? { documentationSegments: normalizeSegments(item.documentationSegments, outputContext) } : {}),
     };
   });
 }
@@ -811,7 +859,7 @@ export function validatePracticeDocumentationBlock(input: unknown): ValidationRe
       value.documentationSegments = normalizeSegments(input.documentationSegments);
     }
     if (normalizedType === "selection" || normalizedType === "list") {
-      value.options = normalizeOptions(input.options);
+      value.options = normalizeOptions(input.options, value.title);
       if (input.documentationItemType !== undefined) {
         if (input.documentationItemType !== "bodyText" && input.documentationItemType !== "listItem") {
           throw new Error("Bitte eine gültige Darstellung der Auswahloptionen wählen.");
@@ -825,8 +873,9 @@ export function validatePracticeDocumentationBlock(input: unknown): ValidationRe
     value.additionalFields = normalizeAdditionalFields(
       input.additionalFields,
       normalizedType !== "repeatable" && !DIRECT_SEGMENT_BLOCK_TYPES.includes(normalizedType),
+      value.title,
     );
-    value.outputVariants = normalizeOutputVariants(input.outputVariants);
+    value.outputVariants = normalizeOutputVariants(input.outputVariants, value.title, value.additionalFields, value.options ?? []);
     const additionalFields = value.additionalFields;
     const optionValues = new Set((value.options ?? []).map((option) => option.value ?? option.label));
     const fieldIds = new Set(additionalFields.map((field) => field.id).filter((id): id is string => Boolean(id)));
@@ -1306,7 +1355,7 @@ export function parsePracticeDocumentationBlockDefinition(raw: unknown): Practic
     throw new Error("Ungültige gespeicherte Bausteindefinition.");
   }
   const definition = structuredClone(raw) as PracticeDocumentationBlockDefinition;
-  const outputVariants = normalizeOutputVariants(definition.outputVariants);
+  const outputVariants = normalizeOutputVariants(definition.outputVariants, definition.block.label, [], []);
   if (outputVariants) definition.outputVariants = outputVariants;
   else delete definition.outputVariants;
   if (!ID_PATTERN.test(definition.block.id) || !definition.block.label.trim() ||
