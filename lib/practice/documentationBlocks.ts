@@ -217,7 +217,7 @@ export type PracticeDocumentationOptionInput = {
 export type PracticeDocumentationSegmentInput =
   | { kind: "text"; text: string }
   | { kind: "answerRef"; fieldId: string }
-  | { kind: "selectedOptionList"; fieldId: string }
+  | { kind: "selectedOptionList"; fieldId: string; conjunction?: "and" | "or" }
   | { kind: "conditional"; fieldId: string; optionValue: string; segments: PracticeDocumentationSegmentInput[] };
 
 export type PracticeDocumentationFieldOptionInput = {
@@ -818,7 +818,14 @@ function normalizeSegments(raw: unknown, context = "Ausgabetext"): PracticeDocum
       };
     }
     if (item.kind === "selectedOptionList") {
-      return { kind: "selectedOptionList", fieldId: normalizeText(item.fieldId, `${segmentContext}: Mehrfachauswahlfeld`, 160) };
+      if (item.conjunction !== undefined && item.conjunction !== "and" && item.conjunction !== "or") {
+        throw new Error(`${segmentContext}: ungültige Verknüpfung für Mehrfachauswahl.`);
+      }
+      return {
+        kind: "selectedOptionList",
+        fieldId: normalizeText(item.fieldId, `${segmentContext}: Mehrfachauswahlfeld`, 160),
+        ...(item.conjunction ? { conjunction: item.conjunction } : {}),
+      };
     }
     return { kind: "answerRef", fieldId: normalizeText(item.fieldId, `${segmentContext}: Antwortreferenz`, 160) };
   });
@@ -1262,7 +1269,11 @@ export function buildPracticeDocumentationBlockDefinition(
       const mapSegment = (segment: PracticeDocumentationSegmentInput): RepeatableDocumentationSegment => {
         if (segment.kind === "text") return segment;
         if (segment.kind === "answerRef") return { kind: "fieldRef", fieldKey: segment.fieldId };
-        if (segment.kind === "selectedOptionList") return { kind: "selectedOptionList", fieldKey: segment.fieldId };
+        if (segment.kind === "selectedOptionList") return {
+          kind: "selectedOptionList",
+          fieldKey: segment.fieldId,
+          ...(segment.conjunction ? { conjunction: segment.conjunction } : {}),
+        };
         return {
           kind: "conditional",
           fieldKey: segment.fieldId,
@@ -1341,6 +1352,7 @@ export function buildPracticeDocumentationBlockDefinition(
       if (segment.kind === "selectedOptionList") return {
         kind: "selectedOptionList",
         questionId: segment.fieldId === "__primary" ? primaryQuestion.id : fieldQuestionIds.get(segment.fieldId) ?? "",
+        ...(segment.conjunction ? { conjunction: segment.conjunction } : {}),
       };
       const sourceField = segment.fieldId === "__primary"
         ? undefined
@@ -1371,6 +1383,7 @@ export function buildPracticeDocumentationBlockDefinition(
       return {
         kind: "selectedOptionList",
         questionId: segment.fieldId === "__primary" ? primaryQuestion.id : fieldQuestionIds.get(segment.fieldId) ?? "",
+        ...(segment.conjunction ? { conjunction: segment.conjunction } : {}),
       };
     }
     const sourceField = segment.fieldId === "__primary"
@@ -1668,7 +1681,11 @@ function freezeDocumentationOutputVariants(
         return { kind: "answerRef", questionId: questionIdForField(segment.fieldId) };
       }
       if (segment.kind === "selectedOptionList") {
-        return { kind: "selectedOptionList", questionId: questionIdForField(segment.fieldId) };
+        return {
+          kind: "selectedOptionList",
+          questionId: questionIdForField(segment.fieldId),
+          ...(segment.conjunction ? { conjunction: segment.conjunction } : {}),
+        };
       }
       return {
         kind: "conditional",
@@ -1695,7 +1712,11 @@ function freezeDocumentationOutputVariants(
       : groupSchema.find((candidate) => candidate.key === segment.fieldId);
     const fieldKey = field?.key ?? segment.fieldId;
     if (segment.kind === "answerRef") return { kind: "fieldRef", fieldKey };
-    if (segment.kind === "selectedOptionList") return { kind: "selectedOptionList", fieldKey };
+    if (segment.kind === "selectedOptionList") return {
+      kind: "selectedOptionList",
+      fieldKey,
+      ...(segment.conjunction ? { conjunction: segment.conjunction } : {}),
+    };
     const option = field?.options?.find((candidate) => (
       getQuestionOptionValue(candidate) === segment.optionValue ||
       (typeof candidate !== "string" && candidate.label === segment.optionValue)

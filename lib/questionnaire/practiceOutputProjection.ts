@@ -118,7 +118,7 @@ function outputText(
           fragments.push(fragment.trim());
           selectedOptionKeys.push(JSON.stringify([segment.questionId, optionValue]));
         }
-        const list = formatSelectedOptionList(fragments);
+        const list = formatSelectedOptionList(fragments, segment.conjunction);
         if (!list) {
           hasMissingAnswer = true;
           return "";
@@ -269,7 +269,7 @@ function repeatableOutputText(
           fragments.push(fragment.trim());
           selectedOptionKeys.push(JSON.stringify([segment.fieldKey, optionValue]));
         }
-        const list = formatSelectedOptionList(fragments);
+        const list = formatSelectedOptionList(fragments, segment.conjunction);
         if (!list) {
           hasMissingAnswer = true;
           return "";

@@ -69,13 +69,13 @@ export type QuestionOptionDefinition = string | QuestionOption;
 export type DocumentationSegment =
   | { kind: "text"; text: string }
   | { kind: "answerRef"; questionId: string }
-  | { kind: "selectedOptionList"; questionId: string }
+  | { kind: "selectedOptionList"; questionId: string; conjunction?: "and" | "or" }
   | { kind: "conditional"; questionId: string; optionValue: string; segments: DocumentationSegment[] };
 
 export type RepeatableDocumentationSegment =
   | { kind: "text"; text: string }
   | { kind: "fieldRef"; fieldKey: string }
-  | { kind: "selectedOptionList"; fieldKey: string }
+  | { kind: "selectedOptionList"; fieldKey: string; conjunction?: "and" | "or" }
   | { kind: "conditional"; fieldKey: string; optionValue: string; segments: RepeatableDocumentationSegment[] };
 
 /** Ein Unterfeld innerhalb eines repeatable_group-Eintrags. */

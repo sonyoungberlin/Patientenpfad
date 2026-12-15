@@ -765,7 +765,7 @@ Medikamentöse Behandlung (Umstellung). Wir empfehlen diesen Schritt. Sie haben 
 
 Fachärztliche Wiedervorstellung (Kardiologie) – Termin vereinbart. Die Vorstellung ist zeitnah vorgesehen.
 
-Bei Atemnot und Brustschmerz wählen Sie bitte den Notruf 112.",
+Bei Atemnot oder Brustschmerz wählen Sie bitte den Notruf 112.",
   },
   "personal-care-plan": {
     "facharztbrief": "Guten Tag,
@@ -1692,7 +1692,7 @@ Lebensstiländerung – Veränderung begonnen. Sie möchten mit dem Rauchen aufh
 
 Rehabilitation. Sie möchten sich noch Bedenkzeit nehmen. Sie informieren sich selbst über weitere Möglichkeiten. Sie wünschen sich weitere Beratung. Beim nächsten Termin besprechen wir den Reha-Antrag.
 
-Weiteres Warnzeichen: plötzliche Lähmung. Bei Atemnot, Brustschmerz und einem weiteren Warnzeichen wählen Sie bitte den Notruf 112.
+Weiteres Warnzeichen: plötzliche Lähmung. Bei Atemnot, Brustschmerz oder einem weiteren Warnzeichen wählen Sie bitte den Notruf 112.
 
 Bei einer deutlichen Verschlechterung der besprochenen Beschwerden wenden Sie sich bitte an unsere Praxis."
 `);
@@ -1752,7 +1752,7 @@ Aktualisierung des Versorgungsplans innerhalb von sechs Monaten.
 
 Wir haben auch über Warnzeichen, den Notfallplan und Ihren eigenen Beitrag zur Behandlung gesprochen. Individuell haben wir vereinbart: ein Gespräch mit der Tochter. Sie sind an der Umsetzung beteiligt. Die Hausarztpraxis ist ebenfalls beteiligt.
 
-Bei neuen neurologischen Symptomen und Bewusstseinsstörung suchen Sie bitte die Notaufnahme auf."
+Bei neuen neurologischen Symptomen oder Bewusstseinsstörung suchen Sie bitte die Notaufnahme auf."
 `);
   });
 
@@ -1797,7 +1797,7 @@ Bei neuen neurologischen Symptomen und Bewusstseinsstörung suchen Sie bitte die
       { warning_symptom: "atemnot", action_if_warning: "bereitschaft_116117" },
       { warning_symptom: "sonstiges", warning_other: "plötzliche Lähmung" },
     ] })).toEqual([
-      "Bei Bewusstseinsstörung und neuen starken Beschwerden gilt das mit Ihnen vereinbarte Vorgehen: Rufen Sie unsere Praxis unter der bekannten Nummer an.",
+      "Bei Bewusstseinsstörung oder neuen starken Beschwerden gilt das mit Ihnen vereinbarte Vorgehen: Rufen Sie unsere Praxis unter der bekannten Nummer an.",
       "Bei Atemnot kontaktieren Sie bitte den Bereitschaftsdienst unter 116117.",
       "Wir haben besprochen, worauf Sie bei einem weiteren Warnzeichen achten sollten. Weiteres Warnzeichen: plötzliche Lähmung.",
     ]);
@@ -1808,7 +1808,7 @@ Bei neuen neurologischen Symptomen und Bewusstseinsstörung suchen Sie bitte die
     ] })).toEqual([
       "Bei einer deutlichen Verschlechterung der besprochenen Beschwerden wenden Sie sich bitte an unsere Praxis.",
       "Wir haben besprochen, worauf Sie bei Atemnot, Brustschmerz und Fieber oder relevanten Infektzeichen achten sollten.",
-      "Weiteres Warnzeichen: plötzliche Lähmung. Bei neuen neurologischen Symptomen und einem weiteren Warnzeichen wählen Sie bitte den Notruf 112.",
+      "Weiteres Warnzeichen: plötzliche Lähmung. Bei neuen neurologischen Symptomen oder einem weiteren Warnzeichen wählen Sie bitte den Notruf 112.",
     ]);
   });
 });

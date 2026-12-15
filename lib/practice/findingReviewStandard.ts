@@ -1355,7 +1355,7 @@ function warningActionOutput(tail: string, withIndividualAction = false): Practi
     outputMode: "text",
     documentationSegments: [
       { kind: "text", text: "Bei " },
-      { kind: "selectedOptionList", fieldId: "warning_symptom" },
+      { kind: "selectedOptionList", fieldId: "warning_symptom", conjunction: "or" },
       { kind: "text", text: tail },
       ...(withIndividualAction
         ? [{ kind: "answerRef" as const, fieldId: "action_other" }, { kind: "text" as const, text: "." }]
