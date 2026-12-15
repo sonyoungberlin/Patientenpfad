@@ -8,7 +8,7 @@ import type {
   RepeatableGroupFieldDef,
   QuestionnaireBlock,
 } from "@/lib/questionnaire/blockCatalog";
-import type { ConditionalRule, ConditionOperator } from "@/lib/questionnaire/conditionalLogic";
+import type { Condition, ConditionGroup, ConditionalRule, ConditionOperator } from "@/lib/questionnaire/conditionalLogic";
 import { buildFrozenBlocks, type FrozenBlock } from "@/lib/questionnaire/frozenBlocks";
 import { getQuestionOptionValue } from "@/lib/questionnaire/questionOptions";
 import { getInternalTemplatePlacements } from "@/lib/questionnaire/internalBlockLayout";
@@ -1459,6 +1459,162 @@ export function parsePracticeDocumentationBlockDefinition(raw: unknown): Practic
   return definition;
 }
 
+export function clonePracticeDocumentationBlockDefinition(raw: unknown): PracticeDocumentationBlockDefinition {
+  const definition = structuredClone(parsePracticeDocumentationBlockDefinition(raw));
+  const originalBlockId = definition.block.id;
+  const blockId = createId("block");
+  const questionIdMap = new Map(definition.questions.map((question) => [question.id, createId("question")]));
+  const repeatableFieldIdMap = new Map(
+    definition.questions.flatMap((question) => (question.groupSchema ?? []).map((field) => [
+      field.key,
+      createId("field"),
+    ] as const)),
+  );
+  const fieldIdMap = new Map([...questionIdMap, ...repeatableFieldIdMap]);
+  const questionId = (id: string) => questionIdMap.get(id) ?? id;
+  const fieldId = (id: string) => id === "__primary" ? id : fieldIdMap.get(id) ?? id;
+
+  const mapQuestionSegments = (
+    segments: DocumentationSegment[] | undefined,
+  ): DocumentationSegment[] | undefined => segments?.map((segment) => {
+    if (segment.kind === "text") return segment;
+    if (segment.kind === "conditional") {
+      return {
+        ...segment,
+        questionId: questionId(segment.questionId),
+        segments: mapQuestionSegments(segment.segments) ?? [],
+      };
+    }
+    return { ...segment, questionId: questionId(segment.questionId) };
+  });
+  const mapRepeatableSegments = (
+    segments: RepeatableDocumentationSegment[] | undefined,
+  ): RepeatableDocumentationSegment[] | undefined => segments?.map((segment) => {
+    if (segment.kind === "text") return segment;
+    if (segment.kind === "conditional") {
+      return {
+        ...segment,
+        fieldKey: fieldId(segment.fieldKey),
+        segments: mapRepeatableSegments(segment.segments) ?? [],
+      };
+    }
+    return { ...segment, fieldKey: fieldId(segment.fieldKey) };
+  });
+  const mapOutputSegments = (
+    segments: PracticeDocumentationSegmentInput[] | undefined,
+  ): PracticeDocumentationSegmentInput[] | undefined => segments?.map((segment) => {
+    if (segment.kind === "text") return segment;
+    if (segment.kind === "conditional") {
+      return {
+        ...segment,
+        fieldId: fieldId(segment.fieldId),
+        segments: mapOutputSegments(segment.segments) ?? [],
+      };
+    }
+    return { ...segment, fieldId: fieldId(segment.fieldId) };
+  });
+  const mapQuestionOptions = (options: QuestionDefinition["options"]) => options?.map((option) =>
+    typeof option === "string" ? option : {
+      ...option,
+      ...(option.documentationSegments
+        ? { documentationSegments: mapQuestionSegments(option.documentationSegments) }
+        : {}),
+    },
+  );
+  const mapSingleCondition = (condition: Condition): Condition => condition.target.kind === "question"
+      ? { ...condition, target: { ...condition.target, questionId: questionId(condition.target.questionId) } }
+      : condition;
+  const mapCondition = (condition: ConditionGroup): ConditionGroup => {
+    if ("mode" in condition) {
+      return { ...condition, conditions: condition.conditions.map(mapSingleCondition) };
+    }
+    return mapSingleCondition(condition);
+  };
+  const mapOutputText = (output: PracticeDocumentationVariantOutputTextInput) => ({
+    ...output,
+    ...(output.documentationSegments
+      ? { documentationSegments: mapOutputSegments(output.documentationSegments) }
+      : {}),
+  });
+  const mapOutputFieldMap = (
+    outputs: Record<string, PracticeDocumentationVariantOutputTextInput> | undefined,
+  ) => outputs && Object.fromEntries(Object.entries(outputs).map(([id, output]) => [fieldId(id), mapOutputText(output)]));
+  const mapOutputOptionMap = (
+    outputs: Record<string, Record<string, PracticeDocumentationVariantOutputTextInput>> | undefined,
+  ) => outputs && Object.fromEntries(Object.entries(outputs).map(([id, options]) => [
+    fieldId(id),
+    Object.fromEntries(Object.entries(options).map(([value, output]) => [value, mapOutputText(output)])),
+  ]));
+
+  definition.block = {
+    ...definition.block,
+    id: blockId,
+    questionIds: definition.block.questionIds.map(questionId),
+    ...(definition.block.prerequisiteQuestionIds
+      ? { prerequisiteQuestionIds: definition.block.prerequisiteQuestionIds.map(questionId) }
+      : {}),
+    ...(definition.block.documentationPresentation ? {
+      documentationPresentation: {
+        ...definition.block.documentationPresentation,
+        items: definition.block.documentationPresentation.items.map((item) => ({
+          ...item,
+          questionIds: item.questionIds.map(questionId),
+        })),
+      },
+    } : {}),
+    ...(definition.block.conditionalRules ? {
+      conditionalRules: definition.block.conditionalRules.map((rule) => ({
+        ...rule,
+        targetId: questionIdMap.get(rule.targetId) ?? (rule.targetId === originalBlockId ? blockId : rule.targetId),
+        condition: mapCondition(rule.condition),
+      })),
+    } : {}),
+  };
+  definition.questions = definition.questions.map((question) => ({
+    ...question,
+    id: questionId(question.id),
+    ...(question.options ? { options: mapQuestionOptions(question.options) } : {}),
+    ...(question.documentationSegments
+      ? { documentationSegments: mapQuestionSegments(question.documentationSegments) }
+      : {}),
+    ...(question.groupSchema ? {
+      groupSchema: question.groupSchema.map((field) => ({
+        ...field,
+        key: fieldId(field.key),
+        ...(field.options ? { options: mapQuestionOptions(field.options) } : {}),
+        ...(field.conditionalOn ? { conditionalOn: fieldId(field.conditionalOn) } : {}),
+        ...(field.documentationSegments
+          ? { documentationSegments: mapRepeatableSegments(field.documentationSegments) }
+          : {}),
+      })),
+    } : {}),
+  }));
+  if (definition.outputVariants) {
+    definition.outputVariants = Object.fromEntries(Object.entries(definition.outputVariants).map(([variantId, variant]) => [
+      variantId,
+      {
+        ...variant,
+        ...(variant.documentationSegments
+          ? { documentationSegments: mapOutputSegments(variant.documentationSegments) }
+          : {}),
+        ...(variant.fieldTexts ? { fieldTexts: mapOutputFieldMap(variant.fieldTexts) } : {}),
+        ...(variant.optionTexts ? { optionTexts: mapOutputOptionMap(variant.optionTexts) } : {}),
+        ...(variant.repeatableGroups ? {
+          repeatableGroups: Object.fromEntries(Object.entries(variant.repeatableGroups).map(([groupId, group]) => [
+            groupId === "__primary" ? groupId : questionId(groupId),
+            {
+              ...group,
+              ...(group.fieldTexts ? { fieldTexts: mapOutputFieldMap(group.fieldTexts) } : {}),
+              ...(group.optionTexts ? { optionTexts: mapOutputOptionMap(group.optionTexts) } : {}),
+            },
+          ])),
+        } : {}),
+      },
+    ]));
+  }
+  return definition;
+}
+
 function freezeDocumentationOutputVariants(
   definition: PracticeDocumentationBlockDefinition,
 ): FrozenBlock["documentationOutputVariants"] {
@@ -1664,6 +1820,46 @@ export async function createPracticeDocumentationBlock(practiceId: string, input
       practice_id: practiceId,
       title: input.title,
       block_type: input.blockType,
+      definition: definition as unknown as Prisma.InputJsonValue,
+    },
+  });
+}
+
+export function uniquePracticeDocumentationBlockCopyTitle(title: string, existingTitles: ReadonlySet<string>): string {
+  const prefix = "Kopie von ";
+  let suffix = "";
+  let index = 1;
+  while (true) {
+    const availableLength = PRACTICE_DOCUMENTATION_BLOCK_TITLE_MAX_LENGTH - prefix.length - suffix.length;
+    const candidate = `${prefix}${title.slice(0, availableLength).trimEnd()}${suffix}`;
+    if (!existingTitles.has(candidate)) return candidate;
+    index += 1;
+    suffix = ` (${index})`;
+  }
+}
+
+export async function duplicatePracticeDocumentationBlock(practiceId: string, id: string) {
+  const source = await prisma.practiceDocumentationBlock.findFirst({
+    where: { id, practice_id: practiceId },
+    select: { title: true, block_type: true, definition: true },
+  });
+  if (!source) return null;
+
+  const existingBlocks = await prisma.practiceDocumentationBlock.findMany({
+    where: { practice_id: practiceId },
+    select: { title: true },
+  });
+  const title = uniquePracticeDocumentationBlockCopyTitle(
+    source.title,
+    new Set(existingBlocks.map((block) => block.title)),
+  );
+  const definition = clonePracticeDocumentationBlockDefinition(source.definition);
+  return prisma.practiceDocumentationBlock.create({
+    data: {
+      id: definition.block.id,
+      practice_id: practiceId,
+      title,
+      block_type: source.block_type,
       definition: definition as unknown as Prisma.InputJsonValue,
     },
   });

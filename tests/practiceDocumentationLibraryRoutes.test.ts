@@ -3,13 +3,15 @@ import { NextRequest, NextResponse } from "next/server";
 jest.mock("@/lib/authz", () => ({ requirePracticeRole: jest.fn() }));
 jest.mock("@/lib/prisma", () => ({
   prisma: {
+    $transaction: jest.fn(),
     practiceDocumentationBlock: {
       create: jest.fn(),
       deleteMany: jest.fn(),
       findFirst: jest.fn(),
+      findMany: jest.fn(),
       updateMany: jest.fn(),
     },
-    practiceDocumentationTemplate: { findMany: jest.fn(), updateMany: jest.fn() },
+    practiceDocumentationTemplate: { findFirst: jest.fn(), findMany: jest.fn(), updateMany: jest.fn() },
     patientQuestionnaireSession: { findMany: jest.fn() },
   },
 }));
@@ -17,7 +19,11 @@ jest.mock("@/lib/prisma", () => ({
 import { requirePracticeRole } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
 import { POST } from "@/app/api/practice/documentation-library/route";
-import { DELETE, PATCH } from "@/app/api/practice/documentation-library/[id]/route";
+import { DELETE, PATCH, POST as duplicateBlock } from "@/app/api/practice/documentation-library/[id]/route";
+import {
+  GET as previewSharedBlocks,
+  POST as detachSharedBlocks,
+} from "@/app/api/practice/documentation-templates/[id]/detach-shared-blocks/route";
 import {
   buildPracticeDocumentationBlockDefinition,
   removePracticeDocumentationOption,
@@ -29,12 +35,18 @@ const blockDb = prisma.practiceDocumentationBlock as unknown as {
   create: jest.Mock;
   deleteMany: jest.Mock;
   findFirst: jest.Mock;
+  findMany: jest.Mock;
   updateMany: jest.Mock;
 };
-const templateDb = prisma.practiceDocumentationTemplate as unknown as { findMany: jest.Mock; updateMany: jest.Mock };
+const templateDb = prisma.practiceDocumentationTemplate as unknown as {
+  findFirst: jest.Mock;
+  findMany: jest.Mock;
+  updateMany: jest.Mock;
+};
+const transaction = prisma.$transaction as jest.Mock;
 const sessionDb = prisma.patientQuestionnaireSession as unknown as { findMany: jest.Mock };
 
-function request(path: string, method: "POST" | "PATCH" | "DELETE", body?: unknown) {
+function request(path: string, method: "GET" | "POST" | "PATCH" | "DELETE", body?: unknown) {
   return new NextRequest(`http://localhost${path}`, {
     method,
     ...(body === undefined ? {} : {
@@ -57,6 +69,8 @@ describe("Praxis-Dokumentationsbibliothek API", () => {
     blockDb.findFirst.mockResolvedValue({
       id: "practice_block_1",
       practice_id: "practice-1",
+      title: "Anamnese",
+      block_type: "text",
       definition: {
         schemaVersion: 1,
         visibleType: "text",
@@ -66,6 +80,8 @@ describe("Praxis-Dokumentationsbibliothek API", () => {
     });
     blockDb.updateMany.mockResolvedValue({ count: 1 });
     blockDb.deleteMany.mockResolvedValue({ count: 1 });
+    blockDb.findMany.mockResolvedValue([]);
+    templateDb.findFirst.mockResolvedValue(null);
     templateDb.findMany.mockResolvedValue([]);
   });
 
@@ -84,6 +100,123 @@ describe("Praxis-Dokumentationsbibliothek API", () => {
         definition: expect.objectContaining({ visibleType: "text" }),
       }),
     });
+  });
+
+  it("dupliziert einen Praxisbaustein mit neuer ID und verständlichem Titel", async () => {
+    blockDb.findMany.mockResolvedValue([
+      { title: "Anamnese" },
+      { title: "Kopie von Anamnese" },
+    ]);
+    const response = await duplicateBlock(
+      request("/api/practice/documentation-library/practice_block_1", "POST"),
+      { params: Promise.resolve({ id: "practice_block_1" }) },
+    );
+
+    expect(response.status).toBe(201);
+    expect(requireRole).toHaveBeenLastCalledWith(
+      expect.anything(),
+      ["OWNER", "ADMIN"],
+    );
+    const createCall = blockDb.create.mock.calls[0]![0];
+    expect(createCall.data).toMatchObject({
+      practice_id: "practice-1",
+      title: "Kopie von Anamnese (2)",
+      block_type: "text",
+      definition: { block: { label: "Anamnese" } },
+    });
+    expect(createCall.data.id).not.toBe("practice_block_1");
+    expect(createCall.data.definition.block.id).toBe(createCall.data.id);
+    expect(createCall.data.definition.questions[0].id).not.toBe("practice_question_1");
+    expect(blockDb.updateMany).not.toHaveBeenCalled();
+    expect(templateDb.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("liefert für fehlende oder praxisfremde Quellbausteine 404", async () => {
+    blockDb.findFirst.mockResolvedValue(null);
+    const response = await duplicateBlock(
+      request("/api/practice/documentation-library/foreign-block", "POST"),
+      { params: Promise.resolve({ id: "foreign-block" }) },
+    );
+
+    expect(response.status).toBe(404);
+    expect(blockDb.create).not.toHaveBeenCalled();
+    expect(blockDb.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "foreign-block", practice_id: "practice-1" },
+    }));
+  });
+
+  it("liefert eine benannte Vorschau der gemeinsam genutzten Praxisbausteine", async () => {
+    const target = {
+      id: "target-template",
+      name: "Zielvorlage",
+      block_layout: [{ blockId: "shared-block", section: 2, order: 0 }],
+    };
+    templateDb.findFirst.mockResolvedValue(target);
+    templateDb.findMany.mockResolvedValue([target, {
+      id: "other-template",
+      block_layout: [{ blockId: "shared-block", section: 1, order: 0 }],
+    }]);
+    blockDb.findMany.mockResolvedValue([{ id: "shared-block", title: "Sorgen" }]);
+
+    const response = await previewSharedBlocks(
+      request("/api/practice/documentation-templates/target-template/detach-shared-blocks", "GET"),
+      { params: Promise.resolve({ id: "target-template" }) },
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      ok: true,
+      templateName: "Zielvorlage",
+      blocks: [{ id: "shared-block", title: "Sorgen" }],
+    });
+    expect(templateDb.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "target-template", practice_id: "practice-1" },
+    }));
+  });
+
+  it("führt den bestätigten Sammeltausch über den Praxis-API-Endpunkt aus", async () => {
+    const target = {
+      id: "target-template",
+      block_layout: [{ blockId: "shared-block", section: 2, order: 0 }],
+    };
+    const other = { id: "other-template", block_layout: [{ blockId: "shared-block", section: 1, order: 0 }] };
+    const sourceBlock = {
+      id: "shared-block",
+      title: "Sorgen",
+      block_type: "text",
+      definition: {
+        schemaVersion: 1,
+        visibleType: "text",
+        block: { id: "shared-block", label: "Sorgen", displayOrder: 0, questionIds: ["shared-question"] },
+        questions: [{ id: "shared-question", text: "Sorgen", type: "textarea", required: false }],
+      },
+      is_active: true,
+    };
+    const tx = {
+      practiceDocumentationTemplate: {
+        findFirst: jest.fn().mockResolvedValue(target),
+        findMany: jest.fn().mockResolvedValue([target, other]),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      practiceDocumentationBlock: {
+        findMany: jest.fn().mockImplementation(({ where }: { where: { id?: { in: string[] } } }) =>
+          where.id ? [sourceBlock] : [{ title: "Sorgen" }]),
+        create: jest.fn().mockResolvedValue({}),
+      },
+    };
+    transaction.mockImplementation(async (callback: (client: unknown) => Promise<unknown>) => callback(tx));
+
+    const response = await detachSharedBlocks(
+      request("/api/practice/documentation-templates/target-template/detach-shared-blocks", "POST", {
+        expectedBlockIds: ["shared-block"],
+      }),
+      { params: Promise.resolve({ id: "target-template" }) },
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ ok: true, status: "detached", blocks: [
+      { sourceId: "shared-block", sourceTitle: "Sorgen", copyTitle: "Kopie von Sorgen" },
+    ] });
   });
 
   it("baut Auswahl, Zusatzfragen, showQuestion-Regeln und Segmente gemeinsam auf", () => {

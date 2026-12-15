@@ -49,6 +49,7 @@ export default function DocumentationTemplatesClient({
   const [patientSignatureRequired, setPatientSignatureRequired] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const editorFormRef = useRef<HTMLFormElement>(null);
   const blockLabels = Object.fromEntries(availableBlocks.map((block) => [block.id, block.title]));
   const categoryBlocks = availableBlocks.filter((block) =>
@@ -165,6 +166,54 @@ export default function DocumentationTemplatesClient({
     router.refresh();
   }
 
+  async function detachSharedBlocks(template: PracticeTemplateRow) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    const url = `/api/practice/documentation-templates/${template.id}/detach-shared-blocks`;
+    try {
+      const previewResponse = await fetch(url);
+      const preview = await previewResponse.json() as {
+        ok?: boolean;
+        error?: string;
+        templateName?: string;
+        blocks?: Array<{ id: string; title: string }>;
+      };
+      if (!previewResponse.ok || !preview.ok || !preview.blocks) {
+        setError(preview.error ?? "Gemeinsam verwendete Bausteine konnten nicht ermittelt werden.");
+        return;
+      }
+      if (preview.blocks.length === 0) {
+        setNotice(`In „${preview.templateName ?? template.name}“ gibt es derzeit keine gemeinsam verwendeten Bausteine.`);
+        return;
+      }
+      const blockNames = preview.blocks.map(({ title }) => `- ${title}`).join("\n");
+      const confirmed = window.confirm(
+        `In der Vorlage „${preview.templateName ?? template.name}“ werden folgende gemeinsam verwendete Bausteine kopiert und nur dort ersetzt:\n\n${blockNames}\n\n` +
+        "Originalbausteine und andere Vorlagen bleiben unverändert. Bereits gestartete Sitzungen bleiben unverändert. Möchten Sie fortfahren?",
+      );
+      if (!confirmed) return;
+
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedBlockIds: preview.blocks.map(({ id }) => id) }),
+      });
+      const result = await response.json() as { ok?: boolean; status?: string; blocks?: unknown[]; error?: string };
+      if (!response.ok || !result.ok) {
+        setError(result.error ?? "Gemeinsam verwendete Bausteine konnten nicht entkoppelt werden.");
+        return;
+      }
+      const count = result.blocks?.length ?? preview.blocks.length;
+      setNotice(`${count} Baustein${count === 1 ? " wurde" : "e wurden"} in „${preview.templateName ?? template.name}“ durch eigenständige Kopien ersetzt. Bereits gestartete Sitzungen bleiben unverändert.`);
+      router.refresh();
+    } catch {
+      setError("Gemeinsam verwendete Bausteine konnten nicht entkoppelt werden. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function deleteTemplate(template: PracticeTemplateRow) {
     if (!window.confirm(`Vorlage „${template.name}“ wirklich dauerhaft löschen?`)) return;
     setBusy(true);
@@ -184,6 +233,8 @@ export default function DocumentationTemplatesClient({
     <>
       <section>
         <h2>Eigene Vorlagen</h2>
+        {notice && <p role="status" className="text-muted">{notice}</p>}
+        {error && <p role="alert" className="text-error">{error}</p>}
         {initialTemplates.length === 0 ? <p className="text-muted">Noch keine Vorlagen angelegt.</p> : (
           <table><thead><tr><th>Name</th><th>Bereich</th><th>Status</th><th>Aktionen</th></tr></thead><tbody>
             {initialTemplates.map((template) => <tr key={template.id}>
@@ -191,6 +242,7 @@ export default function DocumentationTemplatesClient({
               <td><div style={{ display: "flex", gap: "0.5rem" }}>
                 <button type="button" onClick={() => startEdit(template)} disabled={busy}>Bearbeiten</button>
                 <button type="button" onClick={() => void duplicate(template.id)} disabled={busy}>Duplizieren</button>
+                <button type="button" onClick={() => void detachSharedBlocks(template)} disabled={busy}>Geteilte Bausteine entkoppeln</button>
                 {template.isActive && <button type="button" onClick={() => void deactivate(template.id)} disabled={busy}>Deaktivieren</button>}
                 {!template.isActive && <button type="button" onClick={() => void deleteTemplate(template)} disabled={busy}>Löschen</button>}
               </div></td>

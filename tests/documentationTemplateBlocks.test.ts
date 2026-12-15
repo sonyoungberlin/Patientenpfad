@@ -3,6 +3,7 @@ import { inflateSync } from "node:zlib";
 import type { PracticeDocumentationBlockDefinition } from "@/lib/practice/documentationBlocks";
 import {
   buildPracticeDocumentationBlockDefinition,
+  clonePracticeDocumentationBlockDefinition,
   getPracticeDocumentationConfiguredOutputVariantIds,
   parsePracticeDocumentationBlockDefinition,
   removePracticeDocumentationAdditionalField,
@@ -1007,6 +1008,111 @@ describe("Dokumentationsbausteine der Praxisbibliothek", () => {
       .toEqual(validation.value.outputVariants?.facharztbrief?.optionTexts?.__primary?.followup?.documentationSegments);
     expect(reopened.outputVariants?.krankenblatt).toEqual({});
     expect(reopened.outputVariants?.patientenbrief?.optionTexts?.__primary?.review).toBeUndefined();
+  });
+
+  it("dupliziert Definitionen verlustfrei und erzeugt für identische Antworten identische Ausgabetexte", () => {
+    const validation = validatePracticeDocumentationBlock({
+      title: "Vorstellungszweck",
+      blockType: "selection",
+      options: [
+        { value: "followup", label: "Verlaufskontrolle", documentationText: "Standardtext Verlauf." },
+        { value: "review", label: "Befundabgleich", documentationText: "Standardtext Abgleich." },
+      ],
+      additionalFields: [
+        { id: "zeitmodus", label: "Zeitpunkt", type: "select", options: [{ value: "date", label: "Termin" }, { value: "open", label: "Noch offen" }], showForOptionValues: ["followup"] },
+        { id: "termin", label: "Terminangabe", type: "text", showForFieldId: "zeitmodus", showForOptionValues: ["date"] },
+      ],
+      outputVariants: {
+        facharztbrief: {
+          optionTexts: {
+            __primary: {
+              followup: {
+                documentationSegments: [
+                  { kind: "text", text: "Verlaufskontrolle" },
+                  { kind: "conditional", fieldId: "zeitmodus", optionValue: "date", segments: [
+                    { kind: "text", text: " am " },
+                    { kind: "answerRef", fieldId: "termin" },
+                  ] },
+                  { kind: "text", text: "." },
+                ],
+              },
+            },
+          },
+        },
+        patientenbrief: {
+          optionTexts: { __primary: { followup: { documentationText: "Bitte vereinbaren Sie den besprochenen Kontrolltermin." } } },
+        },
+        krankenblatt: {
+          fieldTexts: { termin: { documentationSegments: [
+            { kind: "text", text: "Kontrolltermin: " },
+            { kind: "answerRef", fieldId: "termin" },
+          ] } },
+        },
+      },
+    });
+    expect(validation.ok).toBe(true);
+    if (!validation.ok) return;
+
+    const original = buildPracticeDocumentationBlockDefinition(validation.value);
+    const copy = clonePracticeDocumentationBlockDefinition(original);
+    const originalAnswers = ["followup", "date", "15.02.2027"];
+    const copyAnswers = Object.fromEntries(copy.questions.map((question, index) => [question.id, originalAnswers[index]]));
+    const originalAnswerMap = Object.fromEntries(original.questions.map((question, index) => [question.id, originalAnswers[index]]));
+    const project = (definition: PracticeDocumentationBlockDefinition, answers: Record<string, string>, outputVariantId: string) => {
+      const frozenBlocks = resolvePracticeDocumentationBlocks([{ definition }], [
+        { blockId: definition.block.id, section: 1, order: 0 },
+      ]);
+      return buildPracticeOutputProjection({ answers, frozenBlocks, outputVariantId }).noteText;
+    };
+
+    expect(copy.block.id).not.toBe(original.block.id);
+    expect(copy.block.label).toBe(original.block.label);
+    expect(copy.questions.map(({ id }) => id)).not.toEqual(original.questions.map(({ id }) => id));
+    expect(copy.block.conditionalRules?.[0]?.targetId).toBe(copy.questions[1]?.id);
+    expect(copy.block.conditionalRules?.[0]?.condition).toMatchObject({
+      target: { kind: "question", questionId: copy.questions[0]?.id },
+    });
+    for (const variantId of ["facharztbrief", "patientenbrief", "krankenblatt"]) {
+      expect(project(copy, copyAnswers, variantId)).toBe(project(original, originalAnswerMap, variantId));
+    }
+  });
+
+  it("vergibt neue Repeatable-Feldschlüssel und remappt Bedingungen und Ausgabevarianten", () => {
+    const validation = validatePracticeDocumentationBlock({
+      title: "Verlaufseintrag",
+      blockType: "repeatable",
+      additionalFields: [
+        { id: "status", label: "Status", type: "select", options: [{ value: "planned", label: "Geplant" }, { value: "done", label: "Durchgeführt" }] },
+        { id: "date", label: "Datum", type: "date", showForFieldId: "status", showForOptionValues: ["done"] },
+      ],
+      outputVariants: {
+        patientenbrief: {
+          repeatableGroups: {
+            __primary: {
+              fieldTexts: { date: { documentationSegments: [
+                { kind: "text", text: " am " },
+                { kind: "answerRef", fieldId: "date" },
+              ] } },
+            },
+          },
+        },
+      },
+    });
+    expect(validation.ok).toBe(true);
+    if (!validation.ok) return;
+
+    const original = buildPracticeDocumentationBlockDefinition(validation.value);
+    const copy = parsePracticeDocumentationBlockDefinition(
+      clonePracticeDocumentationBlockDefinition(original),
+    );
+    const originalSchema = original.questions[0]?.groupSchema ?? [];
+    const copySchema = copy.questions[0]?.groupSchema ?? [];
+
+    expect(copySchema.map(({ key }) => key)).not.toEqual(originalSchema.map(({ key }) => key));
+    expect(copySchema[1]?.conditionalOn).toBe(copySchema[0]?.key);
+    expect(copy.outputVariants?.patientenbrief?.repeatableGroups?.__primary?.fieldTexts)
+      .toHaveProperty(copySchema[1]!.key);
+    expect(copySchema[1]?.key).not.toBe(originalSchema[1]?.key);
   });
 
   it("lehnt unbekannte Auswahl- und Feldreferenzen in Ausgabevarianten ab", () => {

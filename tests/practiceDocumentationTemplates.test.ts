@@ -1,20 +1,23 @@
 jest.mock("@/lib/prisma", () => ({
   prisma: {
+    $transaction: jest.fn(),
     practiceDocumentationTemplate: {
       findMany: jest.fn(),
       findFirst: jest.fn(),
       create: jest.fn(),
       updateMany: jest.fn(),
     },
-    practiceDocumentationBlock: { findMany: jest.fn() },
+    practiceDocumentationBlock: { findMany: jest.fn(), create: jest.fn() },
   },
 }));
 
 import { prisma } from "@/lib/prisma";
 import {
   createPracticeDocumentationTemplate,
+  detachSharedPracticeDocumentationBlocks,
   duplicatePracticeDocumentationTemplate,
   PracticeDocumentationTemplateBlockError,
+  previewSharedPracticeDocumentationBlocks,
   resolveActivePracticeDocumentationTemplates,
   updatePracticeDocumentationTemplate,
   validatePracticeDocumentationTemplate,
@@ -25,6 +28,8 @@ const findBlocks = prisma.practiceDocumentationBlock.findMany as jest.Mock;
 const createTemplate = prisma.practiceDocumentationTemplate.create as jest.Mock;
 const findTemplate = prisma.practiceDocumentationTemplate.findFirst as jest.Mock;
 const updateTemplate = prisma.practiceDocumentationTemplate.updateMany as jest.Mock;
+const transaction = prisma.$transaction as jest.Mock;
+const createBlock = prisma.practiceDocumentationBlock.create as jest.Mock;
 const input = {
   name: " Kardiologische Stellungnahme ",
   outputFormat: "formell",
@@ -258,5 +263,174 @@ describe("praxisbezogene Dokumentationsvorlagen", () => {
     findTemplate.mockResolvedValue(null);
     await expect(duplicatePracticeDocumentationTemplate("practice-1", "foreign-template")).resolves.toBeNull();
     expect(createTemplate).not.toHaveBeenCalled();
+  });
+
+  it("zeigt gemeinsam verwendete Bausteine im Ziel-Layout in Platzierungsreihenfolge an", async () => {
+    findTemplate.mockResolvedValue({
+      id: "health-template",
+      name: "Gesundheitsuntersuchung",
+      block_layout: {
+        schemaVersion: 1,
+        placements: [
+          { blockId: "shared-2", section: 2, order: 0 },
+          { blockId: "private", section: 1, order: 0 },
+          { blockId: "shared-1", section: 3, order: 0 },
+        ],
+        outputVariantIds: ["patientenbrief"],
+      },
+    });
+    findTemplates.mockResolvedValue([{
+      id: "health-template",
+      block_layout: [
+        { blockId: "shared-2", section: 2, order: 0 },
+        { blockId: "private", section: 1, order: 0 },
+        { blockId: "shared-1", section: 3, order: 0 },
+      ],
+    }, {
+      id: "other-template",
+      block_layout: [{ blockId: "shared-1", section: 1, order: 0 }, { blockId: "shared-2", section: 1, order: 1 }],
+    }]);
+    findBlocks.mockResolvedValue([
+      { id: "shared-1", title: "Sorgen" },
+      { id: "shared-2", title: "Therapieziele" },
+    ]);
+
+    await expect(previewSharedPracticeDocumentationBlocks("practice-1", "health-template")).resolves.toEqual({
+      status: "ready",
+      templateName: "Gesundheitsuntersuchung",
+      blocks: [
+        { id: "shared-2", title: "Therapieziele" },
+        { id: "shared-1", title: "Sorgen" },
+      ],
+    });
+  });
+
+  it("entkoppelt nur die bestätigten Bausteine und erhält Abschnitt, Reihenfolge und Ausgabearten", async () => {
+    const sourceDefinition = {
+      schemaVersion: 1,
+      visibleType: "text",
+      block: { id: "shared-1", label: "Sorgen", displayOrder: 0, questionIds: ["shared-question"] },
+      questions: [{ id: "shared-question", text: "Sorgen", type: "textarea", required: false }],
+    };
+    const targetLayout = {
+      schemaVersion: 1,
+      placements: [
+        { blockId: "private", section: 2, order: 0 },
+        { blockId: "shared-1", section: 2, order: 1 },
+      ],
+      outputVariantIds: ["patientenbrief", "krankenblatt"],
+    };
+    const target = { id: "health-template", block_layout: targetLayout };
+    const other = { id: "other-template", block_layout: [{ blockId: "shared-1", section: 1, order: 0 }] };
+    const sourceBlock = {
+      id: "shared-1",
+      title: "Sorgen",
+      block_type: "text",
+      definition: sourceDefinition,
+      is_active: true,
+    };
+    const created: Array<Record<string, unknown>> = [];
+    const tx = {
+      practiceDocumentationTemplate: {
+        findFirst: jest.fn().mockResolvedValue(target),
+        findMany: jest.fn().mockResolvedValue([target, other]),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      practiceDocumentationBlock: {
+        findMany: jest.fn().mockImplementation(({ where }: { where: { id?: { in: string[] } } }) =>
+          where.id ? [sourceBlock] : [{ title: "Sorgen" }]),
+        create: jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => created.push(data)),
+      },
+    };
+    transaction.mockImplementation(async (callback: (client: unknown) => Promise<unknown>) => callback(tx));
+
+    await expect(detachSharedPracticeDocumentationBlocks("practice-1", "health-template", ["shared-1"])).resolves.toMatchObject({
+      status: "detached",
+      blocks: [{ sourceId: "shared-1", sourceTitle: "Sorgen", copyTitle: "Kopie von Sorgen" }],
+    });
+
+    expect(created).toHaveLength(1);
+    expect(created[0]).toMatchObject({ practice_id: "practice-1", title: "Kopie von Sorgen", block_type: "text", is_active: true });
+    expect((created[0]!.definition as { block: { id: string }; questions: Array<{ id: string }> }).block.id)
+      .toBe(created[0]!.id);
+    expect(tx.practiceDocumentationTemplate.updateMany).toHaveBeenCalledWith({
+      where: { id: "health-template", practice_id: "practice-1" },
+      data: { block_layout: {
+        schemaVersion: 1,
+        placements: [
+          { blockId: "private", section: 2, order: 0 },
+          { blockId: created[0]!.id, section: 2, order: 1 },
+        ],
+        outputVariantIds: ["patientenbrief", "krankenblatt"],
+      } },
+    });
+    expect(other.block_layout).toEqual([{ blockId: "shared-1", section: 1, order: 0 }]);
+    expect(transaction).toHaveBeenCalledWith(expect.any(Function), {
+      isolationLevel: expect.anything(),
+    });
+  });
+
+  it("verwirft eine veraltete Bestätigung ohne Kopien oder Layoutänderung", async () => {
+    const tx = {
+      practiceDocumentationTemplate: {
+        findFirst: jest.fn().mockResolvedValue({ id: "health-template", block_layout: [{ blockId: "shared-1", section: 1, order: 0 }] }),
+        findMany: jest.fn().mockResolvedValue([
+          { id: "health-template", block_layout: [{ blockId: "shared-1", section: 1, order: 0 }] },
+          { id: "other-template", block_layout: [{ blockId: "shared-1", section: 1, order: 0 }] },
+        ]),
+      },
+      practiceDocumentationBlock: { findMany: jest.fn(), create: jest.fn() },
+    };
+    transaction.mockImplementation(async (callback: (client: unknown) => Promise<unknown>) => callback(tx));
+
+    await expect(detachSharedPracticeDocumentationBlocks("practice-1", "health-template", ["old-shared-id"])).resolves.toMatchObject({
+      status: "conflict",
+      message: expect.stringContaining("seit der Vorschau geändert"),
+    });
+    expect(tx.practiceDocumentationBlock.create).not.toHaveBeenCalled();
+  });
+
+  it("rollt die Transaktion zurück, wenn das Ziel-Layout nach dem Kopieren nicht aktualisiert werden kann", async () => {
+    const persistedCopies: Array<Record<string, unknown>> = [];
+    const sourceBlock = {
+      id: "shared-1",
+      title: "Sorgen",
+      block_type: "text",
+      definition: {
+        schemaVersion: 1,
+        visibleType: "text",
+        block: { id: "shared-1", label: "Sorgen", displayOrder: 0, questionIds: ["shared-question"] },
+        questions: [{ id: "shared-question", text: "Sorgen", type: "textarea", required: false }],
+      },
+      is_active: true,
+    };
+    const tx = {
+      practiceDocumentationTemplate: {
+        findFirst: jest.fn().mockResolvedValue({ id: "health-template", block_layout: [{ blockId: "shared-1", section: 1, order: 0 }] }),
+        findMany: jest.fn().mockResolvedValue([
+          { id: "health-template", block_layout: [{ blockId: "shared-1", section: 1, order: 0 }] },
+          { id: "other-template", block_layout: [{ blockId: "shared-1", section: 1, order: 0 }] },
+        ]),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      practiceDocumentationBlock: {
+        findMany: jest.fn().mockImplementation(({ where }: { where: { id?: { in: string[] } } }) =>
+          where.id ? [sourceBlock] : [{ title: "Sorgen" }]),
+        create: jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => persistedCopies.push(data)),
+      },
+    };
+    transaction.mockImplementation(async (callback: (client: unknown) => Promise<unknown>) => {
+      const before = [...persistedCopies];
+      try {
+        return await callback(tx);
+      } catch (cause) {
+        persistedCopies.splice(0, persistedCopies.length, ...before);
+        throw cause;
+      }
+    });
+
+    await expect(detachSharedPracticeDocumentationBlocks("practice-1", "health-template", ["shared-1"]))
+      .rejects.toBeInstanceOf(PracticeDocumentationTemplateBlockError);
+    expect(persistedCopies).toEqual([]);
   });
 });

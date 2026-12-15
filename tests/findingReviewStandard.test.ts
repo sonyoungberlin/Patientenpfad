@@ -1,15 +1,20 @@
 jest.mock("@/lib/authz", () => ({ requirePracticeRole: jest.fn() }));
+jest.mock("@/lib/questionnaire/createSession", () => ({
+  createQuestionnaireSession: jest.fn(),
+}));
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     $transaction: jest.fn(),
-    practiceDocumentationBlock: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
-    practiceDocumentationTemplate: { findUnique: jest.fn(), findMany: jest.fn(), create: jest.fn(), update: jest.fn() },
+    practiceDocumentationBlock: { findUnique: jest.fn(), findMany: jest.fn(), create: jest.fn(), update: jest.fn() },
+    practiceDocumentationTemplate: { findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn(), create: jest.fn(), update: jest.fn() },
+    practiceLegalProfile: { findUnique: jest.fn() },
   },
 }));
 
 import { PracticeRole } from "@prisma/client";
 import { NextRequest } from "next/server";
 import { requirePracticeRole } from "@/lib/authz";
+import { createQuestionnaireSession } from "@/lib/questionnaire/createSession";
 import { prisma } from "@/lib/prisma";
 import {
   buildPracticeDocumentationBlockDefinition,
@@ -28,6 +33,11 @@ import {
   getFindingReviewStandardTemplatePlacements,
   isFindingReviewStandardTemplateName,
 } from "@/lib/practice/findingReviewStandard";
+import { createInternalDocumentationSession } from "@/lib/questionnaire/internalDocumentationService";
+import {
+  detachSharedPracticeDocumentationBlocks,
+  parsePracticeDocumentationTemplateConfiguration,
+} from "@/lib/practice/documentationTemplates";
 import {
   installFindingReviewStandard,
   replaceFindingReviewStandard,
@@ -42,11 +52,13 @@ const requireRole = requirePracticeRole as jest.Mock;
 const transaction = prisma.$transaction as jest.Mock;
 const blockDb = prisma.practiceDocumentationBlock as unknown as {
   findUnique: jest.Mock;
+  findMany: jest.Mock;
   create: jest.Mock;
   update: jest.Mock;
 };
 const templateDb = prisma.practiceDocumentationTemplate as unknown as {
   findUnique: jest.Mock;
+  findFirst: jest.Mock;
   findMany: jest.Mock;
   create: jest.Mock;
   update: jest.Mock;
@@ -216,12 +228,15 @@ describe("praxisübergreifendes Standardpaket für interne Dokumentation", () =>
       practiceDocumentationTemplate: templateDb,
     }));
     blockDb.findUnique.mockResolvedValue(null);
+    blockDb.findMany.mockResolvedValue([]);
     blockDb.create.mockResolvedValue({});
     blockDb.update.mockResolvedValue({});
     templateDb.findUnique.mockResolvedValue(null);
+    templateDb.findFirst.mockResolvedValue(null);
     templateDb.findMany.mockResolvedValue([]);
     templateDb.create.mockResolvedValue({});
     templateDb.update.mockResolvedValue({});
+    (createQuestionnaireSession as jest.Mock).mockReset().mockResolvedValue({ sessionId: "new-session" });
     requireRole.mockResolvedValue({
       account: { current_practice: { id: practiceId } },
       error: null,
@@ -432,6 +447,144 @@ describe("praxisübergreifendes Standardpaket für interne Dokumentation", () =>
     expect(blockDb.update).not.toHaveBeenCalled();
     expect(templateDb.create).not.toHaveBeenCalled();
     expect(templateDb.update).not.toHaveBeenCalled();
+  });
+
+  it("entkoppelt zehn geteilte Bausteine, ersetzt das Paket und friert aktualisierte Felder in einer neuen Sitzung ein", async () => {
+    const managedTemplates = FINDING_REVIEW_STANDARD_TEMPLATES.map((template) => ({
+      id: getFindingReviewStandardTemplatePackageId(practiceId, template.key),
+      practice_id: practiceId,
+      name: template.name,
+      block_layout: {
+        schemaVersion: 1,
+        placements: getFindingReviewStandardTemplatePlacements(practiceId, template),
+        outputVariantIds: [...outputVariants],
+      },
+    }));
+    const sharedEntries = FINDING_REVIEW_STANDARD_BLOCKS.slice(0, 10);
+    const healthTemplate = {
+      id: getFindingReviewStandardTemplatePackageId(practiceId, HEALTH_CHECK_STANDARD_KEY),
+      practice_id: practiceId,
+      name: HEALTH_CHECK_STANDARD_NAME,
+      block_layout: {
+        schemaVersion: 1,
+        placements: sharedEntries.map(({ key }, order) => ({
+          blockId: getFindingReviewStandardBlockId(practiceId, key),
+          section: 1 as const,
+          order,
+        })),
+        outputVariantIds: [...outputVariants],
+      },
+    };
+    const templatesState = [...managedTemplates, healthTemplate];
+    const blocksState = new Map(sharedEntries.map(({ key, input }) => {
+      const id = getFindingReviewStandardBlockId(practiceId, key);
+      const questionId = `legacy_question_${key}`;
+      return [id, {
+        id,
+        practice_id: practiceId,
+        title: input.title,
+        block_type: input.blockType,
+        is_active: true,
+        definition: {
+          schemaVersion: 1,
+          visibleType: input.blockType,
+          block: { id, label: input.title, displayOrder: 0, questionIds: [questionId] },
+          questions: [{ id: questionId, text: "Alte Felddefinition", type: "textarea", required: false }],
+        },
+      }] as const;
+    }));
+    const txBlock = {
+      findUnique: jest.fn(async ({ where }: { where: { id: string } }) => {
+        const block = blocksState.get(where.id);
+        return block ? { id: block.id, practice_id: block.practice_id } : null;
+      }),
+      findMany: jest.fn(async ({ where }: { where: { id?: { in: string[] } } }) => {
+        const rows = [...blocksState.values()].filter((block) => !where.id || where.id.in.includes(block.id));
+        return rows.map(({ id, title, block_type, definition, is_active }) => ({ id, title, block_type, definition, is_active }));
+      }),
+      create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+        blocksState.set(String(data.id), data as never);
+      }),
+      update: jest.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+        const current = blocksState.get(where.id);
+        if (current) blocksState.set(where.id, { ...current, ...data } as never);
+      }),
+    };
+    const txTemplate = {
+      findFirst: jest.fn(async ({ where }: { where: { id: string; practice_id: string } }) =>
+        templatesState.find((template) => template.id === where.id && template.practice_id === where.practice_id) ?? null),
+      findMany: jest.fn(async () => templatesState),
+      findUnique: jest.fn(async ({ where }: { where: { id: string } }) =>
+        templatesState.find((template) => template.id === where.id) ?? null),
+      create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+        templatesState.push(data as never);
+      }),
+      update: jest.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+        const index = templatesState.findIndex((template) => template.id === where.id);
+        if (index >= 0) templatesState[index] = { ...templatesState[index], ...data } as typeof templatesState[number];
+      }),
+      updateMany: jest.fn(async ({ where, data }: { where: { id: string; practice_id: string }; data: Record<string, unknown> }) => {
+        const template = templatesState.find((item) => item.id === where.id && item.practice_id === where.practice_id);
+        if (!template) return { count: 0 };
+        Object.assign(template, data);
+        return { count: 1 };
+      }),
+    };
+    transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => callback({
+      practiceDocumentationBlock: txBlock,
+      practiceDocumentationTemplate: txTemplate,
+    }));
+
+    await expect(replaceFindingReviewStandard(practiceId)).resolves.toMatchObject({ status: "conflict" });
+    expect(txBlock.update).not.toHaveBeenCalled();
+
+    const expectedSharedIds = sharedEntries.map(({ key }) => getFindingReviewStandardBlockId(practiceId, key));
+    const detached = await detachSharedPracticeDocumentationBlocks(practiceId, healthTemplate.id, expectedSharedIds);
+    expect(detached).toMatchObject({ status: "detached", blocks: expect.arrayContaining([
+      expect.objectContaining({ sourceId: expectedSharedIds[0], copyTitle: expect.stringContaining("Kopie von") }),
+    ]) });
+    expect(txBlock.create).toHaveBeenCalledTimes(expectedSharedIds.length);
+
+    await expect(replaceFindingReviewStandard(practiceId)).resolves.toMatchObject({ status: "replaced" });
+    const healthPlacements = parsePracticeDocumentationTemplateConfiguration(healthTemplate.block_layout).blockLayout;
+    expect(healthPlacements.map(({ blockId }) => blockId)).not.toEqual(expectedSharedIds);
+    expect(healthPlacements.every(({ blockId }) => !expectedSharedIds.includes(blockId))).toBe(true);
+
+    const findingTemplate = templatesState.find(({ name }) => name === FINDING_REVIEW_STANDARD_TEMPLATES[0]!.name)!;
+    const findingPlacements = parsePracticeDocumentationTemplateConfiguration(findingTemplate.block_layout).blockLayout;
+    const sessionKeys = ["patient-concerns", "therapy-goals", "safety-net"];
+    const sessionPlacements = sessionKeys.map((key) => findingPlacements.find(({ blockId }) =>
+      blockId === getFindingReviewStandardBlockId(practiceId, key),
+    )!);
+    const sessionBlockIds = sessionPlacements.map(({ blockId }) => blockId);
+    blockDb.findMany.mockImplementation(({ where }: { where: { id: { in: string[] } } }) =>
+      sessionBlockIds.map((id) => blocksState.get(id)).filter(Boolean),
+    );
+
+    await createInternalDocumentationSession({
+      selectedBlockIds: sessionBlockIds,
+      blockLayout: sessionPlacements,
+      patientReference: "81426",
+      documentTitleOption: "bericht",
+      outputFormat: "formell",
+      outputVariantIds: [...outputVariants],
+      origin: "https://example.test",
+      context: { kind: "practice", practiceId, accountId: "account-1" },
+    });
+
+    const sessionInput = (createQuestionnaireSession as jest.Mock).mock.calls[0]![0];
+    const frozenBlocks = sessionInput.internalFrozenBlocks as Array<{
+      id: string;
+      questions: Array<{ id: string; text: string; type: string; required: boolean }>;
+    }>;
+    expect(frozenBlocks.map(({ id }) => id)).toEqual(sessionBlockIds);
+    for (const [index, key] of sessionKeys.entries()) {
+      const currentBlock = FINDING_REVIEW_STANDARD_BLOCKS.find((entry) => entry.key === key)!;
+      const expected = buildPracticeDocumentationBlockDefinition(currentBlock.input);
+      expect(frozenBlocks[index]!.questions.map(({ text, type, required }) => ({ text, type, required })))
+        .toEqual(expected.questions.map(({ text, type, required }) => ({ text, type, required })));
+    }
+    expect(frozenBlocks[0]!.questions[0]!.type).toBe("multi_select");
   });
 
   it("installiert und ersetzt das Paket nur mit berechtigter Praxisrolle", async () => {

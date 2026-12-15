@@ -521,6 +521,7 @@ export default function DocumentationLibraryClient({
         {usages.length > 0 && <p role="note" className="text-muted" style={{ margin: 0 }}>Änderungen an diesem Baustein betreffen die aufgeführten Vorlagen.</p>}
         <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
           <button type="button" onClick={() => startEdit(block)} disabled={busy}>Bearbeiten</button>
+          <button type="button" onClick={() => void duplicateBlock(block)} disabled={busy}>Duplizieren</button>
           {block.isActive && <button type="button" onClick={() => void deactivate(block.id)} disabled={busy}>Deaktivieren</button>}
           <button type="button" onClick={() => void deleteBlock(block)} disabled={busy}>Löschen</button>
         </div>
@@ -844,6 +845,24 @@ export default function DocumentationLibraryClient({
     }
     if (editingId === id) reset();
     router.refresh();
+  }
+
+  async function duplicateBlock(block: BlockRow) {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/practice/documentation-library/${block.id}`, { method: "POST" });
+      const result = await response.json() as { ok?: boolean; error?: string };
+      if (!response.ok || !result.ok) {
+        setError(result.error ?? "Dokumentationsbaustein konnte nicht dupliziert werden.");
+        return;
+      }
+      router.refresh();
+    } catch {
+      setError("Dokumentationsbaustein konnte nicht dupliziert werden. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function deleteBlock(block: BlockRow) {

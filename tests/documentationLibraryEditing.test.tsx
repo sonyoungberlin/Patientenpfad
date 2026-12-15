@@ -148,6 +148,73 @@ describe("Dokumentationsbibliothek Inline-Bearbeitung", () => {
     await act(async () => root.unmount());
   });
 
+  it("zeigt vor der Sammelentkopplung alle Bausteinnamen und verlangt Bestätigung", async () => {
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({
+        ok: true,
+        templateName: "Gesundheitsuntersuchung",
+        blocks: [{ id: "shared-1", title: "Sorgen" }, { id: "shared-2", title: "Therapieziele" }],
+      }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, status: "detached", blocks: [{}, {}] }) });
+    global.fetch = fetchMock as jest.Mock;
+    window.confirm = jest.fn().mockReturnValue(true);
+    const container = createContainer();
+    const root = createRoot(container);
+    await act(async () => root.render(<DocumentationTemplatesClient
+      initialTemplates={[{
+        id: "health-template",
+        name: "Gesundheitsuntersuchung",
+        isActive: true,
+        blockLayout: [{ blockId: "shared-1", section: 1, order: 0 }],
+      }]}
+      availableBlocks={[{ id: "shared-1", title: "Sorgen" }]}
+    />));
+
+    await act(async () => {
+      Array.from(container.querySelectorAll("button"))
+        .find((button) => button.textContent === "Geteilte Bausteine entkoppeln")?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("- Sorgen\n- Therapieziele"));
+    expect(fetchMock).toHaveBeenNthCalledWith(1,
+      "/api/practice/documentation-templates/health-template/detach-shared-blocks",
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(2,
+      "/api/practice/documentation-templates/health-template/detach-shared-blocks",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ expectedBlockIds: ["shared-1", "shared-2"] }),
+      }),
+    );
+    await act(async () => root.unmount());
+  });
+
+  it("dupliziert einen Baustein aus der Bibliothek", async () => {
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+    global.fetch = fetchMock as jest.Mock;
+    const container = createContainer();
+    const root = createRoot(container);
+    const definition = {
+      schemaVersion: 1,
+      visibleType: "text",
+      block: { id: "block-1", label: "Kontakt", displayOrder: 0, questionIds: ["question-1"] },
+      questions: [{ id: "question-1", text: "Telefonnummer", type: "text", required: true }],
+    } as unknown as PracticeDocumentationBlockDefinition;
+
+    await act(async () => root.render(<DocumentationLibraryClient initialBlocks={[{
+      id: "block-1",
+      title: "Kontakt",
+      definition,
+      isActive: true,
+    }]} />));
+    await clickEdit(container, "Duplizieren");
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/practice/documentation-library/block-1", { method: "POST" });
+    await act(async () => root.unmount());
+  });
+
   it("lädt, bearbeitet und speichert Ausgabearten samt Hinweis auf fehlende Bausteinformulierungen", async () => {
     const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
     global.fetch = fetchMock as jest.Mock;
