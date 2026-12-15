@@ -223,14 +223,44 @@ const findingAssessments: PracticeDocumentationFieldOptionInput[] = [
 ];
 
 const findingAssessmentPatient: Record<string, string> = {
-  unauffaellig: "Der Befund ist unauffällig.",
+  unauffaellig: "Das Ergebnis ist unauffällig.",
   verdacht_ausgeschlossen: "Der zuvor geäußerte Verdacht hat sich nicht bestätigt.",
   bekannt_unveraendert: "Die bekannte Erkrankung ist unverändert.",
-  verbesserung: "Der Befund hat sich verbessert.",
-  verschlechterung: "Der Befund hat sich verschlechtert.",
-  neue_diagnose: "Eine neue Diagnose wurde ärztlich eingeordnet.",
-  weiterer_abklaerungsbedarf: "Der Befund muss weiter abgeklärt werden.",
+  verbesserung: "Das Ergebnis hat sich verbessert.",
+  verschlechterung: "Das Ergebnis hat sich verschlechtert.",
+  neue_diagnose: "Es handelt sich um eine neue Diagnose.",
+  weiterer_abklaerungsbedarf: "Das Ergebnis muss weiter abgeklärt werden.",
 };
+
+// Bekannte Fachrichtungen stehen robust in Klammern; eine freie Fachrichtung bleibt ein eigener Satz.
+function specialtyInParentheses(): PracticeDocumentationSegmentInput[] {
+  return specialties
+    .filter(({ value }) => value !== "weitere")
+    .map(({ value, label }) => conditionalText("specialty", value, ` (${label})`));
+}
+
+function findingSourcePatientTexts(): Record<string, PracticeDocumentationVariantOutputTextInput> {
+  const lead: Record<string, string> = {
+    facharztbericht: "Wir haben Ihren Facharztbericht",
+    krankenhausbericht: "Wir haben Ihren Krankenhausbericht",
+  };
+  const plain: Record<string, string> = {
+    labor: "Wir haben Ihren Laborbefund eingeordnet.",
+    bildgebung: "Wir haben Ihren Bildgebungsbefund eingeordnet.",
+    funktionsdiagnostik: "Wir haben Ihren Befund aus der Funktionsdiagnostik eingeordnet.",
+    sonstiger_befund: "Wir haben einen weiteren Befund eingeordnet.",
+  };
+  return Object.fromEntries(findingSources.map(({ value }) => [value, lead[value]
+    ? {
+      outputMode: "text" as const,
+      documentationSegments: [
+        { kind: "text" as const, text: lead[value]! },
+        ...specialtyInParentheses(),
+        { kind: "text" as const, text: " eingeordnet." },
+      ],
+    }
+    : outputText(plain[value]!)]));
+}
 
 const findingBlock: PracticeDocumentationBlockInput = withVariants({
   title: "Befundquelle und ärztliche Einordnung",
@@ -259,17 +289,10 @@ const findingBlock: PracticeDocumentationBlockInput = withVariants({
     { id: "assessment", label: "Ärztliche Einordnung", type: "select", required: false, options: findingAssessments },
   ],
 }, repeatable({
-    specialty: answerText("Die Fachrichtung ist ", "specialty", "."),
+    specialty: noOutput,
     specialty_other: answerText("Die Fachrichtung ist ", "specialty_other", "."),
 }, {
-  source_type: optionTexts(findingSources, {
-    facharztbericht: "Der Befund wurde anhand eines Facharztberichts eingeordnet.",
-    krankenhausbericht: "Der Befund wurde anhand eines Krankenhausberichts eingeordnet.",
-    labor: "Der Laborbefund wurde ärztlich eingeordnet.",
-    bildgebung: "Der Bildgebungsbefund wurde ärztlich eingeordnet.",
-    funktionsdiagnostik: "Der Funktionsbefund wurde ärztlich eingeordnet.",
-    sonstiger_befund: "Ein weiterer Befund wurde eingeordnet.",
-  }),
+  source_type: findingSourcePatientTexts(),
   assessment: optionTexts(findingAssessments, findingAssessmentPatient),
 }), repeatable({
   source_type: answerText("Befund: ", "source_type", "."),
@@ -283,7 +306,7 @@ const findingBlock: PracticeDocumentationBlockInput = withVariants({
 }), { outputMode: "none" });
 findingBlock.outputVariants!.patientenbrief = variant(
   findingBlock.outputVariants!.patientenbrief!,
-  "Liebe Patientin, lieber Patient,\n\nwir haben den Befund gemeinsam besprochen und eingeordnet. Hier finden Sie die wichtigsten Inhalte unseres Gesprächs.",
+  "Liebe Patientin, lieber Patient,\n\nwie besprochen fassen wir hier die wichtigsten Punkte zu Ihrem Befund zusammen.",
 );
 
 const symptoms: PracticeDocumentationFieldOptionInput[] = [
@@ -301,7 +324,7 @@ const patientViewBlock: PracticeDocumentationBlockInput = withVariants({
 }, {
   optionTexts: {
     __primary: optionTexts(symptoms, {
-      beschwerdefrei: "Sie sind beschwerdefrei.",
+      beschwerdefrei: "Aktuell sind Sie beschwerdefrei.",
       gebessert: "Ihre Beschwerden haben sich gebessert.",
       unveraendert: "Ihre Beschwerden sind unverändert.",
       zunehmend: "Ihre Beschwerden haben zugenommen.",
@@ -354,10 +377,10 @@ functionalLimitationsBlock.outputVariants!.patientenbrief!.documentationSegments
   { kind: "text", text: "." },
 ];
 functionalLimitationsBlock.outputVariants!.patientenbrief!.optionTexts!.__primary = optionTexts(functionalLimitations, {
-  belastbarkeit: "Ihrer Belastbarkeit",
-  mobilitaet: "Ihrer Mobilität",
-  alltag: "Ihren Alltagsaktivitäten",
-  teilhabe: "Ihrer beruflichen oder sozialen Teilhabe",
+  belastbarkeit: "Belastbarkeit",
+  mobilitaet: "Mobilität",
+  alltag: "Alltagsaktivitäten",
+  teilhabe: "beruflicher oder sozialer Teilhabe",
 });
 functionalLimitationsBlock.outputVariants!.krankenblatt!.fieldTexts = {
   functional_limitation_other: answerText("Weitere Einschränkung: ", "functional_limitation_other"),
@@ -395,12 +418,12 @@ const patientConcernsBlock: PracticeDocumentationBlockInput = withVariants({
   }],
 }, {
   documentationSegments: [
-    { kind: "text", text: "Im Gespräch waren Ihnen folgende Themen wichtig: " },
+    { kind: "text", text: "Ihre Sorgen und Anliegen betreffen " },
     { kind: "selectedOptionList", fieldId: "__primary" },
     { kind: "text", text: "." },
   ],
   optionTexts: { __primary: optionTexts(patientConcernOptions, Object.fromEntries(patientConcernOptions.map(({ value, label }) => [value, label]))) },
-  fieldTexts: { concern_other: answerText("Außerdem: ", "concern_other", ".") },
+  fieldTexts: { concern_other: answerText("Ein weiteres Anliegen: ", "concern_other", ".") },
 }, {
   documentationSegments: [
     { kind: "text", text: "Anliegen: " },
@@ -430,9 +453,9 @@ const counselingBlock = listBlock(
   "Besprochen:",
 );
 counselingBlock.outputVariants!.patientenbrief!.optionTexts!.__primary = optionTexts(counselingTopics, {
-  befundbedeutung: "Bedeutung des Befundes",
-  krankheitsbild: "Krankheitsbild",
-  prognose: "mögliche Prognose",
+  befundbedeutung: "die Bedeutung Ihres Befundes",
+  krankheitsbild: "Ihr Krankheitsbild",
+  prognose: "die mögliche Prognose",
   gesundheitliche_risiken: "gesundheitliche Risiken",
   behandlungsmoeglichkeiten: "Behandlungsmöglichkeiten",
   folgen_ohne_behandlung: "mögliche Folgen ohne Behandlung",
@@ -473,11 +496,11 @@ const understandingBlock: PracticeDocumentationBlockInput = withVariants({
   optionTexts: {
     __primary: optionTexts(understandingOptions, {
       verstanden: "Sie haben ausdrücklich bestätigt, die besprochenen Inhalte verstanden zu haben.",
-      unsicher: "Bei einigen Punkten waren Sie noch unsicher oder hatten weiteren Erklärungsbedarf.",
-      nicht_beurteilbar: "Ob die besprochenen Inhalte verstanden wurden, konnte nicht beurteilt werden.",
+      unsicher: "Für Sie sind noch nicht alle besprochenen Inhalte klar.",
+      nicht_beurteilbar: "Ob alle besprochenen Inhalte verständlich waren, konnten wir im Gespräch nicht abschließend klären.",
     }),
   },
-  fieldTexts: { understanding_details: answerText("Noch offen ist: ", "understanding_details") },
+  fieldTexts: { understanding_details: answerText("Offen geblieben ist: ", "understanding_details") },
 }, {
   optionTexts: {
     __primary: optionTexts(understandingOptions, {
@@ -526,7 +549,7 @@ const therapyGoalsBlock: PracticeDocumentationBlockInput = withVariants({
     erkrankung_kontrollieren: "Ihre Erkrankung besser kontrollieren",
     behandlung_vereinfachen: "Ihre Behandlung vereinfachen oder besser vertragen",
   }) },
-  fieldTexts: { goal_other: answerText("Außerdem ist Ihnen wichtig: ", "goal_other", ".") },
+  fieldTexts: { goal_other: answerText("Ihr persönliches Ziel: ", "goal_other", ".") },
 }, {
   documentationSegments: [
     { kind: "text", text: "Therapieziele: " },
@@ -619,36 +642,71 @@ const specialAgreementLabel = "Besondere Vereinbarungen";
 const taskActors = responsibilityOptions.map((option) => option.value === "facharzt"
   ? { value: option.value, label: "Behandelnde Facharztpraxis" }
   : option);
+// Jede Aufgabe nennt die ausdrückich gewählte Stelle als Subjekt; es wird nichts aus anderen Angaben abgeleitet.
 const measureTasks = [
-  { id: "task_appointment", label: "Terminorganisation", action: "den Termin vereinbaren" },
-  { id: "task_findings", label: "Befundanforderung", action: "den Befund anfordern" },
-  { id: "task_application", label: "Antragstellung", action: "den Antrag stellen" },
-  { id: "task_application_support", label: "Unterstützung bei der Antragstellung", action: "bei der Antragstellung unterstützen" },
-  { id: "task_information", label: "Information über weitere Möglichkeiten", action: "über weitere Möglichkeiten informieren" },
-  { id: "task_specialist_check", label: "Durchführung der Kontrolle beim behandelnden Facharzt", action: "die Kontrolle durchführen", options: taskActors.filter(({ value }) => value === "facharzt") },
+  {
+    id: "task_appointment", label: "Terminorganisation",
+    patientTexts: {
+      patient: "Sie kümmern sich selbst um den Termin.",
+      angehoerige: "Eine Ihnen nahestehende Person organisiert den Termin.",
+      hausarztpraxis: "Unsere Praxis organisiert den Termin.",
+      facharzt: "Ihre behandelnde Facharztpraxis organisiert den Termin.",
+    },
+  },
+  {
+    id: "task_findings", label: "Befundanforderung",
+    patientTexts: {
+      patient: "Sie fordern den Befund selbst an.",
+      angehoerige: "Eine Ihnen nahestehende Person fordert den Befund an.",
+      hausarztpraxis: "Unsere Praxis fordert den Befund an.",
+      facharzt: "Ihre behandelnde Facharztpraxis fordert den Befund an.",
+    },
+  },
+  {
+    id: "task_application", label: "Antragstellung",
+    patientTexts: {
+      patient: "Sie stellen den Antrag selbst.",
+      angehoerige: "Eine Ihnen nahestehende Person stellt den Antrag.",
+      hausarztpraxis: "Unsere Praxis stellt den Antrag.",
+      facharzt: "Ihre behandelnde Facharztpraxis stellt den Antrag.",
+    },
+  },
+  {
+    id: "task_application_support", label: "Unterstützung bei der Antragstellung",
+    patientTexts: {
+      patient: "Sie unterstützen bei der Antragstellung.",
+      angehoerige: "Eine Ihnen nahestehende Person unterstützt Sie bei der Antragstellung.",
+      hausarztpraxis: "Unsere Praxis unterstützt Sie bei der Antragstellung.",
+      facharzt: "Ihre behandelnde Facharztpraxis unterstützt Sie bei der Antragstellung.",
+    },
+  },
+  {
+    id: "task_information", label: "Information über weitere Möglichkeiten",
+    patientTexts: {
+      patient: "Sie informieren sich selbst über weitere Möglichkeiten.",
+      angehoerige: "Eine Ihnen nahestehende Person informiert Sie über weitere Möglichkeiten.",
+      hausarztpraxis: "Unsere Praxis informiert Sie über weitere Möglichkeiten.",
+      facharzt: "Ihre behandelnde Facharztpraxis informiert Sie über weitere Möglichkeiten.",
+    },
+  },
+  {
+    id: "task_specialist_check", label: "Durchführung der Kontrolle beim behandelnden Facharzt",
+    patientTexts: { facharzt: "Die Kontrolle findet bei Ihrer behandelnden Facharztpraxis statt." },
+    options: taskActors.filter(({ value }) => value === "facharzt"),
+  },
 ];
 
 function measureTaskFieldTexts(patientLetter: boolean): Record<string, PracticeDocumentationVariantOutputTextInput> {
-  const subjects: Record<string, string> = {
-    hausarztpraxis: "Unsere Praxis",
-    facharzt: "Ihre behandelnde Facharztpraxis",
-    angehoerige: "Eine Ihnen nahestehende Person",
-  };
-  return Object.fromEntries(measureTasks.map(({ id, label, action, options = taskActors }) => [
+  return Object.fromEntries(measureTasks.map(({ id, label, patientTexts, options = taskActors }) => [
     id,
     {
       outputMode: "text",
-      documentationSegments: options.map(({ value, label: actor }) => {
-        const phrase = value === "patient"
-          ? `Sie werden ${id === "task_information" ? "sich selbst " : ""}${action}.`
-          : `${subjects[value]} wird ${id === "task_information" ? "Sie " : ""}${action}.`;
-        return {
-          kind: "conditional",
-          fieldId: id,
-          optionValue: value,
-          segments: [{ kind: "text", text: patientLetter ? phrase : `${label}: ${actor}.` }],
-        };
-      }),
+      documentationSegments: options.map(({ value, label: actor }) => ({
+        kind: "conditional",
+        fieldId: id,
+        optionValue: value,
+        segments: [{ kind: "text", text: patientLetter ? (patientTexts as Record<string, string>)[value]! : `${label}: ${actor}.` }],
+      })),
     },
   ]));
 }
@@ -970,7 +1028,7 @@ function patientMeasureSegments(measure: string): PracticeDocumentationSegmentIn
 }
 
 // Feste Reihenfolge der Bedingungen: Der Satz hängt nicht von der Klickreihenfolge der Auswahl ab.
-function patientParticipationOutput(): PracticeDocumentationVariantOutputTextInput {
+function patientParticipationOutput(fieldId: string): PracticeDocumentationVariantOutputTextInput {
   const others: Array<[string, string]> = [
     ["angehoerige", "Ihre Angehörigen oder Bezugspersonen sind "],
     ["hausarztpraxis", "Die Hausarztpraxis ist "],
@@ -979,15 +1037,15 @@ function patientParticipationOutput(): PracticeDocumentationVariantOutputTextInp
   return {
     outputMode: "text",
     documentationSegments: [
-      conditionalText("responsible_party", "patient", "Sie sind an der Umsetzung beteiligt. "),
+      conditionalText(fieldId, "patient", "Sie sind an der Umsetzung beteiligt. "),
       ...others.map(([value, subject]): PracticeDocumentationSegmentInput => ({
         kind: "conditional",
-        fieldId: "responsible_party",
+        fieldId,
         optionValue: value,
         segments: [
           { kind: "text", text: subject },
-          conditionalText("responsible_party", "patient", "ebenfalls "),
-          { kind: "text", text: "an der Umsetzung beteiligt. " },
+          conditionalText(fieldId, "patient", "ebenfalls "),
+          { kind: "text", text: "beteiligt. " },
         ],
       })),
     ],
@@ -1028,14 +1086,14 @@ function patientMeasureVariant(): PracticeDocumentationOutputVariantInput {
     }),
     barriers: optionTexts(barriers, {
       organisatorisch: "organisatorische Hürden",
-      zeitlich: "zeitliche Hürden",
-      finanziell: "Kosten",
-      sprachlich: "Verständigung",
+      zeitlich: "zeitliche Engpässe",
+      finanziell: "finanzielle Belastungen",
+      sprachlich: "Sprachbarrieren",
       persoenliche_bedenken: "persönliche Bedenken",
       sonstige_hindernisse: "sonstige Hindernisse",
     }),
     refusal_topics: optionTexts(refusalTopics, {
-      nutzen_risiken: "Nutzen und Risiken",
+      nutzen_risiken: "Nutzen sowie Risiken",
       folgen_ablehnung: "mögliche Folgen der Ablehnung",
       alternativen: "Alternativen",
       alternatives_vorgehen: "ein alternatives Vorgehen, das wir vereinbart haben",
@@ -1050,15 +1108,15 @@ function patientMeasureVariant(): PracticeDocumentationOutputVariantInput {
 
   const output = repeatable({
     specialty_other: noOutput,
-    responsible_party: patientParticipationOutput(),
+    responsible_party: patientParticipationOutput("responsible_party"),
     lifestyle_goals: selectedListOutput("lifestyle_goals", "Sie möchten ", "."),
-    barriers: selectedListOutput("barriers", "Hindernisse bei der Umsetzung: ", "."),
-    recommended: outputText("Wir empfehlen Ihnen diesen Schritt."),
+    barriers: selectedListOutput("barriers", "Die Umsetzung erschweren ", "."),
+    recommended: outputText("Wir empfehlen diesen Schritt."),
     individual_timeframe: answerText("Zeitrahmen: ", "individual_timeframe", "."),
     refusal_topics: selectedListOutput("refusal_topics", "Besprochen haben wir ", "."),
     refusal_details: answerText("Außerdem haben wir erläutert: ", "refusal_details"),
     other_measure: answerText("Dazu haben wir besprochen: ", "other_measure"),
-    further_counseling: outputText("Sie wünschen weitere Beratung."),
+    further_counseling: outputText("Sie wünschen sich weitere Beratung."),
     individual_agreement: answerText("", "individual_agreement"),
     ...measureTaskFieldTexts(true),
   }, optionMap);
@@ -1192,7 +1250,7 @@ const measureBlock: PracticeDocumentationBlockInput = withVariants({
   additionalFields: measureFields,
 }, {
   ...patientMeasureVariant(),
-  introductionText: "Folgende Maßnahmen und nächste Schritte haben wir besprochen:",
+  introductionText: "Zum weiteren Vorgehen haben wir Folgendes besprochen:",
 }, chartMeasureVariant());
 
 const controlTypes: PracticeDocumentationFieldOptionInput[] = [
@@ -1292,6 +1350,20 @@ const safetyNetActions: PracticeDocumentationFieldOptionInput[] = [
   { value: "kein_vorgehen", label: "Kein konkretes Vorgehen festgelegt" },
 ];
 
+function warningActionOutput(tail: string, withIndividualAction = false): PracticeDocumentationVariantOutputTextInput {
+  return {
+    outputMode: "text",
+    documentationSegments: [
+      { kind: "text", text: "Bei " },
+      { kind: "selectedOptionList", fieldId: "warning_symptom" },
+      { kind: "text", text: tail },
+      ...(withIndividualAction
+        ? [{ kind: "answerRef" as const, fieldId: "action_other" }, { kind: "text" as const, text: "." }]
+        : []),
+    ],
+  };
+}
+
 const safetyNetBlock: PracticeDocumentationBlockInput = withVariants({
   title: "Sicherheitsnetz",
   blockType: "repeatable",
@@ -1331,34 +1403,35 @@ const safetyNetBlock: PracticeDocumentationBlockInput = withVariants({
     },
   ],
 }, repeatable({
-  warning_symptom: selectedListOutput("warning_symptom", "Besprochene Warnzeichen: ", "."),
-  warning_other: answerText("Weiteres besprochenes Warnzeichen: ", "warning_other", "."),
+  warning_symptom: {
+    outputMode: "text",
+    documentationSegments: [
+      { kind: "text", text: "Wir haben besprochen, worauf Sie bei " },
+      { kind: "selectedOptionList", fieldId: "warning_symptom" },
+      { kind: "text", text: " achten sollten." },
+    ],
+  },
+  warning_other: answerText("Weiteres Warnzeichen: ", "warning_other", "."),
   action_other: answerText("Individuelles Vorgehen: ", "action_other"),
 }, {
   warning_symptom: optionTexts(warningSymptoms, {
     atemnot: "Atemnot",
     brustschmerz: "Brustschmerz",
     bewusstseinsstoerung: "Bewusstseinsstörung",
-    neurologische_symptome: "neue neurologische Symptome",
-    verschlechterung: "deutliche Verschlechterung der besprochenen Beschwerden",
-    neue_starke_beschwerden: "neue starke Beschwerden",
-    fieber_infektzeichen: "Fieber oder relevante Infektzeichen",
-    sonstiges: "",
+    neurologische_symptome: "neuen neurologischen Symptomen",
+    verschlechterung: "einer deutlichen Verschlechterung der besprochenen Beschwerden",
+    neue_starke_beschwerden: "neuen starken Beschwerden",
+    fieber_infektzeichen: "Fieber oder relevanten Infektzeichen",
+    sonstiges: "einem weiteren Warnzeichen",
   }),
+  // Das Vorgehen nennt die Warnzeichen selbst; die Liste wird dadurch nicht doppelt ausgegeben.
   action_if_warning: Object.fromEntries([
-    ["notruf_112", outputText("Falls eines dieser Warnzeichen auftritt, wählen Sie den Notruf 112.")],
-    ["notaufnahme", outputText("Falls eines dieser Warnzeichen auftritt, suchen Sie die Notaufnahme auf.")],
-    ["bereitschaft_116117", outputText("Falls eines dieser Warnzeichen auftritt, kontaktieren Sie den Bereitschaftsdienst unter 116117.")],
-    ["hausarztpraxis", outputText("Falls eines dieser Warnzeichen auftritt, kontaktieren Sie Ihre Hausarztpraxis.")],
-    ["individuell", {
-      outputMode: "text",
-      documentationSegments: [
-        { kind: "text", text: "Falls eines dieser Warnzeichen auftritt, gilt das individuell vereinbarte Vorgehen: " },
-        { kind: "answerRef", fieldId: "action_other" },
-        { kind: "text", text: "." },
-      ],
-    }],
-    ["kein_vorgehen", outputText("Für diese Warnzeichen wurde kein konkretes Vorgehen festgelegt.")],
+    ["notruf_112", warningActionOutput(" wählen Sie bitte den Notruf 112.")],
+    ["notaufnahme", warningActionOutput(" suchen Sie bitte die Notaufnahme auf.")],
+    ["bereitschaft_116117", warningActionOutput(" kontaktieren Sie bitte den Bereitschaftsdienst unter 116117.")],
+    ["hausarztpraxis", warningActionOutput(" wenden Sie sich bitte an unsere Praxis.")],
+    ["individuell", warningActionOutput(" gilt das mit Ihnen vereinbarte Vorgehen: ", true)],
+    ["kein_vorgehen", warningActionOutput(" haben wir kein konkretes Vorgehen festgelegt.")],
   ]),
 }), repeatable({
   warning_symptom: selectedListOutput("warning_symptom", "Warnzeichen: ", "."),
@@ -1456,23 +1529,29 @@ const careSituationBlock: PracticeDocumentationBlockInput = withVariants({
     },
   ],
 }, repeatable({
-  specialty_other: answerText("Die Betreuung erfolgt in der Fachrichtung ", "specialty_other", "."),
-  care_interval_other: answerText("Das Kontrollintervall lautet: ", "care_interval_other", "."),
-  care_type_other: answerText("Es besteht außerdem folgende Versorgung: ", "care_type_other", "."),
+  specialty: noOutput,
+  specialty_other: answerText("Die Fachrichtung ist ", "specialty_other", "."),
+  care_interval_other: answerText("Konkret: ", "care_interval_other", "."),
+  care_type_other: answerText("Sie haben bereits folgende Versorgung: ", "care_type_other", "."),
 }, {
-  specialty: Object.fromEntries(specialties.map(({ value, label }) => [
-    value,
-    value === "weitere" ? noOutput : outputText(`Die Betreuung erfolgt in der Fachrichtung ${label}.`),
-  ])),
-  care_type: optionTexts(existingCareTypes, {
-    hausarzt: "Sie werden bereits hausärztlich betreut.",
-    facharzt: "Sie werden bereits fachärztlich betreut.",
-    rehabilitation: "Sie nehmen bereits an einer Rehabilitation teil.",
-    heilmittel: "Sie erhalten bereits Heilmittelversorgung.",
-    hilfsmittel: "Sie werden bereits mit Hilfsmitteln versorgt.",
-    pflege: "Sie erhalten bereits Pflege oder Unterstützung im Alltag.",
-    sozialberatung: "Sie nutzen bereits soziale Beratung oder Selbsthilfe.",
-  }),
+  care_type: {
+    ...optionTexts(existingCareTypes, {
+      hausarzt: "Sie werden bereits hausärztlich betreut.",
+      rehabilitation: "Sie nehmen bereits an einer Rehabilitation teil.",
+      heilmittel: "Sie erhalten bereits Heilmittelversorgung.",
+      hilfsmittel: "Sie werden bereits mit Hilfsmitteln versorgt.",
+      pflege: "Sie erhalten bereits Pflege oder Unterstützung im Alltag.",
+      sozialberatung: "Sie nutzen bereits soziale Beratung oder Selbsthilfe.",
+    }),
+    facharzt: {
+      outputMode: "text",
+      documentationSegments: [
+        { kind: "text", text: "Sie werden bereits fachärztlich betreut" },
+        ...specialtyInParentheses(),
+        { kind: "text", text: "." },
+      ],
+    },
+  },
   care_interval: optionTexts(existingCareIntervals, {
     quartal: "Die Kontrollen finden einmal im Quartal statt.",
     halbjaehrlich: "Die Kontrollen finden halbjährlich statt.",
@@ -1490,7 +1569,7 @@ const careSituationBlock: PracticeDocumentationBlockInput = withVariants({
 }));
 careSituationBlock.outputVariants!.patientenbrief = variant(
   careSituationBlock.outputVariants!.patientenbrief!,
-  "Liebe Patientin, lieber Patient,\n\nDamit Ihre gesundheitliche Versorgung auch weiterhin gut auf Ihre Bedürfnisse abgestimmt ist, fasst diese Übersicht die Inhalte unseres Gesprächs zusammen.",
+  "Liebe Patientin, lieber Patient,\n\nwie besprochen fassen wir hier die wichtigsten Punkte zu Ihrer weiteren Versorgung zusammen.",
 );
 
 const agreementOptions: PracticeDocumentationFieldOptionInput[] = [
@@ -1556,6 +1635,25 @@ for (const outputVariant of [planAgreementsBlock.outputVariants!.patientenbrief!
     facharzt: "Facharztpraxis/Leistungserbringer",
   });
 }
+
+// Der Patientenbrief nennt Beteiligte wie bei den Maßnahmen als vollständige Sätze mit korrekter Verbform.
+const patientAgreements = planAgreementsBlock.outputVariants!.patientenbrief!;
+patientAgreements.documentationSegments = [
+  { kind: "text", text: "Wir haben auch über " },
+  { kind: "selectedOptionList", fieldId: "__primary" },
+  { kind: "text", text: " gesprochen." },
+];
+patientAgreements.optionTexts!.__primary = {
+  ...patientAgreements.optionTexts!.__primary,
+  warnsymptome: outputText("Warnzeichen"),
+  notfallplan: outputText("den Notfallplan"),
+  mitwirkung: outputText("Ihren eigenen Beitrag zur Behandlung"),
+};
+patientAgreements.fieldTexts = {
+  agreement_other: answerText("Individuell haben wir vereinbart: ", "agreement_other", "."),
+  agreement_responsible_party: patientParticipationOutput("agreement_responsible_party"),
+};
+patientAgreements.optionTexts!.agreement_responsible_party = optionTexts(responsibilityOptions, {});
 
 const healthHistoryBlock: PracticeDocumentationBlockInput = withVariants({
   title: "Anamnese und gesundheitliche Anliegen",

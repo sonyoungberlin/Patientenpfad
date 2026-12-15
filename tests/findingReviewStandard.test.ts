@@ -134,7 +134,7 @@ function projectAnswers(
   return letterText(projectStandardAnswers(templateKey, input, variant));
 }
 
-const measureIntroduction = "Folgende Maßnahmen und nächste Schritte haben wir besprochen:";
+const measureIntroduction = "Zum weiteren Vorgehen haben wir Folgendes besprochen:";
 
 function measureItems(measures: Array<Record<string, string>>, templateKey = "finding-review") {
   const items = projectStandardAnswers(templateKey, { measures }, "patientenbrief").semanticDocument.sections
@@ -741,31 +741,31 @@ Warnzeichen: Atemnot und Brustschmerz. Bei diesen Warnzeichen: Notruf 112.
 Mitbehandlerinformation gewünscht. An: Pflegedienst.",
     "patientenbrief": "Liebe Patientin, lieber Patient,
 
-wir haben den Befund gemeinsam besprochen und eingeordnet. Hier finden Sie die wichtigsten Inhalte unseres Gesprächs.
+wie besprochen fassen wir hier die wichtigsten Punkte zu Ihrem Befund zusammen.
 
-Der Befund wurde anhand eines Facharztberichts eingeordnet. Die Fachrichtung ist Kardiologie. Die bekannte Erkrankung ist unverändert.
+Wir haben Ihren Facharztbericht (Kardiologie) eingeordnet. Die bekannte Erkrankung ist unverändert.
 
 Ihre Beschwerden sind unverändert.
 
-Sie erleben Einschränkungen bei Ihrer Mobilität.
+Sie erleben Einschränkungen bei Mobilität.
 
-Im Gespräch waren Ihnen folgende Themen wichtig: Versorgung oder Organisation.
+Ihre Sorgen und Anliegen betreffen Versorgung oder Organisation.
 
-Wir haben über Bedeutung des Befundes und Behandlungsmöglichkeiten gesprochen.
+Wir haben über die Bedeutung Ihres Befundes und Behandlungsmöglichkeiten gesprochen.
 
 Sie haben ausdrücklich bestätigt, die besprochenen Inhalte verstanden zu haben.
 
 Sie möchten vor allem Ihre Selbstständigkeit erhalten oder wiedergewinnen.
 
-Folgende Maßnahmen und nächste Schritte haben wir besprochen:
+Zum weiteren Vorgehen haben wir Folgendes besprochen:
 
-Laborkontrolle innerhalb von vier Wochen – Anforderung gestellt. Wir empfehlen Ihnen diesen Schritt. Sie haben zugestimmt. Die Hausarztpraxis ist an der Umsetzung beteiligt.
+Laborkontrolle innerhalb von vier Wochen – Anforderung gestellt. Wir empfehlen diesen Schritt. Sie haben zugestimmt. Die Hausarztpraxis ist beteiligt.
 
-Medikamentöse Behandlung (Umstellung). Wir empfehlen Ihnen diesen Schritt. Sie haben abgelehnt. Besprochen haben wir Nutzen und Risiken, mögliche Folgen der Ablehnung und Alternativen. Außerdem haben wir erläutert: Eine Umstellung ist nach erneuter Rücksprache weiterhin möglich.
+Medikamentöse Behandlung (Umstellung). Wir empfehlen diesen Schritt. Sie haben abgelehnt. Besprochen haben wir Nutzen sowie Risiken, mögliche Folgen der Ablehnung und Alternativen. Außerdem haben wir erläutert: Eine Umstellung ist nach erneuter Rücksprache weiterhin möglich.
 
 Fachärztliche Wiedervorstellung (Kardiologie) – Termin vereinbart. Die Vorstellung ist zeitnah vorgesehen.
 
-Besprochene Warnzeichen: Atemnot und Brustschmerz. Falls eines dieser Warnzeichen auftritt, wählen Sie den Notruf 112.",
+Bei Atemnot und Brustschmerz wählen Sie bitte den Notruf 112.",
   },
   "personal-care-plan": {
     "facharztbrief": "Guten Tag,
@@ -796,29 +796,29 @@ Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden. Bei diesen
 Mitbehandlerinformation gewünscht. An: Facharztpraxis. Fachgebiet: Neurologie.",
     "patientenbrief": "Liebe Patientin, lieber Patient,
 
-Damit Ihre gesundheitliche Versorgung auch weiterhin gut auf Ihre Bedürfnisse abgestimmt ist, fasst diese Übersicht die Inhalte unseres Gesprächs zusammen.
+wie besprochen fassen wir hier die wichtigsten Punkte zu Ihrer weiteren Versorgung zusammen.
 
-Sie werden bereits fachärztlich betreut. Die Betreuung erfolgt in der Fachrichtung Neurologie. Die Kontrollen finden halbjährlich statt.
+Sie werden bereits fachärztlich betreut (Neurologie). Die Kontrollen finden halbjährlich statt.
 
 Ihre Beschwerden sind unverändert.
 
-Sie erleben Einschränkungen bei Ihren Alltagsaktivitäten.
+Sie erleben Einschränkungen bei Alltagsaktivitäten.
 
-Im Gespräch waren Ihnen folgende Themen wichtig: Alltag, Beruf oder Belastbarkeit.
+Ihre Sorgen und Anliegen betreffen Alltag, Beruf oder Belastbarkeit.
 
 Wir haben über Behandlungsmöglichkeiten und gesundheitliche Risiken gesprochen.
 
-Bei einigen Punkten waren Sie noch unsicher oder hatten weiteren Erklärungsbedarf.
+Für Sie sind noch nicht alle besprochenen Inhalte klar.
 
 Sie möchten vor allem Ihre Selbstständigkeit erhalten oder wiedergewinnen.
 
-Folgende Maßnahmen und nächste Schritte haben wir besprochen:
+Zum weiteren Vorgehen haben wir Folgendes besprochen:
 
-Rehabilitation – Anfrage oder Verordnung gestellt. Wir empfehlen Ihnen diesen Schritt. Sie sind noch unentschlossen.
+Rehabilitation – Anfrage oder Verordnung gestellt. Wir empfehlen diesen Schritt. Sie sind noch unentschlossen.
 
-Gemeinsam haben wir besprochen: Notfallplan und Aspekte der Eigenverantwortung und Mitwirkung.
+Wir haben auch über den Notfallplan und Ihren eigenen Beitrag zur Behandlung gesprochen.
 
-Besprochene Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden. Falls eines dieser Warnzeichen auftritt, kontaktieren Sie Ihre Hausarztpraxis.",
+Bei einer deutlichen Verschlechterung der besprochenen Beschwerden wenden Sie sich bitte an unsere Praxis.",
   },
 }
 `);
@@ -840,8 +840,8 @@ Besprochene Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden
       }],
     }, "patientenbrief");
 
-    expect(output).toContain("Besprochene Warnzeichen: Atemnot.");
-    expect(output).toContain("Für diese Warnzeichen wurde kein konkretes Vorgehen festgelegt.");
+    expect(output).toContain("Bei Atemnot haben wir kein konkretes Vorgehen festgelegt.");
+    expect(output).not.toContain("Wir haben besprochen, worauf Sie");
     expect(output).not.toContain("Notruf");
     expect(output).not.toContain("Notaufnahme");
   });
@@ -892,10 +892,10 @@ Besprochene Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden
 
   it("verknüpft alle Patienten- und Mitbehandleroptionen grammatikalisch anschlussfähig", () => {
     const limitationPhrases: Record<string, string> = {
-      belastbarkeit: "Ihrer Belastbarkeit",
-      mobilitaet: "Ihrer Mobilität",
-      alltag: "Ihren Alltagsaktivitäten",
-      teilhabe: "Ihrer beruflichen oder sozialen Teilhabe",
+      belastbarkeit: "Belastbarkeit",
+      mobilitaet: "Mobilität",
+      alltag: "Alltagsaktivitäten",
+      teilhabe: "beruflicher oder sozialer Teilhabe",
     };
     const limitationValues = [...Object.keys(limitationPhrases), "sonstige"];
     for (const selection of allSelections(limitationValues)) {
@@ -942,7 +942,7 @@ Besprochene Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden
         if (goalPhrases[value]) expect(output).toContain(goalPhrases[value]!);
       }
       if (selection.includes("sonstiges")) {
-        expect(output).toContain("Außerdem ist Ihnen wichtig: sich im Alltag sicherer fühlen.");
+        expect(output).toContain("Ihr persönliches Ziel: sich im Alltag sicherer fühlen.");
       }
     }
 
@@ -1038,13 +1038,13 @@ Besprochene Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden
       }, "patientenbrief");
 
       if (selection.some((value) => value !== "sonstiges")) {
-        expect(output).toContain("Im Gespräch waren Ihnen folgende Themen wichtig:");
+        expect(output).toContain("Ihre Sorgen und Anliegen betreffen ");
       }
       for (const value of selection) {
         const phrase = concernMap[value]?.documentationText;
         if (phrase) expect(output).toContain(phrase);
       }
-      if (selection.includes("sonstiges")) expect(output).toContain("Außerdem: Unterstützung im Alltag.");
+      if (selection.includes("sonstiges")) expect(output).toContain("Ein weiteres Anliegen: Unterstützung im Alltag.");
       else expect(output).not.toContain("Unterstützung im Alltag");
     }
 
@@ -1066,7 +1066,7 @@ Besprochene Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden
       }, "patientenbrief");
 
       expect(output).toContain(understandingMap[value!]!.documentationText!);
-      if (value === "unsicher") expect(output).toContain("Noch offen ist: die weitere Erklärung");
+      if (value === "unsicher") expect(output).toContain("Offen geblieben ist: die weitere Erklärung");
       else expect(output).not.toContain("die weitere Erklärung");
     }
 
@@ -1078,14 +1078,14 @@ Besprochene Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden
       }, "patientenbrief");
 
       if (selection.some((value) => value !== "sonstiges")) {
-        expect(output).toContain("Gemeinsam haben wir besprochen:");
+        expect(output).toContain("Wir haben auch über ");
       }
       for (const value of selection) {
         const phrase = agreementMap[value]?.documentationText;
         if (phrase) expect(output).toContain(phrase);
       }
       if (selection.includes("sonstiges")) {
-        expect(output).toContain("Zusätzlich haben wir vereinbart: ein weiterer Gesprächstermin.");
+        expect(output).toContain("Individuell haben wir vereinbart: ein weiterer Gesprächstermin.");
       }
     }
 
@@ -1107,19 +1107,19 @@ Besprochene Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden
         if (phrase) expect(output).toContain(phrase);
       }
       if (selection.includes("sonstiges")) {
-        expect(output).toContain("Weiteres besprochenes Warnzeichen: plötzlich auftretende Beschwerden.");
+        expect(output).toContain("Weiteres Warnzeichen: plötzlich auftretende Beschwerden.");
       }
-      expect(output).toContain("Für diese Warnzeichen wurde kein konkretes Vorgehen festgelegt.");
+      expect(output).toContain(" haben wir kein konkretes Vorgehen festgelegt.");
     }
 
     const actionMap = safetyGroup.optionTexts!.action_if_warning!;
     const actionExamples: Record<string, string> = {
-      notruf_112: "wählen Sie den Notruf 112",
-      notaufnahme: "suchen Sie die Notaufnahme auf",
-      bereitschaft_116117: "kontaktieren Sie den Bereitschaftsdienst unter 116117",
-      hausarztpraxis: "kontaktieren Sie Ihre Hausarztpraxis",
-      individuell: "gilt das individuell vereinbarte Vorgehen: Rücksprache mit der Praxis",
-      kein_vorgehen: "wurde kein konkretes Vorgehen festgelegt",
+      notruf_112: "wählen Sie bitte den Notruf 112",
+      notaufnahme: "suchen Sie bitte die Notaufnahme auf",
+      bereitschaft_116117: "kontaktieren Sie bitte den Bereitschaftsdienst unter 116117",
+      hausarztpraxis: "wenden Sie sich bitte an unsere Praxis",
+      individuell: "gilt das mit Ihnen vereinbarte Vorgehen: Rücksprache mit der Praxis",
+      kein_vorgehen: "haben wir kein konkretes Vorgehen festgelegt",
     };
     for (const { value } of safetyBlock.additionalFields!.find(({ id }) => id === "action_if_warning")!.options!) {
       const output = projectAnswers("finding-review", {
@@ -1150,9 +1150,9 @@ Besprochene Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden
       const phrase = careGroup.optionTexts!.care_type![value]!.documentationText;
 
       if (phrase) expect(output).toContain(phrase);
-      if (value === "sonstiges") expect(output).toContain("Es besteht außerdem folgende Versorgung: ambulante Unterstützung.");
+      if (value === "sonstiges") expect(output).toContain("Sie haben bereits folgende Versorgung: ambulante Unterstützung.");
       else expect(output).not.toContain("ambulante Unterstützung");
-      if (value !== "facharzt") expect(output).not.toContain("Die Betreuung erfolgt in der Fachrichtung Neurologie.");
+      if (value !== "facharzt") expect(output).not.toContain("(Neurologie)");
     }
 
     const intervalField = careBlock.additionalFields!.find(({ id }) => id === "care_interval")!;
@@ -1168,7 +1168,7 @@ Besprochene Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden
       const phrase = careGroup.optionTexts!.care_interval![value]!.documentationText;
 
       if (phrase) expect(output).toContain(phrase);
-      if (value === "individuell") expect(output).toContain("Das Kontrollintervall lautet: nach dem Kontrolltermin.");
+      if (value === "individuell") expect(output).toContain("Konkret: nach dem Kontrolltermin.");
     }
 
     const specialtyField = careBlock.additionalFields!.find(({ id }) => id === "specialty")!;
@@ -1182,10 +1182,10 @@ Besprochene Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden
       }, "patientenbrief");
 
       if (value === "weitere") {
-        expect(output).toContain("Die Betreuung erfolgt in der Fachrichtung Schmerzmedizin.");
+        expect(output).toContain("Die Fachrichtung ist Schmerzmedizin.");
         expect(output).not.toContain("Weitere Fachrichtung.");
       } else {
-        expect(output).toContain(`Die Betreuung erfolgt in der Fachrichtung ${label}.`);
+        expect(output).toContain(`Sie werden bereits fachärztlich betreut (${label}).`);
       }
     }
   });
@@ -1195,12 +1195,12 @@ Besprochene Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden
       {
         templateKey: "finding-review",
         answers: { "patient-view": "unveraendert" },
-        greeting: "Liebe Patientin, lieber Patient,\n\nwir haben den Befund gemeinsam besprochen und eingeordnet",
+        greeting: "Liebe Patientin, lieber Patient,\n\nwie besprochen fassen wir hier die wichtigsten Punkte zu Ihrem Befund zusammen.",
       },
       {
         templateKey: "personal-care-plan",
         answers: { "patient-view": "unveraendert" },
-        greeting: "Liebe Patientin, lieber Patient,\n\nDamit Ihre gesundheitliche Versorgung auch weiterhin gut auf Ihre Bedürfnisse abgestimmt ist",
+        greeting: "Liebe Patientin, lieber Patient,\n\nwie besprochen fassen wir hier die wichtigsten Punkte zu Ihrer weiteren Versorgung zusammen.",
       },
     ];
 
@@ -1237,7 +1237,7 @@ Besprochene Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden
     const patientLetter = projectAnswers("finding-review", { measures }, "patientenbrief");
     const chartNote = projectAnswers("finding-review", { measures }, "krankenblatt");
 
-    expect(patientLetter).toContain("Fachärztliche Wiedervorstellung (Neurologie) – Termin vereinbart. Die Vorstellung ist zeitnah vorgesehen. Wir empfehlen Ihnen diesen Schritt. Sie haben zugestimmt. Hindernisse bei der Umsetzung: organisatorische Hürden und zeitliche Hürden. Sie sind an der Umsetzung beteiligt. Ihre Angehörigen oder Bezugspersonen sind ebenfalls an der Umsetzung beteiligt.");
+    expect(patientLetter).toContain("Fachärztliche Wiedervorstellung (Neurologie) – Termin vereinbart. Die Vorstellung ist zeitnah vorgesehen. Wir empfehlen diesen Schritt. Sie haben zugestimmt. Die Umsetzung erschweren organisatorische Hürden und zeitliche Engpässe. Sie sind an der Umsetzung beteiligt. Ihre Angehörigen oder Bezugspersonen sind ebenfalls beteiligt.");
     expect(patientLetter).toContain("Lebensstiländerung. Sie möchten mit dem Rauchen aufhören und mehr Bewegung in den Alltag bringen. Sie sind noch unsicher.");
     expect(patientLetter).toContain("Ernährungsberatung – Anfrage oder Verordnung gestellt.");
     expect(chartNote).toContain("Fachärztliche Wiedervorstellung: Termin vereinbart");
@@ -1267,10 +1267,10 @@ Besprochene Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden
     const expected = [
       "Laborkontrolle innerhalb von vier Wochen.",
       "Hausärztliche Kontrolle innerhalb von drei Monaten – Termin bereits vereinbart.",
-      "Fachärztliche Wiedervorstellung (Kardiologie) – Termin noch zu vereinbaren. Unsere Praxis wird den Termin vereinbaren. Unsere Praxis wird den Befund anfordern.",
-      "Laborkontrolle. Ihre behandelnde Facharztpraxis wird die Kontrolle durchführen.",
-      "Rehabilitation. Sie möchten sich noch Bedenkzeit nehmen. Sie werden sich selbst über weitere Möglichkeiten informieren. Sie wünschen weitere Beratung. Beim nächsten Gespräch klären wir Fragen zum Reha-Antrag.",
-      "Heilmittelbehandlung. Sie werden den Antrag stellen. Unsere Praxis wird bei der Antragstellung unterstützen.",
+      "Fachärztliche Wiedervorstellung (Kardiologie) – Termin noch zu vereinbaren. Unsere Praxis organisiert den Termin. Unsere Praxis fordert den Befund an.",
+      "Laborkontrolle. Die Kontrolle findet bei Ihrer behandelnden Facharztpraxis statt.",
+      "Rehabilitation. Sie möchten sich noch Bedenkzeit nehmen. Sie informieren sich selbst über weitere Möglichkeiten. Sie wünschen sich weitere Beratung. Beim nächsten Gespräch klären wir Fragen zum Reha-Antrag.",
+      "Heilmittelbehandlung. Sie stellen den Antrag selbst. Unsere Praxis unterstützt Sie bei der Antragstellung.",
       "Laborkontrolle.",
     ];
     for (const templateKey of ["finding-review", "personal-care-plan"]) {
@@ -1284,6 +1284,50 @@ Besprochene Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden
       .toBe(projectAnswers("finding-review", {}, "facharztbrief"));
   });
 
+  it("formuliert jede Aufgabe mit jeder ausdrücklich gewählten Stelle im Präsens", () => {
+    const sentences: Record<string, Record<string, string>> = {
+      task_appointment: {
+        patient: "Sie kümmern sich selbst um den Termin.",
+        angehoerige: "Eine Ihnen nahestehende Person organisiert den Termin.",
+        hausarztpraxis: "Unsere Praxis organisiert den Termin.",
+        facharzt: "Ihre behandelnde Facharztpraxis organisiert den Termin.",
+      },
+      task_findings: {
+        patient: "Sie fordern den Befund selbst an.",
+        angehoerige: "Eine Ihnen nahestehende Person fordert den Befund an.",
+        hausarztpraxis: "Unsere Praxis fordert den Befund an.",
+        facharzt: "Ihre behandelnde Facharztpraxis fordert den Befund an.",
+      },
+      task_application: {
+        patient: "Sie stellen den Antrag selbst.",
+        angehoerige: "Eine Ihnen nahestehende Person stellt den Antrag.",
+        hausarztpraxis: "Unsere Praxis stellt den Antrag.",
+        facharzt: "Ihre behandelnde Facharztpraxis stellt den Antrag.",
+      },
+      task_application_support: {
+        patient: "Sie unterstützen bei der Antragstellung.",
+        angehoerige: "Eine Ihnen nahestehende Person unterstützt Sie bei der Antragstellung.",
+        hausarztpraxis: "Unsere Praxis unterstützt Sie bei der Antragstellung.",
+        facharzt: "Ihre behandelnde Facharztpraxis unterstützt Sie bei der Antragstellung.",
+      },
+      task_information: {
+        patient: "Sie informieren sich selbst über weitere Möglichkeiten.",
+        angehoerige: "Eine Ihnen nahestehende Person informiert Sie über weitere Möglichkeiten.",
+        hausarztpraxis: "Unsere Praxis informiert Sie über weitere Möglichkeiten.",
+        facharzt: "Ihre behandelnde Facharztpraxis informiert Sie über weitere Möglichkeiten.",
+      },
+      task_specialist_check: { facharzt: "Die Kontrolle findet bei Ihrer behandelnden Facharztpraxis statt." },
+    };
+    const fields = FINDING_REVIEW_STANDARD_BLOCKS.find(({ key }) => key === "measures")!.input.additionalFields!;
+    for (const [taskId, byActor] of Object.entries(sentences)) {
+      expect(fields.find(({ id }) => id === taskId)!.options!.map(({ value }) => value)).toEqual(Object.keys(byActor));
+      for (const [actor, sentence] of Object.entries(byActor)) {
+        expect(measureItems([{ measure_type: "labor", [taskId]: actor }]))
+          .toEqual([{ type: "listItem", text: `Laborkontrolle. ${sentence}` }]);
+      }
+    }
+  });
+
   it("erzeugt Beispielbriefe als durchgehende Word-Liste", () => {
     const projection = projectStandardAnswers("finding-review", { measures: [
       { measure_type: "labor", patient_decision: "einverstanden", responsible_party: "patient", timeframe: "vier_wochen", diagnostic_status: "noch_nicht_veranlasst" },
@@ -1292,9 +1336,9 @@ Besprochene Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden
     expect(letterText(projection)).toMatchInlineSnapshot(`
 "Liebe Patientin, lieber Patient,
 
-wir haben den Befund gemeinsam besprochen und eingeordnet. Hier finden Sie die wichtigsten Inhalte unseres Gesprächs.
+wie besprochen fassen wir hier die wichtigsten Punkte zu Ihrem Befund zusammen.
 
-Folgende Maßnahmen und nächste Schritte haben wir besprochen:
+Zum weiteren Vorgehen haben wir Folgendes besprochen:
 
 Laborkontrolle innerhalb von vier Wochen – noch nicht veranlasst. Sie haben zugestimmt. Sie sind an der Umsetzung beteiligt.
 
@@ -1313,17 +1357,17 @@ Hausärztliche Kontrolle innerhalb von drei Monaten – Termin bereits vereinbar
     expect(letterText(projectStandardAnswers("finding-review", { measures: mixedMeasures }, "patientenbrief"))).toMatchInlineSnapshot(`
 "Liebe Patientin, lieber Patient,
 
-wir haben den Befund gemeinsam besprochen und eingeordnet. Hier finden Sie die wichtigsten Inhalte unseres Gesprächs.
+wie besprochen fassen wir hier die wichtigsten Punkte zu Ihrem Befund zusammen.
 
-Folgende Maßnahmen und nächste Schritte haben wir besprochen:
+Zum weiteren Vorgehen haben wir Folgendes besprochen:
 
-Laborkontrolle innerhalb von vier Wochen – noch nicht veranlasst. Wir empfehlen Ihnen diesen Schritt. Sie haben zugestimmt. Sie sind an der Umsetzung beteiligt.
+Laborkontrolle innerhalb von vier Wochen – noch nicht veranlasst. Wir empfehlen diesen Schritt. Sie haben zugestimmt. Sie sind an der Umsetzung beteiligt.
 
-Untersuchung oder Bildgebung innerhalb von sechs Monaten – Anforderung gestellt. Sie haben zugestimmt. Hindernisse bei der Umsetzung: organisatorische Hürden und zeitliche Hürden. Sie sind an der Umsetzung beteiligt. Die Hausarztpraxis ist ebenfalls an der Umsetzung beteiligt.
+Untersuchung oder Bildgebung innerhalb von sechs Monaten – Anforderung gestellt. Sie haben zugestimmt. Die Umsetzung erschweren organisatorische Hürden und zeitliche Engpässe. Sie sind an der Umsetzung beteiligt. Die Hausarztpraxis ist ebenfalls beteiligt.
 
-Rehabilitation – Anfrage oder Verordnung noch nicht gestellt. Sie haben zugestimmt. Sie sind an der Umsetzung beteiligt. Die Hausarztpraxis ist ebenfalls an der Umsetzung beteiligt.
+Rehabilitation – Anfrage oder Verordnung noch nicht gestellt. Sie haben zugestimmt. Sie sind an der Umsetzung beteiligt. Die Hausarztpraxis ist ebenfalls beteiligt.
 
-Medikamentöse Behandlung (Umstellung). Wir empfehlen Ihnen diesen Schritt. Sie haben abgelehnt. Besprochen haben wir Nutzen und Risiken und Alternativen. Außerdem haben wir erläutert: Eine Umstellung ist weiterhin möglich."
+Medikamentöse Behandlung (Umstellung). Wir empfehlen diesen Schritt. Sie haben abgelehnt. Besprochen haben wir Nutzen sowie Risiken und Alternativen. Außerdem haben wir erläutert: Eine Umstellung ist weiterhin möglich."
 `);
     expect(measureItems(mixedMeasures).map(({ type }) => type)).toEqual(["listItem", "listItem", "listItem", "listItem"]);
   });
@@ -1336,15 +1380,15 @@ Medikamentöse Behandlung (Umstellung). Wir empfehlen Ihnen diesen Schritt. Sie 
 }, "patientenbrief"))).toMatchInlineSnapshot(`
 "Liebe Patientin, lieber Patient,
 
-wir haben den Befund gemeinsam besprochen und eingeordnet. Hier finden Sie die wichtigsten Inhalte unseres Gesprächs.
+wie besprochen fassen wir hier die wichtigsten Punkte zu Ihrem Befund zusammen.
 
-Folgende Maßnahmen und nächste Schritte haben wir besprochen:
+Zum weiteren Vorgehen haben wir Folgendes besprochen:
 
-Fachärztliche Wiedervorstellung (Kardiologie) innerhalb von zwei Wochen – Termin vereinbart. Die Vorstellung ist zeitnah vorgesehen. Sie haben zugestimmt. Die Facharztpraxis oder der Leistungserbringer ist an der Umsetzung beteiligt.
+Fachärztliche Wiedervorstellung (Kardiologie) innerhalb von zwei Wochen – Termin vereinbart. Die Vorstellung ist zeitnah vorgesehen. Sie haben zugestimmt. Die Facharztpraxis oder der Leistungserbringer ist beteiligt.
 
 Fachärztliche Erstabklärung (Schmerzmedizin) innerhalb von vier Wochen – Praxis noch zu finden.
 
-Lebensstiländerung – Veränderung begonnen. Sie möchten mit dem Rauchen aufhören und mehr Bewegung in den Alltag bringen. Sie sind noch unsicher. Sie haben teilweise zugestimmt. Sie sind an der Umsetzung beteiligt. Ihre Angehörigen oder Bezugspersonen sind ebenfalls an der Umsetzung beteiligt."
+Lebensstiländerung – Veränderung begonnen. Sie möchten mit dem Rauchen aufhören und mehr Bewegung in den Alltag bringen. Sie sind noch unsicher. Sie haben teilweise zugestimmt. Sie sind an der Umsetzung beteiligt. Ihre Angehörigen oder Bezugspersonen sind ebenfalls beteiligt."
 `);
     expect(letterText(projectStandardAnswers("personal-care-plan", { measures: [
   { measure_type: "ernaehrungsberatung", service_status: "anfrage_gestellt", patient_decision: "bedenkzeit", responsible_party: "patient" },
@@ -1354,9 +1398,9 @@ Lebensstiländerung – Veränderung begonnen. Sie möchten mit dem Rauchen aufh
 }, "patientenbrief"))).toMatchInlineSnapshot(`
 "Liebe Patientin, lieber Patient,
 
-Damit Ihre gesundheitliche Versorgung auch weiterhin gut auf Ihre Bedürfnisse abgestimmt ist, fasst diese Übersicht die Inhalte unseres Gesprächs zusammen.
+wie besprochen fassen wir hier die wichtigsten Punkte zu Ihrer weiteren Versorgung zusammen.
 
-Folgende Maßnahmen und nächste Schritte haben wir besprochen:
+Zum weiteren Vorgehen haben wir Folgendes besprochen:
 
 Ernährungsberatung – Anfrage oder Verordnung gestellt. Sie möchten sich noch Bedenkzeit nehmen. Sie sind an der Umsetzung beteiligt.
 
@@ -1466,7 +1510,7 @@ Weitere Maßnahme innerhalb von vier Wochen. Dazu haben wir besprochen: Kontroll
         .toEqual([{ type: "listItem", text: `Laborkontrolle. ${sentence}` }]);
     }
     expect(measureItems([{ measure_type: "labor", recommended: "ja" }]))
-      .toEqual([{ type: "listItem", text: "Laborkontrolle. Wir empfehlen Ihnen diesen Schritt." }]);
+      .toEqual([{ type: "listItem", text: "Laborkontrolle. Wir empfehlen diesen Schritt." }]);
 
     const subjects: Record<string, string> = {
       angehoerige: "Ihre Angehörigen oder Bezugspersonen sind",
@@ -1477,26 +1521,26 @@ Weitere Maßnahme innerhalb von vier Wochen. Dazu haben wir besprochen: Kontroll
     for (const selection of allSelections(parties)) {
       const sentences = selection.map((party) => party === "patient"
         ? "Sie sind an der Umsetzung beteiligt."
-        : `${subjects[party]}${selection.includes("patient") ? " ebenfalls" : ""} an der Umsetzung beteiligt.`);
+        : `${subjects[party]}${selection.includes("patient") ? " ebenfalls" : ""} beteiligt.`);
       expect(measureItems([{ measure_type: "labor", responsible_party: [...selection].reverse().join(",") }]))
         .toEqual([{ type: "listItem", text: `Laborkontrolle. ${sentences.join(" ")}` }]);
     }
 
     const barrierLabels: Record<string, string> = {
       organisatorisch: "organisatorische Hürden",
-      zeitlich: "zeitliche Hürden",
-      finanziell: "Kosten",
-      sprachlich: "Verständigung",
+      zeitlich: "zeitliche Engpässe",
+      finanziell: "finanzielle Belastungen",
+      sprachlich: "Sprachbarrieren",
       persoenliche_bedenken: "persönliche Bedenken",
       sonstige_hindernisse: "sonstige Hindernisse",
     };
     for (const selection of allSelections(Object.keys(barrierLabels))) {
       expect(measureItems([{ measure_type: "labor", barriers: selection.join(",") }]))
-        .toEqual([{ type: "listItem", text: `Laborkontrolle. Hindernisse bei der Umsetzung: ${germanList(selection.map((value) => barrierLabels[value]!))}.` }]);
+        .toEqual([{ type: "listItem", text: `Laborkontrolle. Die Umsetzung erschweren ${germanList(selection.map((value) => barrierLabels[value]!))}.` }]);
     }
 
     const refusalLabels: Record<string, string> = {
-      nutzen_risiken: "Nutzen und Risiken",
+      nutzen_risiken: "Nutzen sowie Risiken",
       folgen_ablehnung: "mögliche Folgen der Ablehnung",
       alternativen: "Alternativen",
       alternatives_vorgehen: "ein alternatives Vorgehen, das wir vereinbart haben",
@@ -1558,6 +1602,213 @@ Weitere Maßnahme innerhalb von vier Wochen. Dazu haben wir besprochen: Kontroll
       { type: "listItem", text: "Rehasport. Sie möchten sich noch Bedenkzeit nehmen. Sie sind an der Umsetzung beteiligt." },
       { type: "listItem", text: "Hausärztliche Kontrolle. Sie haben zugestimmt. Sie sind an der Umsetzung beteiligt." },
       { type: "listItem", text: "Untersuchung oder Bildgebung. Sie haben zugestimmt." },
+    ]);
+  });
+
+  it("erzeugt einen kurzen Routinebrief ohne Sondervereinbarungen", () => {
+    const projection = projectStandardAnswers("finding-review", {
+      findings: [{ source_type: "labor", assessment: "unauffaellig" }],
+      "patient-view": "beschwerdefrei",
+      measures: [
+        { measure_type: "labor", timeframe: "vier_wochen" },
+        { measure_type: "hausarztkontrolle", timeframe: "drei_monate", diagnostic_status: "termin_vereinbart" },
+      ],
+    }, "patientenbrief");
+    expect(letterText(projection)).toMatchInlineSnapshot(`
+"Liebe Patientin, lieber Patient,
+
+wie besprochen fassen wir hier die wichtigsten Punkte zu Ihrem Befund zusammen.
+
+Wir haben Ihren Laborbefund eingeordnet. Das Ergebnis ist unauffällig.
+
+Aktuell sind Sie beschwerdefrei.
+
+Zum weiteren Vorgehen haben wir Folgendes besprochen:
+
+Laborkontrolle innerhalb von vier Wochen.
+
+Hausärztliche Kontrolle innerhalb von drei Monaten – Termin bereits vereinbart."
+`);
+    expect(measureItems([
+      { measure_type: "labor", timeframe: "vier_wochen" },
+      { measure_type: "hausarztkontrolle", timeframe: "drei_monate", diagnostic_status: "termin_vereinbart" },
+    ]).map(({ type }) => type)).toEqual(["listItem", "listItem"]);
+  });
+
+  it("erzeugt einen vollständigen Befundbrief mit Mehrfachauswahlen und besonderen Vereinbarungen", () => {
+    const projection = projectStandardAnswers("finding-review", {
+      findings: [
+        { source_type: "facharztbericht", specialty: "kardiologie", assessment: "bekannt_unveraendert" },
+        { source_type: "bildgebung", assessment: "weiterer_abklaerungsbedarf" },
+      ],
+      "patient-view": "zunehmend",
+      "functional-limitations": { __primary: "belastbarkeit, mobilitaet, alltag" },
+      "patient-concerns": { __primary: "befund, verlauf, alltag, sonstiges", concern_other: "Pflege der Mutter" },
+      counseling: "befundbedeutung, krankheitsbild, behandlungsmoeglichkeiten, folgen_ohne_behandlung",
+      understanding: { __primary: "unsicher", understanding_details: "Wie wirkt die neue Tablette?" },
+      "therapy-goals": { __primary: "beschwerden_lindern, alltag_bewaeltigen, verschlechterung_verhindern, sonstiges", goal_other: "wieder Treppen steigen" },
+      measures: [
+        { measure_type: "labor", timeframe: "vier_wochen", diagnostic_status: "anforderung_gestellt", recommended: "ja", patient_decision: "einverstanden" },
+        { measure_type: "facharzt_wiedervorstellung", specialty: "kardiologie", timeframe: "zwei_wochen", specialist_urgency: "zeitnah", task_appointment: "hausarztpraxis", task_findings: "hausarztpraxis", barriers: "organisatorisch, zeitlich" },
+        { measure_type: "medikament", medication_change: "umstellung", recommended: "ja", patient_decision: "abgelehnt", refusal_topics: "nutzen_risiken, folgen_ablehnung, alternativen", refusal_details: "Eine Umstellung ist weiterhin möglich." },
+        { measure_type: "lebensstil", lifestyle_goals: "rauchstopp, bewegung", readiness: "unsicher", lifestyle_status: "umsetzung_begonnen", responsible_party: "patient, angehoerige" },
+        { measure_type: "rehabilitation", patient_decision: "bedenkzeit", task_information: "patient", further_counseling: "ja", individual_agreement: "Beim nächsten Termin besprechen wir den Reha-Antrag." },
+      ],
+      "safety-net": [
+        { warning_symptom: "atemnot, brustschmerz, sonstiges", warning_other: "plötzliche Lähmung", action_if_warning: "notruf_112" },
+        { warning_symptom: "verschlechterung", action_if_warning: "hausarztpraxis" },
+      ],
+    }, "patientenbrief");
+    expect(letterText(projection)).toMatchInlineSnapshot(`
+"Liebe Patientin, lieber Patient,
+
+wie besprochen fassen wir hier die wichtigsten Punkte zu Ihrem Befund zusammen.
+
+Wir haben Ihren Facharztbericht (Kardiologie) eingeordnet. Die bekannte Erkrankung ist unverändert.
+
+Wir haben Ihren Bildgebungsbefund eingeordnet. Das Ergebnis muss weiter abgeklärt werden.
+
+Ihre Beschwerden haben zugenommen.
+
+Sie erleben Einschränkungen bei Belastbarkeit, Mobilität und Alltagsaktivitäten.
+
+Ihre Sorgen und Anliegen betreffen Befund oder Diagnose, Verlauf oder Prognose und Alltag, Beruf oder Belastbarkeit. Ein weiteres Anliegen: Pflege der Mutter.
+
+Wir haben über die Bedeutung Ihres Befundes, Ihr Krankheitsbild, Behandlungsmöglichkeiten und mögliche Folgen ohne Behandlung gesprochen.
+
+Für Sie sind noch nicht alle besprochenen Inhalte klar. Offen geblieben ist: Wie wirkt die neue Tablette?
+
+Sie möchten vor allem Ihre Beschwerden lindern, Ihren Alltag besser bewältigen und einer Verschlechterung vorbeugen. Ihr persönliches Ziel: wieder Treppen steigen.
+
+Zum weiteren Vorgehen haben wir Folgendes besprochen:
+
+Laborkontrolle innerhalb von vier Wochen – Anforderung gestellt. Wir empfehlen diesen Schritt. Sie haben zugestimmt.
+
+Fachärztliche Wiedervorstellung (Kardiologie) innerhalb von zwei Wochen – Termin noch zu vereinbaren. Die Vorstellung ist zeitnah vorgesehen. Die Umsetzung erschweren organisatorische Hürden und zeitliche Engpässe. Unsere Praxis organisiert den Termin. Unsere Praxis fordert den Befund an.
+
+Medikamentöse Behandlung (Umstellung). Wir empfehlen diesen Schritt. Sie haben abgelehnt. Besprochen haben wir Nutzen sowie Risiken, mögliche Folgen der Ablehnung und Alternativen. Außerdem haben wir erläutert: Eine Umstellung ist weiterhin möglich.
+
+Lebensstiländerung – Veränderung begonnen. Sie möchten mit dem Rauchen aufhören und mehr Bewegung in den Alltag bringen. Sie sind noch unsicher. Sie sind an der Umsetzung beteiligt. Ihre Angehörigen oder Bezugspersonen sind ebenfalls beteiligt.
+
+Rehabilitation. Sie möchten sich noch Bedenkzeit nehmen. Sie informieren sich selbst über weitere Möglichkeiten. Sie wünschen sich weitere Beratung. Beim nächsten Termin besprechen wir den Reha-Antrag.
+
+Weiteres Warnzeichen: plötzliche Lähmung. Bei Atemnot, Brustschmerz und einem weiteren Warnzeichen wählen Sie bitte den Notruf 112.
+
+Bei einer deutlichen Verschlechterung der besprochenen Beschwerden wenden Sie sich bitte an unsere Praxis."
+`);
+  });
+
+  it("erzeugt einen vollständigen Versorgungsplanbrief mit mehreren bestehenden Versorgungen", () => {
+    const projection = projectStandardAnswers("personal-care-plan", {
+      "care-situation": [
+        { care_type: "facharzt", specialty: "neurologie", care_interval: "halbjaehrlich" },
+        { care_type: "heilmittel", care_interval: "individuell", care_interval_other: "alle sechs Wochen" },
+        { care_type: "pflege" },
+      ],
+      "patient-view": "unveraendert",
+      "functional-limitations": { __primary: "alltag, teilhabe, sonstige", functional_limitation_other: "Treppensteigen" },
+      "patient-concerns": { __primary: "versorgung, unterstuetzung" },
+      counseling: "behandlungsmoeglichkeiten, gesundheitliche_risiken",
+      understanding: { __primary: "verstanden" },
+      "therapy-goals": { __primary: "selbststaendigkeit" },
+      measures: [
+        { measure_type: "rehabilitation", service_status: "anfrage_gestellt", patient_decision: "unentschlossen", task_application_support: "hausarztpraxis" },
+        { measure_type: "hilfsmittel", service_status: "noch_nicht_angefragt", task_application: "patient", task_application_support: "hausarztpraxis" },
+        { measure_type: "plan_aktualisierung", timeframe: "sechs_monate" },
+      ],
+      "plan-agreements": { __primary: "warnsymptome, notfallplan, mitwirkung, sonstiges", agreement_other: "ein Gespräch mit der Tochter", agreement_responsible_party: "patient, hausarztpraxis" },
+      "safety-net": [{ warning_symptom: "neurologische_symptome, bewusstseinsstoerung", action_if_warning: "notaufnahme" }],
+    }, "patientenbrief");
+    expect(letterText(projection)).toMatchInlineSnapshot(`
+"Liebe Patientin, lieber Patient,
+
+wie besprochen fassen wir hier die wichtigsten Punkte zu Ihrer weiteren Versorgung zusammen.
+
+Sie werden bereits fachärztlich betreut (Neurologie). Die Kontrollen finden halbjährlich statt.
+
+Sie erhalten bereits Heilmittelversorgung. Das Kontrollintervall ist individuell vereinbart. Konkret: alle sechs Wochen.
+
+Sie erhalten bereits Pflege oder Unterstützung im Alltag.
+
+Ihre Beschwerden sind unverändert.
+
+Sie erleben Einschränkungen bei Alltagsaktivitäten und beruflicher oder sozialer Teilhabe. Eine weitere Einschränkung betrifft: Treppensteigen.
+
+Ihre Sorgen und Anliegen betreffen Versorgung oder Organisation und Unterstützung durch Angehörige.
+
+Wir haben über Behandlungsmöglichkeiten und gesundheitliche Risiken gesprochen.
+
+Sie haben ausdrücklich bestätigt, die besprochenen Inhalte verstanden zu haben.
+
+Sie möchten vor allem Ihre Selbstständigkeit erhalten oder wiedergewinnen.
+
+Zum weiteren Vorgehen haben wir Folgendes besprochen:
+
+Rehabilitation – Anfrage oder Verordnung gestellt. Sie sind noch unentschlossen. Unsere Praxis unterstützt Sie bei der Antragstellung.
+
+Hilfsmittelversorgung – Anfrage oder Verordnung noch nicht gestellt. Sie stellen den Antrag selbst. Unsere Praxis unterstützt Sie bei der Antragstellung.
+
+Aktualisierung des Versorgungsplans innerhalb von sechs Monaten.
+
+Wir haben auch über Warnzeichen, den Notfallplan und Ihren eigenen Beitrag zur Behandlung gesprochen. Individuell haben wir vereinbart: ein Gespräch mit der Tochter. Sie sind an der Umsetzung beteiligt. Die Hausarztpraxis ist ebenfalls beteiligt.
+
+Bei neuen neurologischen Symptomen und Bewusstseinsstörung suchen Sie bitte die Notaufnahme auf."
+`);
+  });
+
+  it("formuliert Einzelauswahlen, freie Ergänzungen und unvollständige Bausteine ohne Leerstellen", () => {
+    const body = (templateKey: string, input: Parameters<typeof projectStandardAnswers>[1]) =>
+      projectAnswers(templateKey, input, "patientenbrief").split("\n\n").slice(2);
+    expect(body("personal-care-plan", { "plan-agreements": { __primary: "sonstiges", agreement_other: "ein weiterer Termin" } }))
+      .toEqual(["Individuell haben wir vereinbart: ein weiterer Termin."]);
+    expect(projectAnswers("personal-care-plan", { "plan-agreements": { __primary: "sonstiges" } }, "patientenbrief")).toBe("");
+    expect(body("personal-care-plan", { "plan-agreements": { __primary: "notfallplan", agreement_responsible_party: "hausarztpraxis" } }))
+      .toEqual(["Wir haben auch über den Notfallplan gesprochen. Die Hausarztpraxis ist beteiligt."]);
+    expect(body("finding-review", { "functional-limitations": { __primary: "sonstige", functional_limitation_other: "Treppensteigen" } }))
+      .toEqual(["Eine weitere Einschränkung betrifft: Treppensteigen."]);
+    expect(body("finding-review", { "patient-concerns": { __primary: "sonstiges", concern_other: "Pflege der Mutter" } }))
+      .toEqual(["Ein weiteres Anliegen: Pflege der Mutter."]);
+    expect(body("finding-review", { "therapy-goals": { __primary: "sonstiges", goal_other: "wieder reisen" } }))
+      .toEqual(["Ihr persönliches Ziel: wieder reisen."]);
+    expect(body("finding-review", { "therapy-goals": { __primary: "erkrankung_kontrollieren" } }))
+      .toEqual(["Sie möchten vor allem Ihre Erkrankung besser kontrollieren."]);
+    expect(body("finding-review", { understanding: { __primary: "unsicher" } }))
+      .toEqual(["Für Sie sind noch nicht alle besprochenen Inhalte klar."]);
+    expect(body("finding-review", { understanding: { __primary: "nicht_beurteilbar" } }))
+      .toEqual(["Ob alle besprochenen Inhalte verständlich waren, konnten wir im Gespräch nicht abschließend klären."]);
+    expect(body("finding-review", { findings: [{ source_type: "facharztbericht" }] }))
+      .toEqual(["Wir haben Ihren Facharztbericht eingeordnet."]);
+    expect(body("finding-review", { findings: [{ source_type: "krankenhausbericht", specialty: "weitere", specialty_other: "Schmerzmedizin", assessment: "neue_diagnose" }] }))
+      .toEqual(["Wir haben Ihren Krankenhausbericht eingeordnet. Die Fachrichtung ist Schmerzmedizin. Es handelt sich um eine neue Diagnose."]);
+    expect(body("personal-care-plan", { "care-situation": [
+      { care_type: "facharzt", specialty: "weitere", specialty_other: "Schmerzmedizin" },
+      { care_type: "sonstiges", care_type_other: "ambulanter Pflegedienst" },
+      { care_type: "hausarzt" },
+    ] })).toEqual([
+      "Sie werden bereits fachärztlich betreut. Die Fachrichtung ist Schmerzmedizin.",
+      "Sie haben bereits folgende Versorgung: ambulanter Pflegedienst.",
+      "Sie werden bereits hausärztlich betreut.",
+    ]);
+    expect(measureItems([{ measure_type: "diga" }])).toEqual([{ type: "listItem", text: "Digitales Gesundheitsangebot (DiGA)." }]);
+    expect(measureItems([{ measure_type: "sonstiges", other_measure: "Kontrolle beim Zahnarzt", barriers: "finanziell, sprachlich, persoenliche_bedenken, sonstige_hindernisse" }]))
+      .toEqual([{ type: "listItem", text: "Weitere Maßnahme. Die Umsetzung erschweren finanzielle Belastungen, Sprachbarrieren, persönliche Bedenken und sonstige Hindernisse. Dazu haben wir besprochen: Kontrolle beim Zahnarzt" }]);
+    expect(body("finding-review", { "safety-net": [
+      { warning_symptom: "bewusstseinsstoerung, neue_starke_beschwerden", action_if_warning: "individuell", action_other: "Rufen Sie unsere Praxis unter der bekannten Nummer an" },
+      { warning_symptom: "atemnot", action_if_warning: "bereitschaft_116117" },
+      { warning_symptom: "sonstiges", warning_other: "plötzliche Lähmung" },
+    ] })).toEqual([
+      "Bei Bewusstseinsstörung und neuen starken Beschwerden gilt das mit Ihnen vereinbarte Vorgehen: Rufen Sie unsere Praxis unter der bekannten Nummer an.",
+      "Bei Atemnot kontaktieren Sie bitte den Bereitschaftsdienst unter 116117.",
+      "Wir haben besprochen, worauf Sie bei einem weiteren Warnzeichen achten sollten. Weiteres Warnzeichen: plötzliche Lähmung.",
+    ]);
+    expect(body("finding-review", { "safety-net": [
+      { warning_symptom: "verschlechterung", action_if_warning: "hausarztpraxis" },
+      { warning_symptom: "atemnot, brustschmerz, fieber_infektzeichen" },
+      { warning_symptom: "neurologische_symptome, sonstiges", warning_other: "plötzliche Lähmung", action_if_warning: "notruf_112" },
+    ] })).toEqual([
+      "Bei einer deutlichen Verschlechterung der besprochenen Beschwerden wenden Sie sich bitte an unsere Praxis.",
+      "Wir haben besprochen, worauf Sie bei Atemnot, Brustschmerz und Fieber oder relevanten Infektzeichen achten sollten.",
+      "Weiteres Warnzeichen: plötzliche Lähmung. Bei neuen neurologischen Symptomen und einem weiteren Warnzeichen wählen Sie bitte den Notruf 112.",
     ]);
   });
 });
