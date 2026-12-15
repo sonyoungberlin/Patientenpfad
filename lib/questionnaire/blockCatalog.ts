@@ -82,6 +82,7 @@ export type RepeatableDocumentationSegment =
 export type RepeatableGroupFieldDef = {
   key: string;
   label: string;
+  disclosureLabel?: string;
   type: "text" | "date" | "time" | "month" | "number" | "select" | "yes_no" | "textarea" | "checkbox" | "multi_select";
   required: boolean;
   /** Maximale Länge für nutzereditierbare Freitext-Unterfelder. */

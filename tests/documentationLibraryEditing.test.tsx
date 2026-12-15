@@ -705,6 +705,57 @@ describe("Dokumentationsbibliothek Inline-Bearbeitung", () => {
     await act(async () => root.unmount());
   });
 
+  it("speichert und lädt Aufklappbereiche und unabhängige Ausgabegruppierung", async () => {
+    const originalFetch = global.fetch;
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+    global.fetch = fetchMock as jest.Mock;
+    const definition = buildPracticeDocumentationBlockDefinition({
+      title: "Aufgaben", blockType: "repeatable",
+      additionalFields: [
+        { id: "task", label: "Aufgabe", type: "text" },
+        { id: "team", label: "Team", type: "select", options: [{ value: "red", label: "Rot" }] },
+      ],
+      outputVariants: { patientenbrief: { repeatableGroups: { __primary: { inheritInstanceTexts: true } } } },
+    });
+    const container = createContainer();
+    const root = createRoot(container);
+    const openEditor = async (value: typeof definition) => {
+      await act(async () => root.render(<DocumentationLibraryClient initialBlocks={[{
+        id: value.block.id, title: value.block.label, definition: value, isActive: true,
+      }]} />));
+      await clickEdit(container, "Bearbeiten");
+      return Array.from(container.querySelectorAll<HTMLFieldSetElement>('[data-output-variant="patientenbrief"] fieldset'))
+        .find((element) => element.firstElementChild?.textContent === "Gruppieren nach Auswahlfeldern")!;
+    };
+    try {
+      const grouping = await openEditor(definition);
+      const disclosureInputs = () => Array.from(container.querySelectorAll<HTMLLabelElement>("label"))
+        .filter((label) => label.textContent?.startsWith("Aufklappbarer Bereich"))
+        .map((label) => label.querySelector("input")!);
+      await act(async () => {
+        const control = disclosureInputs()[1];
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(control, "Weitere Angaben");
+        control.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(grouping.textContent).not.toContain("Aufgabe");
+      expect(grouping.textContent).toContain("Team");
+      await act(async () => grouping.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+      await act(async () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Speichern")?.click());
+      const saved = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(saved.outputVariants.patientenbrief.repeatableGroups.__primary.groupByFieldKeys).toEqual(["team"]);
+      expect(saved.additionalFields[1].disclosureLabel).toBe("Weitere Angaben");
+      const reopened = await openEditor(parsePracticeDocumentationBlockDefinition(buildPracticeDocumentationBlockDefinition(saved)));
+      expect(disclosureInputs()[1].value).toBe("Weitere Angaben");
+      expect(reopened.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true);
+      await act(async () => reopened.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+      await act(async () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Speichern")?.click());
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body).outputVariants.patientenbrief.repeatableGroups.__primary.groupByFieldKeys).toBeUndefined();
+    } finally {
+      global.fetch = originalFetch;
+      await act(async () => root.unmount());
+    }
+  });
+
   it("speichert funktionelle Einschränkungen mit none, Fließtextliste und leerem Feldtext über den Editor-PATCH", async () => {
     const originalFetch = global.fetch;
     const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });

@@ -43,6 +43,7 @@ import {
   replaceFindingReviewStandard,
 } from "@/lib/practice/installFindingReviewStandard";
 import { buildPracticeOutputProjection } from "@/lib/questionnaire/practiceOutputProjection";
+import { buildStructuredAppXml } from "@/lib/questionnaire/appTextXml";
 import {
   POST as installFindingReviewStandardRoute,
   PUT as replaceFindingReviewStandardRoute,
@@ -77,11 +78,11 @@ function buildStandardBlocks() {
   });
 }
 
-function projectAnswers(
+function projectStandardAnswers(
   templateKey: string,
   input: Record<string, string | unknown[] | Record<string, string>>,
   variant: typeof outputVariants[number],
-): string {
+) {
   const template = FINDING_REVIEW_STANDARD_TEMPLATES.find(({ key }) => key === templateKey);
   if (!template) throw new Error(`Missing standard template ${templateKey}`);
   const blockKeys = template.sections.flat();
@@ -114,12 +115,35 @@ function projectAnswers(
       answers[question.id] = value;
     }
   }
-  const projection = buildPracticeOutputProjection({ answers, frozenBlocks, outputVariantId: variant });
+  return buildPracticeOutputProjection({ answers, frozenBlocks, outputVariantId: variant });
+}
+
+function letterText(projection: ReturnType<typeof buildPracticeOutputProjection>): string {
   return projection.semanticDocument.sections
     .flatMap((section) => section.items)
     .filter((item) => item.type !== "heading")
     .map((item) => item.text)
     .join("\n\n");
+}
+
+function projectAnswers(
+  templateKey: string,
+  input: Parameters<typeof projectStandardAnswers>[1],
+  variant: typeof outputVariants[number],
+): string {
+  return letterText(projectStandardAnswers(templateKey, input, variant));
+}
+
+const measureIntroduction = "Folgende Maßnahmen und nächste Schritte haben wir besprochen:";
+
+function measureItems(measures: Array<Record<string, string>>, templateKey = "finding-review") {
+  const items = projectStandardAnswers(templateKey, { measures }, "patientenbrief").semanticDocument.sections
+    .flatMap(({ items: sectionItems }) => sectionItems);
+  return items.slice(items.findIndex(({ text }) => text === measureIntroduction) + 1);
+}
+
+function germanList(items: readonly string[]): string {
+  return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} und ${items.at(-1)}`;
 }
 
 function allSelections(values: readonly string[]): string[][] {
@@ -476,16 +500,25 @@ describe("praxisübergreifendes Standardpaket für interne Dokumentation", () =>
       },
     };
     const templatesState = [...managedTemplates, healthTemplate];
-    const blocksState = new Map(sharedEntries.map(({ key, input }) => {
+    const sharedRepeatable = buildPracticeDocumentationBlockDefinition({
+      title: sharedEntries[0]!.input.title,
+      blockType: "repeatable",
+      additionalFields: [
+        { id: "task", label: "Aufgabe", type: "text" },
+        { id: "team", label: "Team", type: "select", disclosureLabel: "Weitere Angaben", options: [{ value: "red", label: "Rot" }] },
+      ],
+      outputVariants: { patientenbrief: { repeatableGroups: { __primary: { groupByFieldKeys: ["team"] } } } },
+    });
+    const blocksState = new Map(sharedEntries.map(({ key, input }, index) => {
       const id = getFindingReviewStandardBlockId(practiceId, key);
       const questionId = `legacy_question_${key}`;
       return [id, {
         id,
         practice_id: practiceId,
         title: input.title,
-        block_type: input.blockType,
+        block_type: index === 0 ? "repeatable" : input.blockType,
         is_active: true,
-        definition: {
+        definition: index === 0 ? { ...sharedRepeatable, block: { ...sharedRepeatable.block, id } } : {
           schemaVersion: 1,
           visibleType: input.blockType,
           block: { id, label: input.title, displayOrder: 0, questionIds: [questionId] },
@@ -539,6 +572,8 @@ describe("praxisübergreifendes Standardpaket für interne Dokumentation", () =>
     expect(txBlock.update).not.toHaveBeenCalled();
 
     const expectedSharedIds = sharedEntries.map(({ key }) => getFindingReviewStandardBlockId(practiceId, key));
+    const oldFrozen = resolvePracticeDocumentationBlocks([{ definition: blocksState.get(expectedSharedIds[0]!)!.definition }]);
+    const oldFrozenBefore = structuredClone(oldFrozen);
     const detached = await detachSharedPracticeDocumentationBlocks(practiceId, healthTemplate.id, expectedSharedIds);
     expect(detached).toMatchObject({ status: "detached", blocks: expect.arrayContaining([
       expect.objectContaining({ sourceId: expectedSharedIds[0], copyTitle: expect.stringContaining("Kopie von") }),
@@ -549,6 +584,13 @@ describe("praxisübergreifendes Standardpaket für interne Dokumentation", () =>
     const healthPlacements = parsePracticeDocumentationTemplateConfiguration(healthTemplate.block_layout).blockLayout;
     expect(healthPlacements.map(({ blockId }) => blockId)).not.toEqual(expectedSharedIds);
     expect(healthPlacements.every(({ blockId }) => !expectedSharedIds.includes(blockId))).toBe(true);
+    const [copyFrozen] = resolvePracticeDocumentationBlocks([{ definition: blocksState.get(healthPlacements[0]!.blockId)!.definition }]);
+    const [copyQuestion] = copyFrozen!.questions;
+    const copyTeam = copyQuestion!.groupSchema!.find(({ label }) => label === "Team")!;
+    expect(copyTeam).toMatchObject({ disclosureLabel: "Weitere Angaben" });
+    expect(copyTeam.key).not.toBe("team");
+    expect(copyFrozen!.documentationOutputVariants!.patientenbrief!.repeatableGroups![copyQuestion!.id]!.groupByFieldKeys).toEqual([copyTeam.key]);
+    expect(oldFrozen).toEqual(oldFrozenBefore);
 
     const findingTemplate = templatesState.find(({ name }) => name === FINDING_REVIEW_STANDARD_TEMPLATES[0]!.name)!;
     const findingPlacements = parsePracticeDocumentationTemplateConfiguration(findingTemplate.block_layout).blockLayout;
@@ -715,13 +757,13 @@ Sie haben ausdrücklich bestätigt, die besprochenen Inhalte verstanden zu haben
 
 Sie möchten vor allem Ihre Selbstständigkeit erhalten oder wiedergewinnen.
 
-Über die folgenden Schritte haben wir gesprochen:
+Folgende Maßnahmen und nächste Schritte haben wir besprochen:
 
-Eine Laborkontrolle wurde als nächster Schritt besprochen. Wir empfehlen Ihnen diesen Schritt. Sie stimmen diesem Vorschlag zu. Die Anforderung wurde gestellt. An der Umsetzung beteiligt: die Hausarztpraxis. Der nächste Schritt ist innerhalb von vier Wochen vorgesehen.
+Laborkontrolle innerhalb von vier Wochen – Anforderung gestellt. Wir empfehlen Ihnen diesen Schritt. Sie haben zugestimmt. Die Hausarztpraxis ist an der Umsetzung beteiligt.
 
-Eine medikamentöse Behandlung wurde besprochen. Dabei ging es um eine Umstellung. Wir empfehlen Ihnen diesen Schritt. Sie haben diesen Vorschlag abgelehnt. Nutzen und Risiken wurden besprochen. Mögliche Folgen der Ablehnung wurden besprochen. Alternativen wurden besprochen. Außerdem haben wir erläutert: Eine Umstellung ist nach erneuter Rücksprache weiterhin möglich.
+Medikamentöse Behandlung (Umstellung). Wir empfehlen Ihnen diesen Schritt. Sie haben abgelehnt. Besprochen haben wir Nutzen und Risiken, mögliche Folgen der Ablehnung und Alternativen. Außerdem haben wir erläutert: Eine Umstellung ist nach erneuter Rücksprache weiterhin möglich.
 
-Eine fachärztliche Wiedervorstellung wurde vereinbart. Die weitere fachärztliche Betreuung ist in der Fachrichtung Kardiologie vorgesehen. Die Vorstellung ist zeitnah vorgesehen.
+Fachärztliche Wiedervorstellung (Kardiologie) – Termin vereinbart. Die Vorstellung ist zeitnah vorgesehen.
 
 Besprochene Warnzeichen: Atemnot und Brustschmerz. Falls eines dieser Warnzeichen auftritt, wählen Sie den Notruf 112.",
   },
@@ -770,9 +812,9 @@ Bei einigen Punkten waren Sie noch unsicher oder hatten weiteren Erklärungsbeda
 
 Sie möchten vor allem Ihre Selbstständigkeit erhalten oder wiedergewinnen.
 
-Über die folgenden Schritte haben wir gesprochen:
+Folgende Maßnahmen und nächste Schritte haben wir besprochen:
 
-Eine Rehabilitation wurde besprochen. Wir empfehlen Ihnen diesen Schritt. Sie sind noch unentschlossen. Eine Anfrage oder Verordnung wurde gestellt.
+Rehabilitation – Anfrage oder Verordnung gestellt. Wir empfehlen Ihnen diesen Schritt. Sie sind noch unentschlossen.
 
 Gemeinsam haben wir besprochen: Notfallplan und Aspekte der Eigenverantwortung und Mitwirkung.
 
@@ -903,85 +945,6 @@ Besprochene Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden
         expect(output).toContain("Außerdem ist Ihnen wichtig: sich im Alltag sicherer fühlen.");
       }
     }
-
-    const measuresBlock = FINDING_REVIEW_STANDARD_BLOCKS.find(({ key }) => key === "measures")!.input;
-    const measureOptions = measuresBlock.additionalFields!.find(({ id }) => id === "measure_type")!.options!;
-    const measureOutputMap = measuresBlock.outputVariants!.patientenbrief!.repeatableGroups!.__primary!.optionTexts!.measure_type!;
-    for (const { value } of measureOptions) {
-      const output = projectAnswers("finding-review", {
-        measures: [{ measure_type: value, specialty: "neurologie", medication_change: "umstellung" }],
-      }, "patientenbrief");
-      const expected = measureOutputMap[value]?.documentationText;
-
-      expect(expected).toBeTruthy();
-      expect(output).toContain(expected!);
-    }
-
-    const medicationOptions = measuresBlock.additionalFields!.find(({ id }) => id === "medication_change")!.options!;
-    const medicationOutputMap = measuresBlock.outputVariants!.patientenbrief!.repeatableGroups!.__primary!.optionTexts!.medication_change!;
-    for (const { value } of medicationOptions) {
-      const output = projectAnswers("finding-review", {
-        measures: [{ measure_type: "medikament", medication_change: value }],
-      }, "patientenbrief");
-
-      expect(output).toContain("Eine medikamentöse Behandlung wurde besprochen.");
-      expect(output).toContain(medicationOutputMap[value]!.documentationText!);
-      expect(output).not.toMatch(/Eine medikamentöse Behandlung wurde besprochen\. Eine .* wurde besprochen\./);
-    }
-
-    const measureGroup = measuresBlock.outputVariants!.patientenbrief!.repeatableGroups!.__primary!;
-    const measureFieldParents: Record<string, string> = {
-      specialty: "facharzt_wiedervorstellung_vereinbart",
-      specialist_urgency: "facharzt_wiedervorstellung_vereinbart",
-      patient_decision: "labor",
-      medication_change: "medikament",
-      lifestyle_goals: "lebensstil",
-      readiness: "lebensstil",
-      barriers: "labor",
-      diagnostic_status: "labor",
-      medication_status: "medikament",
-      service_status: "rehabilitation",
-      lifestyle_status: "lebensstil",
-      responsible_party: "labor",
-      timeframe: "labor",
-      refusal_topics: "medikament",
-    };
-    for (const [fieldId, measureType] of Object.entries(measureFieldParents)) {
-      const field = measuresBlock.additionalFields!.find(({ id }) => id === fieldId)!;
-      const values = field.options!.map(({ value }) => value);
-      const selections = field.type === "multi_select" ? allSelections(values) : values.map((value) => [value]);
-      const outputMap = measureGroup.optionTexts?.[fieldId] ?? {};
-
-      for (const selection of selections) {
-        const measureAnswers: Record<string, string> = {
-          measure_type: measureType,
-          specialty: "neurologie",
-          patient_decision: "einverstanden",
-          individual_timeframe: "innerhalb von sechs Wochen",
-        };
-        measureAnswers[fieldId] = selection.join(",");
-        if (fieldId === "refusal_topics") measureAnswers.patient_decision = "abgelehnt";
-        if (fieldId === "specialty" && selection.includes("weitere")) measureAnswers.specialty_other = "Schmerzmedizin";
-
-        const output = projectAnswers("finding-review", { measures: [measureAnswers] }, "patientenbrief");
-        for (const value of selection) {
-          const phrase = outputMap[value]?.documentationText;
-          if (phrase) expect(output).toContain(phrase);
-        }
-        if (fieldId === "specialty" && selection.includes("weitere")) {
-          expect(output).toContain("Die weitere fachärztliche Betreuung ist in der Fachrichtung Schmerzmedizin vorgesehen.");
-          expect(output).not.toContain("Weitere Fachrichtung.");
-        }
-        if (fieldId === "timeframe" && selection.includes("individuell")) {
-          expect(output).toContain("Der Zeitraum für den nächsten Schritt ist innerhalb von sechs Wochen.");
-        }
-      }
-    }
-
-    const recommendedOutput = projectAnswers("finding-review", {
-      measures: [{ measure_type: "labor", recommended: "ja" }],
-    }, "patientenbrief");
-    expect(recommendedOutput).toContain("Wir empfehlen Ihnen diesen Schritt.");
 
     const coProviderBlock = FINDING_REVIEW_STANDARD_BLOCKS.find(({ key }) => key === "co-provider")!.input;
     const coProviderGroup = coProviderBlock.outputVariants!.facharztbrief!.repeatableGroups!.__primary!;
@@ -1274,13 +1237,9 @@ Besprochene Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden
     const patientLetter = projectAnswers("finding-review", { measures }, "patientenbrief");
     const chartNote = projectAnswers("finding-review", { measures }, "krankenblatt");
 
-    expect(patientLetter).toContain("Eine fachärztliche Wiedervorstellung wurde vereinbart.");
-    expect(patientLetter).toContain("Die Vorstellung ist zeitnah vorgesehen.");
-    expect(patientLetter).toContain("Sie möchten mit dem Rauchen aufhören und mehr Bewegung in den Alltag bringen.");
-    expect(patientLetter).toContain("Sie sind noch unsicher.");
-    expect(patientLetter).toContain("Eine Ernährungsberatung wurde besprochen.");
-    expect(patientLetter).toContain("Bei der Umsetzung sehen Sie folgende Hindernisse: organisatorische Hürden und zeitliche Hürden.");
-    expect(patientLetter).toContain("An der Umsetzung beteiligt: Sie und Ihre Angehörigen oder Bezugspersonen.");
+    expect(patientLetter).toContain("Fachärztliche Wiedervorstellung (Neurologie) – Termin vereinbart. Die Vorstellung ist zeitnah vorgesehen. Wir empfehlen Ihnen diesen Schritt. Sie haben zugestimmt. Hindernisse bei der Umsetzung: organisatorische Hürden und zeitliche Hürden. Sie sind an der Umsetzung beteiligt. Ihre Angehörigen oder Bezugspersonen sind ebenfalls an der Umsetzung beteiligt.");
+    expect(patientLetter).toContain("Lebensstiländerung. Sie möchten mit dem Rauchen aufhören und mehr Bewegung in den Alltag bringen. Sie sind noch unsicher.");
+    expect(patientLetter).toContain("Ernährungsberatung – Anfrage oder Verordnung gestellt.");
     expect(chartNote).toContain("Fachärztliche Wiedervorstellung: Termin vereinbart");
     expect(chartNote).toContain("Dringlichkeit: zeitnah.");
     expect(chartNote).toContain("Lebensstilziele: Rauchstopp und Bewegung.");
@@ -1293,5 +1252,312 @@ Besprochene Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden
     expect(isFindingReviewStandardTemplateName(FINDING_REVIEW_STANDARD_TEMPLATES[0]!.name)).toBe(true);
     expect(isFindingReviewStandardTemplateName(HEALTH_CHECK_STANDARD_NAME)).toBe(false);
     expect(isFindingReviewStandardTemplateName("Eigene Vorlage")).toBe(false);
+  });
+
+  it("ordnet konkrete Aufgaben ausschließlich der ausgewählten Stelle und Maßnahme zu", () => {
+    const measures: Array<Record<string, string>> = [
+      { measure_type: "labor", timeframe: "vier_wochen" },
+      { measure_type: "hausarztkontrolle", timeframe: "drei_monate", diagnostic_status: "termin_vereinbart" },
+      { measure_type: "facharzt_wiedervorstellung", specialty: "kardiologie", task_appointment: "hausarztpraxis", task_findings: "hausarztpraxis" },
+      { measure_type: "labor", task_specialist_check: "facharzt" },
+      { measure_type: "rehabilitation", patient_decision: "bedenkzeit", task_information: "patient", further_counseling: "ja", individual_agreement: "Beim nächsten Gespräch klären wir Fragen zum Reha-Antrag." },
+      { measure_type: "heilmittel", task_application: "patient", task_application_support: "hausarztpraxis" },
+      { measure_type: "labor", task_specialist_check: "hausarztpraxis" },
+    ];
+    const expected = [
+      "Laborkontrolle innerhalb von vier Wochen.",
+      "Hausärztliche Kontrolle innerhalb von drei Monaten – Termin bereits vereinbart.",
+      "Fachärztliche Wiedervorstellung (Kardiologie) – Termin noch zu vereinbaren. Unsere Praxis wird den Termin vereinbaren. Unsere Praxis wird den Befund anfordern.",
+      "Laborkontrolle. Ihre behandelnde Facharztpraxis wird die Kontrolle durchführen.",
+      "Rehabilitation. Sie möchten sich noch Bedenkzeit nehmen. Sie werden sich selbst über weitere Möglichkeiten informieren. Sie wünschen weitere Beratung. Beim nächsten Gespräch klären wir Fragen zum Reha-Antrag.",
+      "Heilmittelbehandlung. Sie werden den Antrag stellen. Unsere Praxis wird bei der Antragstellung unterstützen.",
+      "Laborkontrolle.",
+    ];
+    for (const templateKey of ["finding-review", "personal-care-plan"]) {
+      expect(measureItems(measures, templateKey)).toEqual(expected.map((text) => ({ type: "listItem", text })));
+    }
+    const chart = letterText(projectStandardAnswers("finding-review", { measures }, "krankenblatt"));
+    expect(chart).toContain("Terminorganisation: Hausarztpraxis.");
+    expect(chart).toContain("Weitere Beratung gewünscht.");
+    expect(chart).toContain("Individuelle Vereinbarung: Beim nächsten Gespräch klären wir Fragen zum Reha-Antrag.");
+    expect(projectAnswers("finding-review", { measures }, "facharztbrief"))
+      .toBe(projectAnswers("finding-review", {}, "facharztbrief"));
+  });
+
+  it("erzeugt Beispielbriefe als durchgehende Word-Liste", () => {
+    const projection = projectStandardAnswers("finding-review", { measures: [
+      { measure_type: "labor", patient_decision: "einverstanden", responsible_party: "patient", timeframe: "vier_wochen", diagnostic_status: "noch_nicht_veranlasst" },
+      { measure_type: "hausarztkontrolle", patient_decision: "einverstanden", responsible_party: "patient", timeframe: "drei_monate", diagnostic_status: "termin_vereinbart" },
+    ] }, "patientenbrief");
+    expect(letterText(projection)).toMatchInlineSnapshot(`
+"Liebe Patientin, lieber Patient,
+
+wir haben den Befund gemeinsam besprochen und eingeordnet. Hier finden Sie die wichtigsten Inhalte unseres Gesprächs.
+
+Folgende Maßnahmen und nächste Schritte haben wir besprochen:
+
+Laborkontrolle innerhalb von vier Wochen – noch nicht veranlasst. Sie haben zugestimmt. Sie sind an der Umsetzung beteiligt.
+
+Hausärztliche Kontrolle innerhalb von drei Monaten – Termin bereits vereinbart. Sie haben zugestimmt. Sie sind an der Umsetzung beteiligt."
+`);
+    const xml = buildStructuredAppXml(projection.semanticDocument);
+    expect(xml).toContain('<item type="listItem">Laborkontrolle innerhalb von vier Wochen – noch nicht veranlasst. Sie haben zugestimmt. Sie sind an der Umsetzung beteiligt.</item>');
+    expect(xml).toContain('<item type="listItem">Hausärztliche Kontrolle innerhalb von drei Monaten – Termin bereits vereinbart. Sie haben zugestimmt. Sie sind an der Umsetzung beteiligt.</item>');
+
+    const mixedMeasures: Array<Record<string, string>> = [
+      { measure_type: "labor", patient_decision: "einverstanden", responsible_party: "patient", timeframe: "vier_wochen", diagnostic_status: "noch_nicht_veranlasst", recommended: "ja" },
+      { measure_type: "bildgebung", patient_decision: "einverstanden", responsible_party: "hausarztpraxis, patient", timeframe: "sechs_monate", diagnostic_status: "anforderung_gestellt", barriers: "organisatorisch, zeitlich" },
+      { measure_type: "rehabilitation", patient_decision: "einverstanden", responsible_party: "patient, hausarztpraxis", service_status: "noch_nicht_angefragt" },
+      { measure_type: "medikament", medication_change: "umstellung", patient_decision: "abgelehnt", refusal_topics: "nutzen_risiken, alternativen", refusal_details: "Eine Umstellung ist weiterhin möglich.", recommended: "ja" },
+    ];
+    expect(letterText(projectStandardAnswers("finding-review", { measures: mixedMeasures }, "patientenbrief"))).toMatchInlineSnapshot(`
+"Liebe Patientin, lieber Patient,
+
+wir haben den Befund gemeinsam besprochen und eingeordnet. Hier finden Sie die wichtigsten Inhalte unseres Gesprächs.
+
+Folgende Maßnahmen und nächste Schritte haben wir besprochen:
+
+Laborkontrolle innerhalb von vier Wochen – noch nicht veranlasst. Wir empfehlen Ihnen diesen Schritt. Sie haben zugestimmt. Sie sind an der Umsetzung beteiligt.
+
+Untersuchung oder Bildgebung innerhalb von sechs Monaten – Anforderung gestellt. Sie haben zugestimmt. Hindernisse bei der Umsetzung: organisatorische Hürden und zeitliche Hürden. Sie sind an der Umsetzung beteiligt. Die Hausarztpraxis ist ebenfalls an der Umsetzung beteiligt.
+
+Rehabilitation – Anfrage oder Verordnung noch nicht gestellt. Sie haben zugestimmt. Sie sind an der Umsetzung beteiligt. Die Hausarztpraxis ist ebenfalls an der Umsetzung beteiligt.
+
+Medikamentöse Behandlung (Umstellung). Wir empfehlen Ihnen diesen Schritt. Sie haben abgelehnt. Besprochen haben wir Nutzen und Risiken und Alternativen. Außerdem haben wir erläutert: Eine Umstellung ist weiterhin möglich."
+`);
+    expect(measureItems(mixedMeasures).map(({ type }) => type)).toEqual(["listItem", "listItem", "listItem", "listItem"]);
+  });
+
+  it("erzeugt Beispielbriefe mit Facharztvorstellung, Lebensstil, Bedenkzeit und individuellem Zeitrahmen", () => {
+    expect(letterText(projectStandardAnswers("finding-review", { measures: [
+  { measure_type: "facharzt_wiedervorstellung_vereinbart", specialty: "kardiologie", specialist_urgency: "zeitnah", timeframe: "zwei_wochen", patient_decision: "einverstanden", responsible_party: "facharzt" },
+  { measure_type: "facharzt_erst", specialty: "weitere", specialty_other: "Schmerzmedizin", timeframe: "vier_wochen" },
+  { measure_type: "lebensstil", lifestyle_goals: "rauchstopp, bewegung", readiness: "unsicher", lifestyle_status: "umsetzung_begonnen", patient_decision: "teilweise", responsible_party: "patient, angehoerige" }]
+}, "patientenbrief"))).toMatchInlineSnapshot(`
+"Liebe Patientin, lieber Patient,
+
+wir haben den Befund gemeinsam besprochen und eingeordnet. Hier finden Sie die wichtigsten Inhalte unseres Gesprächs.
+
+Folgende Maßnahmen und nächste Schritte haben wir besprochen:
+
+Fachärztliche Wiedervorstellung (Kardiologie) innerhalb von zwei Wochen – Termin vereinbart. Die Vorstellung ist zeitnah vorgesehen. Sie haben zugestimmt. Die Facharztpraxis oder der Leistungserbringer ist an der Umsetzung beteiligt.
+
+Fachärztliche Erstabklärung (Schmerzmedizin) innerhalb von vier Wochen – Praxis noch zu finden.
+
+Lebensstiländerung – Veränderung begonnen. Sie möchten mit dem Rauchen aufhören und mehr Bewegung in den Alltag bringen. Sie sind noch unsicher. Sie haben teilweise zugestimmt. Sie sind an der Umsetzung beteiligt. Ihre Angehörigen oder Bezugspersonen sind ebenfalls an der Umsetzung beteiligt."
+`);
+    expect(letterText(projectStandardAnswers("personal-care-plan", { measures: [
+  { measure_type: "ernaehrungsberatung", service_status: "anfrage_gestellt", patient_decision: "bedenkzeit", responsible_party: "patient" },
+  { measure_type: "rehasport", service_status: "beginn_vereinbart", patient_decision: "bedenkzeit", responsible_party: "patient" },
+  { measure_type: "labor", diagnostic_status: "anforderung_gestellt", timeframe: "individuell", individual_timeframe: "nach dem Urlaub", patient_decision: "bedenkzeit" },
+  { measure_type: "sonstiges", other_measure: "Kontrolle beim Zahnarzt", timeframe: "vier_wochen" }]
+}, "patientenbrief"))).toMatchInlineSnapshot(`
+"Liebe Patientin, lieber Patient,
+
+Damit Ihre gesundheitliche Versorgung auch weiterhin gut auf Ihre Bedürfnisse abgestimmt ist, fasst diese Übersicht die Inhalte unseres Gesprächs zusammen.
+
+Folgende Maßnahmen und nächste Schritte haben wir besprochen:
+
+Ernährungsberatung – Anfrage oder Verordnung gestellt. Sie möchten sich noch Bedenkzeit nehmen. Sie sind an der Umsetzung beteiligt.
+
+Rehasport – Beginn oder Versorgung vereinbart. Sie möchten sich noch Bedenkzeit nehmen. Sie sind an der Umsetzung beteiligt.
+
+Laborkontrolle – Anforderung gestellt. Sie möchten sich noch Bedenkzeit nehmen. Zeitrahmen: nach dem Urlaub.
+
+Weitere Maßnahme innerhalb von vier Wochen. Dazu haben wir besprochen: Kontrolle beim Zahnarzt"
+`);
+  });
+
+  it("formuliert jede Maßnahme als eigene kompakte Zeile", () => {
+    const expected: Record<string, string> = {
+      hausarztkontrolle: "Hausärztliche Kontrolle.",
+      labor: "Laborkontrolle.",
+      bildgebung: "Untersuchung oder Bildgebung.",
+      wiedervorstellung_bedarf: "Hausärztliche Wiedervorstellung bei Bedarf.",
+      plan_aktualisierung: "Aktualisierung des Versorgungsplans.",
+      facharzt_erst: "Fachärztliche Erstabklärung (Neurologie) – Praxis noch zu finden.",
+      facharzt_erst_vereinbart: "Fachärztliche Erstabklärung (Neurologie) – Ersttermin vereinbart.",
+      facharzt_erst_wahrnehmen: "Fachärztliche Erstabklärung (Neurologie) – vereinbarter Termin soll wahrgenommen werden.",
+      facharzt_wiedervorstellung: "Fachärztliche Wiedervorstellung (Neurologie) – Termin noch zu vereinbaren.",
+      facharzt_wiedervorstellung_vereinbart: "Fachärztliche Wiedervorstellung (Neurologie) – Termin vereinbart.",
+      facharzt_wiedervorstellung_wahrnehmen: "Fachärztliche Wiedervorstellung (Neurologie) – vereinbarter Termin soll wahrgenommen werden.",
+      facharztkontrolle_vereinbaren: "Fachärztliche Verlaufskontrolle – Termin noch zu vereinbaren.",
+      facharztkontrolle_wahrnehmen: "Fachärztlicher Kontrolltermin – soll wahrgenommen werden.",
+      facharzt_fortfuehren: "Bestehende fachärztliche Betreuung (Neurologie) – soll fortgeführt werden.",
+      facharzt_anpassen: "Bestehende fachärztliche Betreuung (Neurologie) – soll angepasst werden.",
+      medikament: "Medikamentöse Behandlung (Umstellung).",
+      heilmittel: "Heilmittelbehandlung.",
+      rehabilitation: "Rehabilitation.",
+      hilfsmittel: "Hilfsmittelversorgung.",
+      lebensstil: "Lebensstiländerung.",
+      diga: "Digitales Gesundheitsangebot (DiGA).",
+      ernaehrungsberatung: "Ernährungsberatung.",
+      rehasport: "Rehasport.",
+      praeventionskurs: "Präventionskurs.",
+      selbsthilfe: "Selbsthilfeangebot.",
+      sozialberatung: "Sozialberatung.",
+      sonstige_unterstuetzung: "Weiteres Unterstützungsangebot.",
+      sonstiges: "Weitere Maßnahme.",
+    };
+    const fields = FINDING_REVIEW_STANDARD_BLOCKS.find(({ key }) => key === "measures")!.input.additionalFields!;
+    expect(Object.keys(expected)).toEqual(fields.find(({ id }) => id === "measure_type")!.options!.map(({ value }) => value));
+    for (const [measureType, text] of Object.entries(expected)) {
+      expect(measureItems([{ measure_type: measureType, specialty: "neurologie", medication_change: "umstellung" }]))
+        .toEqual([{ type: "listItem", text }]);
+    }
+  });
+
+  it("gibt den tatsächlichen Umsetzungsstand hinter dem Gedankenstrich aus", () => {
+    const cases: Array<[string, string, string, Record<string, string>]> = [
+      ["labor", "diagnostic_status", "Laborkontrolle", { noch_nicht_veranlasst: "noch nicht veranlasst", anforderung_gestellt: "Anforderung gestellt", termin_vereinbart: "Termin bereits vereinbart", durchgefuehrt: "durchgeführt" }],
+      ["plan_aktualisierung", "diagnostic_status", "Aktualisierung des Versorgungsplans", { noch_nicht_veranlasst: "noch nicht veranlasst", anforderung_gestellt: "Anforderung gestellt", termin_vereinbart: "Termin bereits vereinbart", durchgefuehrt: "durchgeführt" }],
+      ["medikament", "medication_status", "Medikamentöse Behandlung", { noch_nicht_geaendert: "Änderung noch nicht umgesetzt", verordnet: "Änderung verordnet", umsetzung_begonnen: "Änderung begonnen", unveraendert_fortgefuehrt: "Behandlung wird unverändert fortgeführt", abgesetzt: "Medikament abgesetzt" }],
+      ["rehabilitation", "service_status", "Rehabilitation", { noch_nicht_angefragt: "Anfrage oder Verordnung noch nicht gestellt", anfrage_gestellt: "Anfrage oder Verordnung gestellt", beginn_vereinbart: "Beginn oder Versorgung vereinbart", begonnen: "Versorgung begonnen oder läuft bereits", abgeschlossen: "Versorgung abgeschlossen" }],
+      ["lebensstil", "lifestyle_status", "Lebensstiländerung", { noch_nicht_begonnen: "Veränderung noch nicht begonnen", umsetzung_begonnen: "Veränderung begonnen", wird_fortgefuehrt: "Veränderung wird fortgeführt" }],
+    ];
+    const fields = FINDING_REVIEW_STANDARD_BLOCKS.find(({ key }) => key === "measures")!.input.additionalFields!;
+    for (const [measureType, fieldId, label, tails] of cases) {
+      expect(Object.keys(tails)).toEqual(fields.find(({ id }) => id === fieldId)!.options!.map(({ value }) => value));
+      for (const [value, tail] of Object.entries(tails)) {
+        expect(measureItems([{ measure_type: measureType, [fieldId]: value }])).toEqual([{ type: "listItem", text: `${label} – ${tail}.` }]);
+      }
+    }
+    expect(measureItems([{ measure_type: "medikament", medication_change: "dosisanpassung", medication_status: "verordnet" }]))
+      .toEqual([{ type: "listItem", text: "Medikamentöse Behandlung (Dosisanpassung) – Änderung verordnet." }]);
+  });
+
+  it("nennt jeden Zeitrahmen genau einmal in der Maßnahmenzeile und blendet unpassende Zeitrahmen aus", () => {
+    const phrases: Record<string, string> = {
+      sofort: "sofort",
+      eine_woche: "innerhalb einer Woche",
+      zwei_wochen: "innerhalb von zwei Wochen",
+      vier_wochen: "innerhalb von vier Wochen",
+      drei_monate: "innerhalb von drei Monaten",
+      sechs_monate: "innerhalb von sechs Monaten",
+    };
+    const fields = FINDING_REVIEW_STANDARD_BLOCKS.find(({ key }) => key === "measures")!.input.additionalFields!;
+    const timeframe = fields.find(({ id }) => id === "timeframe")!;
+    expect(timeframe.options!.map(({ value }) => value)).toEqual([...Object.keys(phrases), "individuell"]);
+    for (const measureType of timeframe.showForOptionValues!) {
+      const [{ text: baseText }] = measureItems([{ measure_type: measureType, specialty: "neurologie" }]);
+      for (const [value, phrase] of Object.entries(phrases)) {
+        const [{ text }] = measureItems([{ measure_type: measureType, specialty: "neurologie", timeframe: value, individual_timeframe: "nach dem Urlaub" }]);
+        expect(text.split(phrase)).toHaveLength(2);
+        expect(text.replace(` ${phrase}`, "")).toBe(baseText);
+        expect(text).not.toContain("nach dem Urlaub");
+      }
+      expect(measureItems([{ measure_type: measureType, specialty: "neurologie", timeframe: "individuell", individual_timeframe: "nach dem Urlaub" }]))
+        .toEqual([{ type: "listItem", text: `${baseText} Zeitrahmen: nach dem Urlaub.` }]);
+    }
+    expect(measureItems([{ measure_type: "medikament", medication_change: "umstellung", timeframe: "vier_wochen" }]))
+      .toEqual([{ type: "listItem", text: "Medikamentöse Behandlung (Umstellung)." }]);
+  });
+
+  it("formuliert Entscheidung, Beteiligte, Hindernisse und Aufklärung als zusammenhängende Sätze", () => {
+    const decisions: Record<string, string> = {
+      einverstanden: "Sie haben zugestimmt.",
+      teilweise: "Sie haben teilweise zugestimmt.",
+      unentschlossen: "Sie sind noch unentschlossen.",
+      bedenkzeit: "Sie möchten sich noch Bedenkzeit nehmen.",
+      abgelehnt: "Sie haben abgelehnt.",
+    };
+    for (const [value, sentence] of Object.entries(decisions)) {
+      expect(measureItems([{ measure_type: "labor", patient_decision: value }]))
+        .toEqual([{ type: "listItem", text: `Laborkontrolle. ${sentence}` }]);
+    }
+    expect(measureItems([{ measure_type: "labor", recommended: "ja" }]))
+      .toEqual([{ type: "listItem", text: "Laborkontrolle. Wir empfehlen Ihnen diesen Schritt." }]);
+
+    const subjects: Record<string, string> = {
+      angehoerige: "Ihre Angehörigen oder Bezugspersonen sind",
+      hausarztpraxis: "Die Hausarztpraxis ist",
+      facharzt: "Die Facharztpraxis oder der Leistungserbringer ist",
+    };
+    const parties = ["patient", "angehoerige", "hausarztpraxis", "facharzt"];
+    for (const selection of allSelections(parties)) {
+      const sentences = selection.map((party) => party === "patient"
+        ? "Sie sind an der Umsetzung beteiligt."
+        : `${subjects[party]}${selection.includes("patient") ? " ebenfalls" : ""} an der Umsetzung beteiligt.`);
+      expect(measureItems([{ measure_type: "labor", responsible_party: [...selection].reverse().join(",") }]))
+        .toEqual([{ type: "listItem", text: `Laborkontrolle. ${sentences.join(" ")}` }]);
+    }
+
+    const barrierLabels: Record<string, string> = {
+      organisatorisch: "organisatorische Hürden",
+      zeitlich: "zeitliche Hürden",
+      finanziell: "Kosten",
+      sprachlich: "Verständigung",
+      persoenliche_bedenken: "persönliche Bedenken",
+      sonstige_hindernisse: "sonstige Hindernisse",
+    };
+    for (const selection of allSelections(Object.keys(barrierLabels))) {
+      expect(measureItems([{ measure_type: "labor", barriers: selection.join(",") }]))
+        .toEqual([{ type: "listItem", text: `Laborkontrolle. Hindernisse bei der Umsetzung: ${germanList(selection.map((value) => barrierLabels[value]!))}.` }]);
+    }
+
+    const refusalLabels: Record<string, string> = {
+      nutzen_risiken: "Nutzen und Risiken",
+      folgen_ablehnung: "mögliche Folgen der Ablehnung",
+      alternativen: "Alternativen",
+      alternatives_vorgehen: "ein alternatives Vorgehen, das wir vereinbart haben",
+    };
+    for (const selection of allSelections(Object.keys(refusalLabels))) {
+      expect(measureItems([{ measure_type: "labor", patient_decision: "abgelehnt", refusal_topics: selection.join(","), refusal_details: "Weiterhin möglich." }]))
+        .toEqual([{ type: "listItem", text: `Laborkontrolle. Sie haben abgelehnt. Besprochen haben wir ${germanList(selection.map((value) => refusalLabels[value]!))}. Außerdem haben wir erläutert: Weiterhin möglich.` }]);
+    }
+    expect(measureItems([{ measure_type: "labor", patient_decision: "einverstanden", refusal_topics: "alternativen", refusal_details: "Verborgen" }]))
+      .toEqual([{ type: "listItem", text: "Laborkontrolle. Sie haben zugestimmt." }]);
+  });
+
+  it("formuliert Lebensstilziele, Bereitschaft, Dringlichkeit und sonstige Maßnahmen ohne Fremdangaben", () => {
+    const goalLabels: Record<string, string> = {
+      rauchstopp: "mit dem Rauchen aufhören",
+      ernaehrung: "die Ernährung verändern",
+      bewegung: "mehr Bewegung in den Alltag bringen",
+      gewichtsreduktion: "Gewicht reduzieren",
+      alkoholreduktion: "weniger Alkohol trinken",
+    };
+    const readiness: Record<string, string> = {
+      bereit: "Sie sind bereit, diese Veränderung anzugehen.",
+      unsicher: "Sie sind noch unsicher.",
+      derzeit_nicht_bereit: "Sie möchten diese Veränderung derzeit nicht angehen.",
+    };
+    for (const selection of allSelections(Object.keys(goalLabels))) {
+      for (const [value, sentence] of Object.entries(readiness)) {
+        expect(measureItems([{ measure_type: "lebensstil", lifestyle_goals: selection.join(","), readiness: value }]))
+          .toEqual([{ type: "listItem", text: `Lebensstiländerung. Sie möchten ${germanList(selection.map((goal) => goalLabels[goal]!))}. ${sentence}` }]);
+      }
+    }
+    expect(measureItems([{ measure_type: "heilmittel", lifestyle_goals: "rauchstopp", readiness: "bereit" }]))
+      .toEqual([{ type: "listItem", text: "Heilmittelbehandlung." }]);
+
+    const urgency: Record<string, string> = {
+      regulaer: "Die Vorstellung ist regulär vorgesehen.",
+      zeitnah: "Die Vorstellung ist zeitnah vorgesehen.",
+      dringlich: "Die Vorstellung ist dringlich.",
+    };
+    for (const [value, sentence] of Object.entries(urgency)) {
+      expect(measureItems([{ measure_type: "facharzt_erst_vereinbart", specialty: "kardiologie", specialist_urgency: value }]))
+        .toEqual([{ type: "listItem", text: `Fachärztliche Erstabklärung (Kardiologie) – Ersttermin vereinbart. ${sentence}` }]);
+    }
+    expect(measureItems([{ measure_type: "labor", specialist_urgency: "dringlich" }]))
+      .toEqual([{ type: "listItem", text: "Laborkontrolle." }]);
+    expect(measureItems([{ measure_type: "sonstiges", other_measure: "Kontrolle beim Zahnarzt" }]))
+      .toEqual([{ type: "listItem", text: "Weitere Maßnahme. Dazu haben wir besprochen: Kontrolle beim Zahnarzt" }]);
+  });
+
+  it("behält die Eingabereihenfolge auch bei identischen Vereinbarungen bei", () => {
+    const items = measureItems([
+      { measure_type: "labor", patient_decision: "einverstanden", responsible_party: "patient" },
+      { measure_type: "rehasport", patient_decision: "bedenkzeit", responsible_party: "patient" },
+      { measure_type: "hausarztkontrolle", patient_decision: "einverstanden", responsible_party: "patient" },
+      { measure_type: "bildgebung", patient_decision: "einverstanden" },
+    ]);
+    expect(items).toEqual([
+      { type: "listItem", text: "Laborkontrolle. Sie haben zugestimmt. Sie sind an der Umsetzung beteiligt." },
+      { type: "listItem", text: "Rehasport. Sie möchten sich noch Bedenkzeit nehmen. Sie sind an der Umsetzung beteiligt." },
+      { type: "listItem", text: "Hausärztliche Kontrolle. Sie haben zugestimmt. Sie sind an der Umsetzung beteiligt." },
+      { type: "listItem", text: "Untersuchung oder Bildgebung. Sie haben zugestimmt." },
+    ]);
   });
 });

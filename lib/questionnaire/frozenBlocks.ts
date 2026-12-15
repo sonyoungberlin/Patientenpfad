@@ -86,6 +86,7 @@ export type FrozenBlock = {
     repeatableGroups?: Record<string, {
       itemType?: Exclude<DocumentationItemType, "heading">;
       inheritInstanceTexts?: boolean;
+      groupByFieldKeys?: string[];
       fieldTexts?: Record<string, { outputMode?: "text" | "none"; documentationText?: string; documentationSegments?: RepeatableDocumentationSegment[] }>;
       optionTexts?: Record<string, Record<string, { outputMode?: "text" | "none"; documentationText?: string; documentationSegments?: RepeatableDocumentationSegment[] }>>;
     }>;

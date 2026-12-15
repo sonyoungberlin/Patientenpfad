@@ -16,7 +16,7 @@ import {
 } from "./formatAnswer";
 import type { FrozenBlock } from "./frozenBlocks";
 import { buildOptionsByQuestionId, parseMultiSelectValue } from "./multiSelect";
-import { getQuestionOptionValues } from "./questionOptions";
+import { getQuestionOptionValue, getQuestionOptionValues } from "./questionOptions";
 import { sortFrozenBlocksByLayout } from "./internalBlockLayout";
 import { formatSelectedOptionList } from "./selectedOptionList";
 
@@ -46,6 +46,7 @@ type RepeatableVariantOutputText = {
 type RepeatableGroupOutput = {
   itemType?: Exclude<DocumentationItemType, "heading">;
   inheritInstanceTexts?: boolean;
+  groupByFieldKeys?: string[];
   fieldTexts?: Record<string, RepeatableVariantOutputText>;
   optionTexts?: Record<string, Record<string, RepeatableVariantOutputText>>;
 };
@@ -342,6 +343,98 @@ function repeatableEntries(raw: string): Record<string, unknown>[] {
   }
 }
 
+type RepeatableFragment = {
+  fieldKey: string;
+  text: string;
+  output?: RepeatableVariantOutputText;
+  optionValue?: string;
+  references: ReadonlySet<string>;
+};
+
+type RepeatableRow = {
+  item: SemanticDocumentItem;
+  grouping?: { key: string; introduction: string; detail: string };
+};
+
+function groupableFieldOutput(
+  output: RepeatableVariantOutputText,
+  fieldKey: string,
+  options?: Record<string, RepeatableVariantOutputText | undefined>,
+): boolean {
+  const localSegments = (segments: RepeatableDocumentationSegment[]): boolean => segments.every((segment) => {
+    if (segment.kind === "text") return true;
+    if (segment.fieldKey !== fieldKey) return false;
+    if (segment.kind === "conditional") return localSegments(segment.segments);
+    if (segment.kind === "selectedOptionList") {
+      return !!options && Object.values(options).every((option) => option && groupableFieldOutput(option, fieldKey));
+    }
+    return true;
+  });
+  return output.outputMode !== "none" && (!output.documentationSegments || localSegments(output.documentationSegments));
+}
+
+function repeatableRowGrouping(
+  group: RepeatableGroupOutput | undefined,
+  entry: Record<string, unknown>,
+  fields: RepeatableGroupFieldDef[],
+  fragments: RepeatableFragment[],
+  outputFormat: VariantBlockOutput["outputFormat"],
+): RepeatableRow["grouping"] {
+  const keys = group?.groupByFieldKeys;
+  if (!Array.isArray(keys) || !keys.length || new Set(keys).size !== keys.length) return undefined;
+  const detail = repeatableEntryText(fragments.filter(({ fieldKey }) => !keys.includes(fieldKey)).map(({ text }) => text), outputFormat);
+  if (!detail || fragments.some(({ fieldKey, references }) => keys.some((key) => key !== fieldKey && references.has(key)))) return undefined;
+
+  const keyParts: string[][] = [];
+  const introduction: string[] = [];
+  const optionTexts = group?.optionTexts ?? {};
+  for (const key of keys) {
+    const field = fields.find(({ key: fieldKey }) => fieldKey === key);
+    const raw = entry[key];
+    if (!field || (field.type !== "select" && field.type !== "multi_select") ||
+        typeof raw !== "string" || !isRepeatableGroupFieldVisible(key, entry, fields)) return undefined;
+    const selected = new Set(selectedRepeatableValues(field, raw.trim()));
+    const values = (field.options ?? []).map(getQuestionOptionValue).filter((value) => selected.has(value));
+    if (!values.length || values.length !== selected.size) return undefined;
+    keyParts.push(values);
+
+    const fieldFragments = fragments.filter(({ fieldKey }) => fieldKey === key);
+    if (!fieldFragments.length || (fieldFragments.every(({ optionValue }) => optionValue !== undefined) &&
+      values.some((value) => !fieldFragments.some(({ optionValue }) => optionValue === value)))) return undefined;
+    const selectedOutputs = Object.fromEntries(values.map((value) => [value, optionTexts[key]?.[value]]));
+    const canonicalEntry = { ...entry, [key]: values.join(", ") };
+    fieldFragments.sort((first, second) => values.indexOf(first.optionValue ?? "") - values.indexOf(second.optionValue ?? ""));
+    for (const { output } of fieldFragments) {
+      if (!output || !groupableFieldOutput(output, key, selectedOutputs)) return undefined;
+      const text = repeatableOutputText(output, canonicalEntry, fields, new Set(), optionTexts);
+      if (!text) return undefined;
+      introduction.push(text);
+    }
+  }
+  return { key: JSON.stringify(keyParts), introduction: repeatableEntryText(introduction, "prose"), detail };
+}
+
+function groupedRepeatableItems(rows: RepeatableRow[]): SemanticDocumentItem[] {
+  const groups = new Map<string, RepeatableRow[]>();
+  for (const row of rows) {
+    if (!row.grouping) continue;
+    const { key } = row.grouping;
+    const bucket = groups.get(key) ?? [];
+    bucket.push(row);
+    groups.set(key, bucket);
+  }
+  return rows.flatMap((row): SemanticDocumentItem[] => {
+    if (!row.grouping) return [row.item];
+    const bucket = groups.get(row.grouping.key);
+    if (!bucket || bucket.length < 2) return [row.item];
+    if (bucket[0] !== row) return [];
+    return [
+      { type: "bodyText", text: row.grouping.introduction },
+      ...bucket.map((member): SemanticDocumentItem => ({ type: "listItem", text: member.grouping!.detail })),
+    ];
+  });
+}
+
 export function buildPracticeOutputProjection(input: {
   answers: Record<string, string>;
   frozenBlocks: FrozenBlock[];
@@ -447,8 +540,19 @@ export function buildPracticeOutputProjection(input: {
       const entries = repeatableEntries(raw);
       const fields = question.groupSchema ?? [];
       const group = variant.repeatableGroups?.[question.id] ?? variant.repeatableGroups?.__primary;
+      const rows: RepeatableRow[] = [];
       for (const entry of entries) {
-        const rowTexts: string[] = [];
+        const fragments: RepeatableFragment[] = [];
+        const appendRow = () => {
+          if (!fragments.length) return;
+          rows.push({
+            item: {
+              type: group?.itemType ?? blockItemType(block),
+              text: repeatableEntryText(fragments.map(({ text }) => text), variant.outputFormat),
+            },
+            grouping: repeatableRowGrouping(group, entry, fields, fragments, variant.outputFormat),
+          });
+        };
         const rowReferences = new Set<string>();
         const rowOptionTexts = group?.optionTexts ?? {};
         const consumedOptionOutputs = new Set<string>();
@@ -473,7 +577,7 @@ export function buildPracticeOutputProjection(input: {
         }
 
         if (group?.inheritInstanceTexts === true) {
-          const fieldItems = new Map<string, Array<{ text: string; references: Set<string> }>>();
+          const fieldItems = new Map<string, RepeatableFragment[]>();
 
           for (const field of fields) {
             if (!isRepeatableGroupFieldVisible(field.key, entry, fields)) continue;
@@ -486,7 +590,7 @@ export function buildPracticeOutputProjection(input: {
               const text = fieldOutput?.outputMode === "none"
                 ? null
                 : repeatableOutputText(fieldOutput!, entry, fields, references, rowOptionTexts, consumedOptionOutputs);
-              fieldItems.set(field.key, text ? [{ text, references }] : []);
+              fieldItems.set(field.key, text ? [{ fieldKey: field.key, text, references, output: fieldOutput }] : []);
               if (!text && fieldOutput?.outputMode !== "none") sawEmpty = true;
               continue;
             }
@@ -496,7 +600,7 @@ export function buildPracticeOutputProjection(input: {
             const hasSelectedOptionOutput = selected.some((optionValue) =>
               hasRepeatableOutputConfiguration(optionOutputs[optionValue]));
             if (hasSelectedOptionOutput) {
-              const items: Array<{ text: string; references: Set<string> }> = [];
+              const items: RepeatableFragment[] = [];
               const fallbackOptions: string[] = [];
               for (const optionValue of selected) {
                 if (consumedOptionOutputs.has(JSON.stringify([field.key, optionValue]))) continue;
@@ -508,7 +612,7 @@ export function buildPracticeOutputProjection(input: {
                 if (optionOutput?.outputMode === "none") continue;
                 const references = new Set<string>();
                 const text = repeatableOutputText(optionOutput!, entry, fields, references, rowOptionTexts, consumedOptionOutputs);
-                if (text) items.push({ text, references });
+                if (text) items.push({ fieldKey: field.key, text, references, output: optionOutput, optionValue });
                 else sawEmpty = true;
               }
               if (fallbackOptions.length > 0) {
@@ -518,7 +622,7 @@ export function buildPracticeOutputProjection(input: {
                 const fallbackEntry = { ...entry, [field.key]: fallbackValue };
                 const references = new Set<string>();
                 const text = repeatableInstanceFieldText(field, fallbackEntry, fields, references);
-                if (text) items.push({ text, references });
+                if (text) items.push({ fieldKey: field.key, text, references });
                 else sawEmpty = true;
               }
               fieldItems.set(field.key, items);
@@ -527,7 +631,7 @@ export function buildPracticeOutputProjection(input: {
 
             const references = new Set<string>();
             const text = repeatableInstanceFieldText(field, entry, fields, references);
-            fieldItems.set(field.key, text ? [{ text, references }] : []);
+            fieldItems.set(field.key, text ? [{ fieldKey: field.key, text, references }] : []);
           }
 
           for (const [sourceField, items] of fieldItems) {
@@ -539,15 +643,10 @@ export function buildPracticeOutputProjection(input: {
           }
           for (const [fieldKey, items] of fieldItems) {
             for (const item of items) {
-              if (!rowReferences.has(fieldKey)) rowTexts.push(item.text);
+              if (!rowReferences.has(fieldKey)) fragments.push(item);
             }
           }
-          if (rowTexts.length > 0) {
-            repeatableItems.push({
-              type: group.itemType ?? blockItemType(block),
-              text: repeatableEntryText(rowTexts, variant.outputFormat),
-            });
-          }
+          appendRow();
           continue;
         }
 
@@ -566,7 +665,7 @@ export function buildPracticeOutputProjection(input: {
               const localReferences = new Set<string>();
               const text = repeatableOutputText(fieldOutput, entry, fields, localReferences, rowOptionTexts, consumedOptionOutputs);
               if (text) {
-                rowTexts.push(text);
+                fragments.push({ fieldKey: field.key, text, references: localReferences, output: fieldOutput });
                 localReferences.forEach((key) => rowReferences.add(key));
               } else {
                 sawEmpty = true;
@@ -599,7 +698,7 @@ export function buildPracticeOutputProjection(input: {
             const localReferences = new Set<string>();
             const text = repeatableOutputText(optionOutput, entry, fields, localReferences, rowOptionTexts, consumedOptionOutputs);
             if (text) {
-              rowTexts.push(text);
+              fragments.push({ fieldKey: field.key, text, references: localReferences, output: optionOutput, optionValue });
               localReferences.forEach((key) => rowReferences.add(key));
             } else {
               sawEmpty = true;
@@ -640,13 +739,9 @@ export function buildPracticeOutputProjection(input: {
           }
         }
 
-        if (rowTexts.length > 0) {
-          repeatableItems.push({
-            type: group?.itemType ?? blockItemType(block),
-            text: repeatableEntryText(rowTexts, variant.outputFormat),
-          });
-        }
+        appendRow();
       }
+      repeatableItems.push(...groupedRepeatableItems(rows));
     }
 
     const itemType = blockItemType(block);

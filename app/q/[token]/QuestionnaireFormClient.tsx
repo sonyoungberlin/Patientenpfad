@@ -20,6 +20,7 @@ import { buildDerivedValueLines } from "@/lib/questionnaire/formatAnswer";
 import {
   MAIN_GATE_QUESTION_IDS,
   QuestionField as ChoiceButtonQuestionField,
+  RepeatableGroupField as ConfigurableRepeatableGroupField,
   limitTextLength,
   TextLengthCounter,
   VaccinationMatrixField,
@@ -349,8 +350,11 @@ function QuestionField({
           />
         );
       }
+      const GroupField = question.groupSchema?.some((field) => field.disclosureLabel)
+        ? ConfigurableRepeatableGroupField
+        : RepeatableGroupField;
       return (
-        <RepeatableGroupField
+        <GroupField
           question={question}
           value={value}
           onChange={(jsonValue) => onChange(question.id, jsonValue)}

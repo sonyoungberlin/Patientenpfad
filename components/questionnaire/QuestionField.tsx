@@ -754,10 +754,19 @@ export function RepeatableGroupField({
   const serialize = (list: RepeatableEntry[]) =>
     list.map(({ _id: _, ...rest }) => rest);
 
+  const [firstEntryId] = useState(generateLocalId);
+  const blankEntry = (id: string): RepeatableEntry => {
+    const blank: RepeatableEntry = { _id: id };
+    for (const f of schema) blank[f.key] = "";
+    return blank;
+  };
+  const inlineFirstEntry = entries.length === 0 && maxEntries > 0 && schema[0]?.type === "select" &&
+    schema[0].required && !schema[0].conditionalOn && !schema[0].disclosureLabel &&
+    schema.some((field) => field.disclosureLabel);
+
   const addEntry = () => {
     if (entries.length >= maxEntries) return;
-    const blank: RepeatableEntry = { _id: generateLocalId() };
-    for (const f of schema) blank[f.key] = "";
+    const blank = blankEntry(generateLocalId());
     const next = [...entries, blank];
     setEntries(next);
     onChange(JSON.stringify(serialize(next)));
@@ -770,7 +779,9 @@ export function RepeatableGroupField({
   };
 
   const updateField = (idx: number, key: string, val: string) => {
-    const next = entries.map((e, i) => {
+    if (inlineFirstEntry && !val) return;
+    const currentEntries = inlineFirstEntry ? [blankEntry(firstEntryId)] : entries;
+    const next = currentEntries.map((e, i) => {
       if (i !== idx) return e;
       const updated = { ...e, [key]: val };
       for (const f of schema) {
@@ -800,7 +811,20 @@ export function RepeatableGroupField({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-      {entries.map((entry, idx) => (
+      {(inlineFirstEntry ? [blankEntry(firstEntryId)] : entries).map((entry, idx) => {
+        const visibleFields = (inlineFirstEntry ? schema.slice(0, 1) : schema).filter((field) => {
+          if (!field.conditionalOn) return true;
+          const value = entry[field.conditionalOn] ?? "";
+          return field.conditionalValues ? field.conditionalValues.includes(value) : value === field.conditionalValue;
+        });
+        const disclosures = new Map<string, RepeatableGroupFieldDef[]>();
+        for (const field of visibleFields) {
+          if (!field.disclosureLabel) continue;
+          const fields = disclosures.get(field.disclosureLabel) ?? [];
+          fields.push(field);
+          disclosures.set(field.disclosureLabel, fields);
+        }
+        return (
         <div
           key={entry._id ?? `entry-${idx}`}
           data-rg-entry={idx}
@@ -815,7 +839,7 @@ export function RepeatableGroupField({
             <strong style={{ fontSize: "0.9rem", color: "var(--foreground)" }}>
               {`Eintrag ${idx + 1}`}
             </strong>
-            <button
+            {!inlineFirstEntry && <button
               type="button"
               onClick={() => removeEntry(idx)}
               disabled={disabled}
@@ -832,16 +856,10 @@ export function RepeatableGroupField({
               }}
             >
               Entfernen
-            </button>
+            </button>}
           </div>
-          {schema.map((field) => {
-            if (field.conditionalOn) {
-              const cv = entry[field.conditionalOn] ?? "";
-              const hidden = field.conditionalValues
-                ? !field.conditionalValues.includes(cv)
-                : cv !== field.conditionalValue;
-              if (hidden) return null;
-            }
+          {(() => {
+            const renderField = (field: RepeatableGroupFieldDef) => {
             const fieldVal = entry[field.key] ?? "";
 
             if (field.type === "checkbox") {
@@ -1013,10 +1031,23 @@ export function RepeatableGroupField({
                 )}
               </label>
             );
-          })}
+            };
+            return <>
+              {visibleFields.filter((field) => !field.disclosureLabel).map(renderField)}
+              {Array.from(disclosures, ([label, fields]) => (
+                <details key={label}>
+                  <summary style={{ cursor: "pointer" }}>
+                    {label}{fields.some((field) => entry[field.key]?.trim()) ? " · erfasst" : ""}
+                  </summary>
+                  {fields.map(renderField)}
+                </details>
+              ))}
+            </>;
+          })()}
         </div>
-      ))}
-      {entries.length < maxEntries && (
+        );
+      })}
+      {!inlineFirstEntry && entries.length < maxEntries && (
         <button
           type="button"
           onClick={addEntry}

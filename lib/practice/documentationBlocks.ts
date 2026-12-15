@@ -47,6 +47,7 @@ export type PracticeDocumentationVariantOutputTextInput = {
 export type PracticeDocumentationRepeatableVariantInput = {
   itemType?: Exclude<QuestionnaireBlock["documentationItemType"], "heading" | undefined>;
   inheritInstanceTexts?: boolean;
+  groupByFieldKeys?: string[];
   fieldTexts?: Record<string, PracticeDocumentationVariantOutputTextInput>;
   optionTexts?: Record<string, Record<string, PracticeDocumentationVariantOutputTextInput>>;
 };
@@ -227,6 +228,7 @@ export type PracticeDocumentationFieldOptionInput = {
 export type PracticeDocumentationAdditionalFieldInput = {
   id?: string;
   label: string;
+  disclosureLabel?: string;
   type: "text" | "textarea" | "date" | "time" | "month" | "number" | "select" | "multi_select" | "yes_no" | "checkbox";
   options?: PracticeDocumentationFieldOptionInput[];
   required?: boolean;
@@ -387,6 +389,7 @@ export function renamePracticeDocumentationAdditionalField(
           groupId,
           {
             ...group,
+            ...(group.groupByFieldKeys ? { groupByFieldKeys: group.groupByFieldKeys.map((key) => key === oldFieldId ? newFieldId : key) } : {}),
             ...(group.fieldTexts
               ? { fieldTexts: remapVariantOutputFieldMap(group.fieldTexts, oldFieldId, newFieldId) }
               : {}),
@@ -434,6 +437,7 @@ export function removePracticeDocumentationAdditionalField(
       return true;
     }
     return Object.values(variant.repeatableGroups ?? {}).some((group) =>
+      group.groupByFieldKeys?.includes(fieldId) ||
       hasVariantOutputConfiguration(group.fieldTexts?.[fieldId]) ||
       Object.values(group.optionTexts?.[fieldId] ?? {}).some((output) => hasVariantOutputConfiguration(output)) ||
       Object.values(group.fieldTexts ?? {}).some((output) => segmentReferencesField(output.documentationSegments, fieldId)) ||
@@ -696,6 +700,12 @@ function normalizeOutputVariants(
         if (rawGroup.inheritInstanceTexts !== undefined && typeof rawGroup.inheritInstanceTexts !== "boolean") {
           throw new Error("Ungültige Standardausgabe für Wiederholungsgruppe.");
         }
+        const groupByFieldKeys = rawGroup.groupByFieldKeys;
+        if (groupByFieldKeys !== undefined && (!Array.isArray(groupByFieldKeys) ||
+          groupByFieldKeys.some((key) => typeof key !== "string" || !ID_PATTERN.test(key)) ||
+          new Set(groupByFieldKeys).size !== groupByFieldKeys.length)) {
+          throw new Error("Ungültige Gruppierungsfelder für die Wiederholungsausgabe.");
+        }
         let groupFieldTexts: PracticeDocumentationRepeatableVariantInput["fieldTexts"];
         if (rawGroup.fieldTexts !== undefined) {
           if (!isRecord(rawGroup.fieldTexts)) throw new Error("Ungültige Wiederholungsfeld-Ausgabe.");
@@ -728,6 +738,7 @@ function normalizeOutputVariants(
         return [groupId, {
           ...(itemType ? { itemType } : {}),
           ...(rawGroup.inheritInstanceTexts === true ? { inheritInstanceTexts: true } : {}),
+          ...(groupByFieldKeys?.length ? { groupByFieldKeys } : {}),
           ...(groupFieldTexts ? { fieldTexts: groupFieldTexts } : {}),
           ...(groupOptionTexts ? { optionTexts: groupOptionTexts } : {}),
         }];
@@ -813,9 +824,9 @@ function normalizeSegments(raw: unknown, context = "Ausgabetext"): PracticeDocum
   });
 }
 
-function normalizeAdditionalFields(raw: unknown, requireCondition = true, blockTitle = "Dokumentationsbaustein"): PracticeDocumentationAdditionalFieldInput[] {
+function normalizeAdditionalFields(raw: unknown, requireCondition: boolean, blockTitle: string, maxFields: number): PracticeDocumentationAdditionalFieldInput[] {
   if (raw === undefined) return [];
-  if (!Array.isArray(raw) || raw.length > 20) throw new Error("Zu viele Zusatzangaben.");
+  if (!Array.isArray(raw) || raw.length > maxFields) throw new Error("Zu viele Zusatzangaben.");
   const ids = new Set<string>();
   return raw.map((item) => {
     if (!isRecord(item)) throw new Error("Ungültige Zusatzangabe.");
@@ -830,6 +841,7 @@ function normalizeAdditionalFields(raw: unknown, requireCondition = true, blockT
     }
     const options = type === "select" || type === "multi_select" ? normalizeFieldOptions(item.options) : undefined;
     const helperText = normalizeOptionalText(item.helperText, `Eingabehinweis für „${fieldLabel}“`, PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH);
+    const disclosureLabel = normalizeOptionalText(item.disclosureLabel, "Aufklappbarer Bereich", 120);
     if (requireCondition && (!Array.isArray(item.showForOptionValues) || item.showForOptionValues.length === 0)) {
       throw new Error("Jede Zusatzangabe benötigt mindestens eine Auswahloption.");
     }
@@ -847,6 +859,7 @@ function normalizeAdditionalFields(raw: unknown, requireCondition = true, blockT
       ...(typeof item.maxLength === "number" ? { maxLength: Math.max(1, Math.min(2000, Math.floor(item.maxLength))) } : {}),
       ...(typeof item.unit === "string" && item.unit.trim() ? { unit: normalizeText(item.unit, "Einheit", 40) } : {}),
       ...(helperText ? { helperText } : {}),
+      ...(disclosureLabel ? { disclosureLabel } : {}),
       ...(typeof item.documentationText === "string" && item.documentationText.trim() ? { documentationText: normalizeText(item.documentationText, outputContext, PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH) } : {}),
       ...(item.documentationSegments ? { documentationSegments: normalizeSegments(item.documentationSegments, outputContext) } : {}),
     };
@@ -914,6 +927,7 @@ export function validatePracticeDocumentationBlock(input: unknown): ValidationRe
       input.additionalFields,
       normalizedType !== "repeatable" && !DIRECT_SEGMENT_BLOCK_TYPES.includes(normalizedType),
       value.title,
+      normalizedType === "repeatable" ? 32 : 20,
     );
     value.outputVariants = normalizeOutputVariants(input.outputVariants, value.title, value.additionalFields, value.options ?? []);
     const additionalFields = value.additionalFields;
@@ -993,6 +1007,7 @@ export function validatePracticeDocumentationBlock(input: unknown): ValidationRe
           throw new Error("Die Ausgabevariante verweist auf eine unbekannte Wiederholungsgruppe.");
         }
         for (const group of Object.values(variant.repeatableGroups ?? {})) {
+          validateGroupingFields(group, (key) => repeatableFieldById.get(key)?.type);
           for (const fieldId of Object.keys(group.fieldTexts ?? {})) {
             if (!repeatableFieldIds.has(fieldId)) throw new Error("Die Ausgabevariante verweist auf ein unbekanntes Wiederholungsfeld.");
           }
@@ -1262,6 +1277,7 @@ export function buildPracticeDocumentationBlockDefinition(
         required: field.required === true,
         ...(field.maxLength ? { maxLength: field.maxLength } : {}),
         ...(field.options ? { options: field.options } : {}),
+        ...(field.disclosureLabel ? { disclosureLabel: field.disclosureLabel } : {}),
         ...(field.helperText || field.unit ? {
           helperText: [field.helperText, field.unit].filter(Boolean).join(" · "),
         } : {}),
@@ -1396,6 +1412,15 @@ export function buildPracticeDocumentationBlockDefinition(
   };
 }
 
+function validateGroupingFields(group: PracticeDocumentationRepeatableVariantInput, fieldType: (key: string) => string | undefined) {
+  for (const key of group.groupByFieldKeys ?? []) {
+    const type = fieldType(key);
+    if (type !== "select" && type !== "multi_select") {
+      throw new Error("Gruppierungsfelder müssen vorhandene Einfach- oder Mehrfachauswahlen sein.");
+    }
+  }
+}
+
 export function parsePracticeDocumentationBlockDefinition(raw: unknown): PracticeDocumentationBlockDefinition {
   if (!isRecord(raw) || raw.schemaVersion !== PRACTICE_DOCUMENTATION_BLOCK_SCHEMA_VERSION ||
     typeof raw.visibleType !== "string" || !BLOCK_TYPES.includes(raw.visibleType as PracticeDocumentationBlockType) ||
@@ -1423,6 +1448,7 @@ export function parsePracticeDocumentationBlockDefinition(raw: unknown): Practic
       }
       const schema = repeatableQuestion.groupSchema ?? [];
       const fieldsByKey = new Map(schema.map((field) => [field.key, field]));
+      validateGroupingFields(group, (key) => fieldsByKey.get(key)?.type);
       const validOptionValues = (fieldKey: string): Set<string> => {
         const field = fieldsByKey.get(fieldKey);
         if (field?.type === "yes_no") return new Set(["ja", "nein"]);
@@ -1604,6 +1630,7 @@ export function clonePracticeDocumentationBlockDefinition(raw: unknown): Practic
             groupId === "__primary" ? groupId : questionId(groupId),
             {
               ...group,
+              ...(group.groupByFieldKeys ? { groupByFieldKeys: group.groupByFieldKeys.map(fieldId) } : {}),
               ...(group.fieldTexts ? { fieldTexts: mapOutputFieldMap(group.fieldTexts) } : {}),
               ...(group.optionTexts ? { optionTexts: mapOutputOptionMap(group.optionTexts) } : {}),
             },
@@ -1726,6 +1753,7 @@ function freezeDocumentationOutputVariants(
           return [resolvedGroupId, {
             ...(group.itemType ? { itemType: group.itemType } : {}),
             ...(group.inheritInstanceTexts === true ? { inheritInstanceTexts: true } : {}),
+            ...(group.groupByFieldKeys ? { groupByFieldKeys: group.groupByFieldKeys.map(resolveFieldKey) } : {}),
             ...(group.fieldTexts ? {
               fieldTexts: Object.fromEntries(Object.entries(group.fieldTexts).map(([fieldId, output]) => [
                 resolveFieldKey(fieldId), mapRepeatableOutputText(output, groupSchema),

@@ -11,6 +11,7 @@ import {
   validatePracticeDocumentationBlock,
   type PracticeDocumentationBlockInput,
 } from "@/lib/practice/documentationBlocks";
+import { FINDING_REVIEW_STANDARD_BLOCKS } from "@/lib/practice/findingReviewStandard";
 import { formatDocumentationSegmentAnswer } from "@/lib/questionnaire/formatAnswer";
 
 jest.mock("@/components/SelfCheckInQrCode", () => ({ SelfCheckInQrCode: () => null }));
@@ -72,6 +73,56 @@ async function cleanup(root: ReturnType<typeof createRoot>, container: HTMLEleme
 
 describe("produktives internes Dokumentationsformular – Conditional Rules", () => {
   beforeEach(() => fetchMock.mockReset().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) }));
+
+  it("erfasst Routinemassnahmen direkt und speichert besondere Aufgaben auch zugeklappt", async () => {
+    const input = FINDING_REVIEW_STANDARD_BLOCKS.find(({ key }) => key === "measures")!.input;
+    const view = await renderInternalForm(input);
+    const field = (index: number, key: string) => view.container.querySelector<HTMLSelectElement>(`select[data-rg-field="${index}:${key}"]`)!;
+    const choose = async (control: HTMLSelectElement, value: string) => act(async () => {
+      control.value = value;
+      control.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    try {
+      expect(field(0, "measure_type").value).toBe("");
+      expect(view.container.querySelector("[data-rg-add]")).toBeNull();
+      await choose(field(0, "measure_type"), "labor");
+      expect(field(0, "timeframe").value).toBe("");
+      expect(field(0, "diagnostic_status").value).toBe("");
+      await choose(field(0, "timeframe"), "vier_wochen");
+      await choose(field(0, "diagnostic_status"), "termin_vereinbart");
+
+      await act(async () => view.container.querySelector<HTMLButtonElement>("[data-rg-add]")!.click());
+      await choose(field(1, "measure_type"), "labor");
+      const task = field(1, "task_specialist_check");
+      const disclosure = task.closest("details")!;
+      const summary = disclosure.querySelector("summary")!;
+      expect(disclosure.open).toBe(false);
+      expect(field(0, "timeframe").closest("details")).toBeNull();
+      expect(field(0, "task_specialist_check").closest("details")?.open).toBe(false);
+      expect(task.value).toBe("");
+      await act(async () => summary.click());
+      expect(disclosure.open).toBe(true);
+      await choose(task, "facharzt");
+      await act(async () => summary.click());
+      expect(disclosure.open).toBe(false);
+      expect(summary.textContent).toContain("erfasst");
+      await act(async () => summary.click());
+      expect(task.value).toBe("facharzt");
+      await act(async () => summary.click());
+
+      await act(async () => view.container.querySelector<HTMLButtonElement>("[data-q-submit]")!.click());
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const { answers } = JSON.parse(fetchMock.mock.calls[0][1].body);
+      const [routine, special] = JSON.parse(answers[view.definition.questions[0].id]);
+      expect(routine).toMatchObject({ measure_type: "labor", timeframe: "vier_wochen", diagnostic_status: "termin_vereinbart" });
+      expect(routine.patient_decision || "").toBe("");
+      expect(routine.responsible_party || "").toBe("");
+      expect(routine.task_specialist_check || "").toBe("");
+      expect(special.task_specialist_check).toBe("facharzt");
+    } finally {
+      await cleanup(view.root, view.container);
+    }
+  });
 
   it("zeigt das Enddatum nur für 'bis Datum' und validiert es nur dann als Pflichtfeld", async () => {
     const view = await renderInternalForm({

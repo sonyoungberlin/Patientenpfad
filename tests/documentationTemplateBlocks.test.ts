@@ -1799,6 +1799,76 @@ describe("Dokumentationsbausteine der Praxisbibliothek", () => {
     expect(rows(facharztbrief)[1]?.text).toContain("Zusatz: Details B");
   });
 
+  it("gruppiert explizite Feldtexte unabhängig von der Auswahlreihenfolge", () => {
+    const definition = buildPracticeDocumentationBlockDefinition({
+      title: "Aufgaben",
+      blockType: "repeatable",
+      additionalFields: [
+        { id: "task", label: "Aufgabe", type: "text" },
+        { id: "team", label: "Team", type: "multi_select", disclosureLabel: "Weitere Angaben", options: [
+          { value: "red", label: "Rot" }, { value: "blue", label: "Blau" },
+        ] },
+      ],
+      outputVariants: { patientenbrief: { repeatableGroups: { __primary: {
+        inheritInstanceTexts: true,
+        itemType: "listItem",
+        groupByFieldKeys: ["team"],
+        fieldTexts: { team: { documentationSegments: [
+          { kind: "text", text: "Beteiligt: " }, { kind: "selectedOptionList", fieldId: "team" },
+        ] } },
+        optionTexts: { team: { red: { documentationText: "Rot" }, blue: { documentationText: "Blau" } } },
+      } } } },
+    });
+    const copy = clonePracticeDocumentationBlockDefinition(definition);
+    const copiedField = copy.questions[0]!.groupSchema![1]!.key;
+    expect(copiedField).not.toBe("team");
+    expect(copy.questions[0]!.groupSchema![1]!.disclosureLabel).toBe("Weitere Angaben");
+    expect(copy.outputVariants?.patientenbrief?.repeatableGroups?.__primary?.groupByFieldKeys).toEqual([copiedField]);
+    const frozenBlocks = resolvePracticeDocumentationBlocks([{ definition: parsePracticeDocumentationBlockDefinition(definition) }]);
+    const questionId = frozenBlocks[0]!.questions[0]!.id;
+    expect(frozenBlocks[0]!.questions[0]!.groupSchema![1]!.disclosureLabel).toBe("Weitere Angaben");
+    expect(frozenBlocks[0]!.documentationOutputVariants!.patientenbrief!.repeatableGroups![questionId]!.groupByFieldKeys).toEqual(["team"]);
+    const projection = buildPracticeOutputProjection({
+      frozenBlocks,
+      outputVariantId: "patientenbrief",
+      answers: { [questionId]: JSON.stringify([
+        { task: "Eins", team: "blue, red" }, { task: "Zwei", team: "red, blue" }, { task: "Drei", team: "blue" },
+      ]) },
+    });
+    expect(projection.semanticDocument.sections.flatMap(({ items }) => items).filter(({ type }) => type !== "heading")).toEqual([
+      { type: "bodyText", text: "Beteiligt: Rot und Blau" },
+      { type: "listItem", text: "Aufgabe: Eins" },
+      { type: "listItem", text: "Aufgabe: Zwei" },
+      { type: "listItem", text: "Aufgabe: Drei\nBeteiligt: Blau" },
+    ]);
+
+    const expectUnchanged = (
+      entries: Array<Record<string, string>>,
+      configure?: (group: NonNullable<NonNullable<typeof frozenBlocks[number]["documentationOutputVariants"]>[string]["repeatableGroups"]>[string]) => void,
+    ) => {
+      const source = structuredClone(frozenBlocks);
+      const group = source[0]!.documentationOutputVariants!.patientenbrief!.repeatableGroups![questionId]!;
+      configure?.(group);
+      const project = () => buildPracticeOutputProjection({
+        frozenBlocks: source, outputVariantId: "patientenbrief", answers: { [questionId]: JSON.stringify(entries) },
+      });
+      const grouped = project();
+      delete group.groupByFieldKeys;
+      expect(grouped).toEqual(project());
+    };
+    expectUnchanged([{ task: "Eins" }, { task: "Zwei" }]);
+    expectUnchanged([{ task: "Eins", team: "red, unbekannt" }, { task: "Zwei", team: "red, unbekannt" }]);
+    expectUnchanged([{ task: "Eins", team: "red" }, { task: "Zwei", team: "blue" }], (group) => {
+      group.optionTexts!.team!.blue = { documentationText: "Rot" };
+    });
+    expectUnchanged([{ task: "Eins", team: "red" }, { task: "Zwei", team: "red" }], (group) => {
+      group.fieldTexts!.team!.documentationSegments!.push({ kind: "fieldRef", fieldKey: "task" });
+    });
+    expectUnchanged([{ task: "Eins", team: "red, blue" }, { task: "Zwei", team: "red, blue" }], (group) => {
+      group.optionTexts!.team!.blue = { outputMode: "none" };
+    });
+  });
+
   it("übernimmt im gemeinsamen Modus Instanztexte und ersetzt sie ohne doppelte Feldausgaben", () => {
     const definition = buildPracticeDocumentationBlockDefinition({
       title: "Weiteres Vorgehen",

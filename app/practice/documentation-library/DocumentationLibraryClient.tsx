@@ -456,6 +456,7 @@ export default function DocumentationLibraryClient({
           showForOptionValues: field.conditionalValues ?? (field.conditionalValue ? [field.conditionalValue] : []),
           ...(field.maxLength ? { maxLength: field.maxLength } : {}),
           ...(field.helperText ? { helperText: field.helperText } : {}),
+          ...(field.disclosureLabel ? { disclosureLabel: field.disclosureLabel } : {}),
           ...(field.documentationText ? { documentationText: field.documentationText } : {}),
           ...(field.documentationSegments ? { documentationSegments: field.documentationSegments.map(mapRepeatableDocumentationSegment) } : {}),
         }))
@@ -756,6 +757,25 @@ export default function DocumentationLibraryClient({
           [variantId]: {
             ...variant,
             repeatableGroups: { ...variant.repeatableGroups, __primary: nextGroup },
+          },
+        },
+      };
+    });
+  }
+
+  function toggleRepeatableGroupingField(variantId: string, fieldId: string, checked: boolean) {
+    setDraft((current) => {
+      const variant = current.outputVariants[variantId] ?? {};
+      const group = variant.repeatableGroups?.__primary ?? {};
+      const previous = group.groupByFieldKeys ?? [];
+      const keys = checked ? [...previous.filter((key) => key !== fieldId), fieldId] : previous.filter((key) => key !== fieldId);
+      return {
+        ...current,
+        outputVariants: {
+          ...current.outputVariants,
+          [variantId]: {
+            ...variant,
+            repeatableGroups: { ...variant.repeatableGroups, __primary: { ...group, groupByFieldKeys: keys.length ? keys : undefined } },
           },
         },
       };
@@ -1202,6 +1222,12 @@ export default function DocumentationLibraryClient({
           <legend>Optionale Zusatzangaben</legend>
           {draft.additionalFields.map((field, index) => <div key={field.id} style={{ display: "grid", gap: "0.4rem", borderBottom: "1px solid #ddd", paddingBottom: "0.75rem" }}>
             <label>Feldbezeichnung<input value={field.label} onChange={(event) => updateField(index, { label: event.target.value })} required disabled={busy} /></label>
+            {draft.blockType === "repeatable" && <label>Aufklappbarer Bereich (optional; gleicher Name fasst Felder zusammen)<input
+              value={field.disclosureLabel ?? ""}
+              onChange={(event) => updateField(index, { disclosureLabel: event.target.value })}
+              maxLength={120}
+              disabled={busy}
+            /></label>}
             {draft.blockType === "repeatable" && <label>Instanz-Ausgabetext (optional)<textarea value={field.documentationText ?? ""} onChange={(event) => updateField(index, { documentationText: event.target.value })} rows={2} disabled={busy} /></label>}
             <label>Feldtyp<select value={field.type} onChange={(event) => {
               const type = event.target.value as PracticeDocumentationAdditionalFieldInput["type"];
@@ -1331,6 +1357,19 @@ export default function DocumentationLibraryClient({
                       <option value="status">Status</option>
                       <option value="listItem">Listeneintrag</option>
                     </select></label>
+                    <fieldset>
+                      <legend>Gruppieren nach Auswahlfeldern</legend>
+                      {draft.additionalFields.map((field, index) => {
+                        const fieldId = field.id ?? `__new_${index}`;
+                        const position = variant.repeatableGroups?.__primary?.groupByFieldKeys?.indexOf(fieldId) ?? -1;
+                        if (position < 0 && field.type !== "select" && field.type !== "multi_select") return null;
+                        return <label key={fieldId} style={{ display: "block" }}>
+                          <input type="checkbox" checked={position >= 0} disabled={busy}
+                            onChange={(event) => toggleRepeatableGroupingField(id, fieldId, event.target.checked)} />
+                          {position >= 0 ? `${position + 1}. ` : ""}{field.label || `Feld ${index + 1}`}
+                        </label>;
+                      })}
+                    </fieldset>
                     {draft.additionalFields.map((field, index) => {
                       const fieldId = field.id ?? `__new_${index}`;
                       const fieldOptions = additionalFieldOutputOptions(field);
