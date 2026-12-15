@@ -67,7 +67,7 @@ function buildStandardBlocks() {
 
 function projectAnswers(
   templateKey: string,
-  input: Record<string, string | unknown[]>,
+  input: Record<string, string | unknown[] | Record<string, string>>,
   variant: typeof outputVariants[number],
 ): string {
   const template = FINDING_REVIEW_STANDARD_TEMPLATES.find(({ key }) => key === templateKey);
@@ -83,11 +83,24 @@ function projectAnswers(
   for (const [key, value] of Object.entries(input)) {
     const index = blockKeys.indexOf(key);
     if (index < 0) throw new Error(`Block ${key} is not in ${templateKey}`);
-    const question = frozenBlocks.find(({ id }) =>
+    const block = frozenBlocks.find(({ id }) =>
       id === getFindingReviewStandardBlockId(practiceId, key),
-    )?.questions[0];
+    );
+    const question = block?.questions[0];
     if (!question) throw new Error(`Missing primary question for ${key}`);
-    answers[question.id] = typeof value === "string" ? value : JSON.stringify(value);
+    if (Array.isArray(value)) {
+      answers[question.id] = JSON.stringify(value);
+    } else if (typeof value === "object" && value !== null) {
+      for (const [fieldId, fieldValue] of Object.entries(value)) {
+        const targetQuestion = fieldId === "__primary"
+          ? question
+          : block.questions.find(({ id }) => id === fieldId);
+        if (!targetQuestion) throw new Error(`Field ${fieldId} is not in ${key}`);
+        answers[targetQuestion.id] = fieldValue;
+      }
+    } else {
+      answers[question.id] = value;
+    }
   }
   const projection = buildPracticeOutputProjection({ answers, frozenBlocks, outputVariantId: variant });
   return projection.semanticDocument.sections
@@ -95,6 +108,22 @@ function projectAnswers(
     .filter((item) => item.type !== "heading")
     .map((item) => item.text)
     .join("\n\n");
+}
+
+function allSelections(values: readonly string[]): string[][] {
+  const selections: string[][] = [];
+  const visit = (index: number, selected: string[]) => {
+    if (index === values.length) {
+      if (selected.length > 0) selections.push([...selected]);
+      return;
+    }
+    visit(index + 1, selected);
+    selected.push(values[index]!);
+    visit(index + 1, selected);
+    selected.pop();
+  };
+  visit(0, []);
+  return selections;
 }
 
 const findingAnswers = {
@@ -105,16 +134,16 @@ const findingAnswers = {
   }],
   "patient-view": "unveraendert",
   "functional-limitations": "mobilitaet",
-  "patient-concerns": "Ist die bisherige Unterstützung ausreichend?",
+  "patient-concerns": "versorgung",
   counseling: "befundbedeutung,behandlungsmoeglichkeiten",
   understanding: "verstanden",
-  "therapy-goals": [{ goal: "Im Alltag sicherer unterwegs sein.", priority: "Selbstständigkeit" }],
+  "therapy-goals": "selbststaendigkeit",
   measures: [
     {
       measure_type: "labor",
       recommended: "ja",
       patient_decision: "einverstanden",
-      implementation_status: "heute_veranlasst",
+      diagnostic_status: "anforderung_gestellt",
       responsible_party: "hausarztpraxis",
       timeframe: "vier_wochen",
     },
@@ -126,66 +155,56 @@ const findingAnswers = {
       refusal_topics: "nutzen_risiken,folgen_ablehnung,alternativen",
       refusal_details: "Eine Umstellung ist nach erneuter Rücksprache weiterhin möglich.",
     },
+    {
+      measure_type: "facharzt_wiedervorstellung_vereinbart",
+      specialty: "kardiologie",
+      specialist_urgency: "zeitnah",
+    },
   ],
-  controls: [{
-    control_type: "facharzt",
-    timeframe: "vier_wochen",
-    responsible_party: "facharzt",
-  }],
   "safety-net": [{
-    warning_symptom: "Zunehmende Atemnot.",
-    action_if_warning: "Zeitnahe ärztliche Vorstellung.",
+    warning_symptom: "atemnot,brustschmerz",
+    action_if_warning: "notruf_112",
+  }],
+  "co-provider": [{
+    inform: "ja",
+    recipient: "pflegedienst",
+    information_reason: "unterstuetzung",
+    considerations: "funktion",
   }],
 };
 
 const carePlanAnswers = {
-  "care-situation": "Hausärztlich und fachärztlich betreut.",
-  "specialist-care": [{
+  "care-situation": [{
+    care_type: "facharzt",
     specialty: "neurologie",
-    care_aspect: "eine Verlaufskontrolle alle sechs Monate.",
+    care_interval: "halbjaehrlich",
   }],
   "patient-view": "unveraendert",
   "functional-limitations": "alltag",
-  "patient-concerns": "Die Terminorganisation ist belastend.",
+  "patient-concerns": "alltag",
   counseling: "behandlungsmoeglichkeiten,gesundheitliche_risiken",
-  understanding: "weitere_erklaerung",
+  understanding: "unsicher",
   measures: [{
     measure_type: "rehabilitation",
+    service_status: "anfrage_gestellt",
     recommended: "ja",
     patient_decision: "unentschlossen",
   }],
-  "therapy-goals": [{
-    goal: "Selbstständigkeit zu Hause erhalten.",
-    priority: "Schrittweise",
-  }],
-  "care-organization": [{
-    support: "Angehörige helfen bei der Terminorganisation.",
-    participation: "Patientin und Angehörige",
-  }],
-  "plan-agreements": [{
-    agreement: "Wohnortnahes Unterstützungsangebot wird geprüft.",
-    responsible_party: "patient",
-  }],
-  controls: [{
-    control_type: "plan_aktualisierung",
-    timeframe: "sechs_monate",
-    responsible_party: "gemeinsam",
-  }],
+  "therapy-goals": "selbststaendigkeit",
+  "plan-agreements": "notfallplan,mitwirkung",
   "safety-net": [{
-    warning_symptom: "Deutliche Verschlechterung der Selbstständigkeit.",
-    action_if_warning: "Hausärztliche Rücksprache.",
+    warning_symptom: "verschlechterung",
+    action_if_warning: "hausarztpraxis",
   }],
   "co-provider": [{
     inform: "ja",
     recipient: "facharzt",
     recipient_specialty: "neurologie",
-    information_reason: "behandlungsstrategie",
-    relevant_changes: "unterstuetzung,koordination",
-    completed_actions: "Versorgungsplan gemeinsam besprochen.",
+    information_reason: "behandlungsstrategie,unterstuetzung,koordination",
+    completed_actions: "hausarztkontrolle_durchgefuehrt,labor_veranlasst",
     attachments: "facharztbefund",
     considerations: "funktion,abstimmung",
     additional_actions: "versorgung_koordiniert",
-    special_note: "Belastbarkeit bei der weiteren Planung berücksichtigen.",
   }],
 };
 
@@ -439,6 +458,48 @@ describe("praxisübergreifendes Standardpaket für interne Dokumentation", () =>
     expect(byKey.has("health-results")).toBe(false);
   });
 
+  it("erhält wichtige Versorgungsoptionen ohne vorausgewählte medizinische Antworten", () => {
+    const byKey = new Map(FINDING_REVIEW_STANDARD_BLOCKS.map(({ key, input }) => [key, input]));
+    const optionValues = (blockKey: string, fieldId: string) =>
+      byKey.get(blockKey)?.additionalFields?.find(({ id }) => id === fieldId)?.options?.map(({ value }) => value) ?? [];
+
+    expect(optionValues("measures", "measure_type")).toEqual(expect.arrayContaining([
+      "hausarztkontrolle",
+      "wiedervorstellung_bedarf",
+      "plan_aktualisierung",
+      "facharztkontrolle_vereinbaren",
+      "facharztkontrolle_wahrnehmen",
+      "sozialberatung",
+      "selbsthilfe",
+    ]));
+    expect(optionValues("care-situation", "care_type")).toEqual(expect.arrayContaining([
+      "hausarzt",
+      "facharzt",
+      "rehabilitation",
+      "heilmittel",
+      "hilfsmittel",
+      "pflege",
+      "sozialberatung",
+    ]));
+    expect(optionValues("safety-net", "warning_symptom")).toEqual(expect.arrayContaining([
+      "atemnot",
+      "brustschmerz",
+      "bewusstseinsstoerung",
+      "neurologische_symptome",
+    ]));
+    expect(optionValues("safety-net", "action_if_warning")).toEqual(expect.arrayContaining([
+      "notruf_112",
+      "notaufnahme",
+      "bereitschaft_116117",
+      "hausarztpraxis",
+    ]));
+    expect(FINDING_REVIEW_STANDARD_BLOCKS.some(({ input }) =>
+      Object.hasOwn(input, "defaultValue") || input.additionalFields?.some((field) =>
+        Object.hasOwn(field, "defaultValue") || field.options?.some((option) => Object.hasOwn(option, "defaultSelected")),
+      ),
+    )).toBe(false);
+  });
+
   it("liefert für beide Vorlagen vollständige repräsentative Ausgaben aller Varianten", () => {
     const examples = Object.fromEntries([
       [FINDING_REVIEW_STANDARD_TEMPLATES[0]!, findingAnswers],
@@ -455,118 +516,114 @@ describe("praxisübergreifendes Standardpaket für interne Dokumentation", () =>
     expect(examples).toMatchInlineSnapshot(`
 {
   "finding-review": {
-    "facharztbrief": "",
+    "facharztbrief": "Guten Tag,
+
+im Folgenden teilen wir Ihnen die zur weiteren Versorgung ausgewählten Informationen mit.
+
+Dabei geht es um einen Unterstützungs- oder Pflegebedarf. Bitte berücksichtigen Sie bei der weiteren Versorgung funktionelle Einschränkungen.",
     "krankenblatt": "Befund: Facharztbericht. Fachrichtung: Kardiologie. Einordnung: Bekannte Erkrankung unverändert.
 
 Beschwerden unverändert.
 
 Funktion: Mobilität eingeschränkt.
 
-Anliegen: Ist die bisherige Unterstützung ausreichend?
+Anliegen: Versorgung oder Organisation.
 
 Besprochen: Befundbedeutung und Behandlungsmöglichkeiten.
 
 Verständnis bestätigt.
 
-Ziel: Im Alltag sicherer unterwegs sein. Priorität: Selbstständigkeit.
+Therapieziele: Selbstständigkeit erhalten oder wiedergewinnen.
 
-Labor. Empfohlen. Zustimmung. Heute veranlasst. Hausarztpraxis zuständig. 4 Wo.
+Laborkontrolle. Empfehlung: ja. Entscheidung: zugestimmt. Anforderung gestellt. Beteiligt: Hausarztpraxis. 4 Wo.
 
-Medikation. Umstellung. Empfohlen. Abgelehnt. Aufklärung: Nutzen/Risiken; Folgen der Ablehnung; Alternativen besprochen. Aufklärung ergänzt: Eine Umstellung ist nach erneuter Rücksprache weiterhin möglich.
+Medikamentöse Behandlung. Umstellung. Empfehlung: ja. Entscheidung: abgelehnt. Aufklärung: Nutzen/Risiken; Folgen der Ablehnung; Alternativen besprochen. Ergänzende Aufklärung: Eine Umstellung ist nach erneuter Rücksprache weiterhin möglich.
 
-Facharztkontrolle. 4 Wo. Facharztpraxis zuständig.
+Fachärztliche Wiedervorstellung: Termin vereinbart. Fachrichtung: Kardiologie. Dringlichkeit: zeitnah.
 
-Warnsymptom: Zunehmende Atemnot. Vorgehen: Zeitnahe ärztliche Vorstellung.",
+Warnzeichen: Atemnot und Brustschmerz. Bei diesen Warnzeichen: Notruf 112.
+
+Mitbehandlerinformation gewünscht. An: Pflegedienst.",
     "patientenbrief": "Liebe Patientin, lieber Patient,
 
-wir haben den aktuellen Befund gemeinsam eingeordnet und besprochen, was nun wichtig ist.
+wir haben den Befund gemeinsam besprochen und eingeordnet. Hier finden Sie die wichtigsten Inhalte unseres Gesprächs.
 
-Der Befund wurde anhand eines Facharztberichts eingeordnet. Fachrichtung: Kardiologie. Die bekannte Erkrankung ist unverändert.
+Der Befund wurde anhand eines Facharztberichts eingeordnet. Die Fachrichtung ist Kardiologie. Die bekannte Erkrankung ist unverändert.
 
 Ihre Beschwerden sind unverändert.
 
-Sie berichten über folgende funktionelle Einschränkungen: Mobilität eingeschränkt.
+Sie erleben Einschränkungen bei Ihrer Mobilität.
 
-Sie haben folgende Anliegen angesprochen: Ist die bisherige Unterstützung ausreichend?
+Im Gespräch waren Ihnen folgende Themen wichtig: Versorgung oder Organisation.
 
-Zu den besprochenen Themen gehörten: Bedeutung des Befundes und Behandlungsmöglichkeiten.
+Wir haben über Bedeutung des Befundes und Behandlungsmöglichkeiten gesprochen.
 
-Sie haben bestätigt, die besprochenen Inhalte verstanden zu haben.
+Sie haben ausdrücklich bestätigt, die besprochenen Inhalte verstanden zu haben.
 
-Als Therapieziel wurde genannt: Im Alltag sicherer unterwegs sein. Priorität: Selbstständigkeit.
+Sie möchten vor allem Ihre Selbstständigkeit erhalten oder wiedergewinnen.
 
-Folgende Maßnahmen und das weitere Vorgehen haben wir gemeinsam besprochen:
+Über die folgenden Schritte haben wir gesprochen:
 
-Eine Laborkontrolle wurde als nächster Schritt besprochen. Wir empfehlen Ihnen diesen Schritt. Sie sind damit einverstanden. Die Umsetzung wurde heute veranlasst. Die Hausarztpraxis ist zuständig. Zeitrahmen: innerhalb von vier Wochen.
+Eine Laborkontrolle wurde als nächster Schritt besprochen. Wir empfehlen Ihnen diesen Schritt. Sie stimmen diesem Vorschlag zu. Die Anforderung wurde gestellt. An der Umsetzung beteiligt: die Hausarztpraxis. Der nächste Schritt ist innerhalb von vier Wochen vorgesehen.
 
-Eine medikamentöse Behandlung wurde besprochen. Eine Umstellung wurde besprochen. Wir empfehlen Ihnen diesen Schritt. Sie haben den Vorschlag abgelehnt. Nutzen und Risiken wurden besprochen. Mögliche Folgen der Ablehnung wurden besprochen. Alternativen wurden besprochen. Zusätzlich tatsächlich erläutert: Eine Umstellung ist nach erneuter Rücksprache weiterhin möglich.
+Eine medikamentöse Behandlung wurde besprochen. Dabei ging es um eine Umstellung. Wir empfehlen Ihnen diesen Schritt. Sie haben diesen Vorschlag abgelehnt. Nutzen und Risiken wurden besprochen. Mögliche Folgen der Ablehnung wurden besprochen. Alternativen wurden besprochen. Außerdem haben wir erläutert: Eine Umstellung ist nach erneuter Rücksprache weiterhin möglich.
 
-Eine fachärztliche Kontrolle ist vorgesehen. Zeitpunkt: innerhalb von vier Wochen. Zuständig ist die Facharztpraxis.
+Eine fachärztliche Wiedervorstellung wurde vereinbart. Die weitere fachärztliche Betreuung ist in der Fachrichtung Kardiologie vorgesehen. Die Vorstellung ist zeitnah vorgesehen.
 
-Bitte achten Sie auf folgendes Warnsymptom: Zunehmende Atemnot. Falls es auftritt: Zeitnahe ärztliche Vorstellung.",
+Besprochene Warnzeichen: Atemnot und Brustschmerz. Falls eines dieser Warnzeichen auftritt, wählen Sie den Notruf 112.",
   },
   "personal-care-plan": {
-    "facharztbrief": "Für die weitere Mitbehandlung informieren wir Sie über folgende Punkte:
+    "facharztbrief": "Guten Tag,
 
-Adressat: Facharztpraxis. Fachrichtung: Neurologie. Anlass: Änderung der Behandlungsstrategie. Relevante Änderungen: Unterstützungs- oder Pflegebedarf und abgestimmtes weiteres Vorgehen. Bereits erfolgt: Versorgungsplan gemeinsam besprochen. Bitte an den Mitbehandler: funktionelle Einschränkungen berücksichtigen und das weitere Vorgehen mit der Hausarztpraxis abstimmen. Weitere Maßnahmen: unterstützende Versorgung koordiniert. Beigefügt: Facharztbefund. Konkretes Anliegen: Belastbarkeit bei der weiteren Planung berücksichtigen.",
-    "krankenblatt": "Versorgung: Hausärztlich und fachärztlich betreut.
+im Folgenden teilen wir Ihnen die zur weiteren Versorgung ausgewählten Informationen mit.
 
-FA: Neurologie. Aspekt: eine Verlaufskontrolle alle sechs Monate.
+Die fachärztliche Mitbehandlung erfolgt in der Fachrichtung Neurologie. Dabei geht es um eine Änderung der Behandlungsstrategie, einen Unterstützungs- oder Pflegebedarf und das abgestimmte weitere Vorgehen. Wir haben bereits eine hausärztliche Kontrolle durchgeführt und eine Laborkontrolle veranlasst. Bitte berücksichtigen Sie bei der weiteren Versorgung funktionelle Einschränkungen und die Abstimmung des weiteren Vorgehens mit der Hausarztpraxis. Außerdem wurde festgehalten: eine koordinierte unterstützende Versorgung. Beigefügt haben wir den Facharztbefund.",
+    "krankenblatt": "Fachärztliche Betreuung. FA-Fachrichtung: Neurologie. Halbjährlich.
 
 Beschwerden unverändert.
 
 Funktion: Alltagsaktivitäten erschwert.
 
-Anliegen: Die Terminorganisation ist belastend.
+Anliegen: Alltag, Beruf oder Belastbarkeit.
 
 Besprochen: Behandlungsmöglichkeiten und Risiken.
 
-Weiterer Erklärungsbedarf.
+Verständnis noch unsicher.
 
-Ziel: Selbstständigkeit zu Hause erhalten. Priorität: Schrittweise.
+Therapieziele: Selbstständigkeit erhalten oder wiedergewinnen.
 
-Rehabilitation. Empfohlen. Unentschlossen.
+Rehabilitation. Empfehlung: ja. Entscheidung: unentschlossen. Anfrage oder Verordnung gestellt.
 
-Unterstützung: Angehörige helfen bei der Terminorganisation. Beteiligung: Patientin und Angehörige.
+Besprochen: Notfallplan und Aspekte der Eigenverantwortung und Mitwirkung.
 
-Vereinbarung: Wohnortnahes Unterstützungsangebot wird geprüft. Zuständigkeit: Patientin / Patient.
-
-Versorgungsplan aktualisieren. 6 Mon. Gemeinsam zuständig.
-
-Warnsymptom: Deutliche Verschlechterung der Selbstständigkeit. Vorgehen: Hausärztliche Rücksprache.
+Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden. Bei diesen Warnzeichen: Hausarztpraxis kontaktieren.
 
 Mitbehandlerinformation gewünscht. An: Facharztpraxis. Fachgebiet: Neurologie.",
     "patientenbrief": "Liebe Patientin, lieber Patient,
 
-wir haben Ihre aktuelle Versorgungssituation gemeinsam eingeordnet. Diese Übersicht fasst die besprochenen Inhalte und – soweit vereinbart – die nächsten Schritte zusammen.
+Damit Ihre gesundheitliche Versorgung auch weiterhin gut auf Ihre Bedürfnisse abgestimmt ist, fasst diese Übersicht die Inhalte unseres Gesprächs zusammen.
 
-Ihre aktuelle Versorgungssituation: Hausärztlich und fachärztlich betreut.
-
-Die fachärztliche Betreuung erfolgt im Gebiet Neurologie. Für die Versorgung wichtig: eine Verlaufskontrolle alle sechs Monate.
+Sie werden bereits fachärztlich betreut. Die Betreuung erfolgt in der Fachrichtung Neurologie. Die Kontrollen finden halbjährlich statt.
 
 Ihre Beschwerden sind unverändert.
 
-Sie berichten über folgende funktionelle Einschränkungen: Alltagsaktivitäten erschwert.
+Sie erleben Einschränkungen bei Ihren Alltagsaktivitäten.
 
-Sie haben folgende Anliegen angesprochen: Die Terminorganisation ist belastend.
+Im Gespräch waren Ihnen folgende Themen wichtig: Alltag, Beruf oder Belastbarkeit.
 
-Zu den besprochenen Themen gehörten: Behandlungsmöglichkeiten und gesundheitliche Risiken.
+Wir haben über Behandlungsmöglichkeiten und gesundheitliche Risiken gesprochen.
 
-Sie haben weiteren Erklärungsbedarf angesprochen.
+Bei einigen Punkten waren Sie noch unsicher oder hatten weiteren Erklärungsbedarf.
 
-Als Therapieziel wurde genannt: Selbstständigkeit zu Hause erhalten. Priorität: Schrittweise.
+Sie möchten vor allem Ihre Selbstständigkeit erhalten oder wiedergewinnen.
 
-Folgende Maßnahmen und das weitere Vorgehen haben wir gemeinsam besprochen:
+Über die folgenden Schritte haben wir gesprochen:
 
-Eine Rehabilitation wurde besprochen. Wir empfehlen Ihnen diesen Schritt. Sie sind noch unentschlossen.
+Eine Rehabilitation wurde besprochen. Wir empfehlen Ihnen diesen Schritt. Sie sind noch unentschlossen. Eine Anfrage oder Verordnung wurde gestellt.
 
-Als Unterstützung ist vorgesehen: Angehörige helfen bei der Terminorganisation. Beteiligt sind: Patientin und Angehörige.
+Gemeinsam haben wir besprochen: Notfallplan und Aspekte der Eigenverantwortung und Mitwirkung.
 
-Individuell vereinbart: Wohnortnahes Unterstützungsangebot wird geprüft. Sie kümmern sich darum.
-
-Eine Aktualisierung des Versorgungsplans ist vorgesehen. Zeitpunkt: innerhalb von sechs Monaten. Sie und die Praxis kümmern sich gemeinsam darum.
-
-Bitte achten Sie auf folgendes Warnsymptom: Deutliche Verschlechterung der Selbstständigkeit. Falls es auftritt: Hausärztliche Rücksprache.",
+Besprochene Warnzeichen: deutliche Verschlechterung der besprochenen Beschwerden. Falls eines dieser Warnzeichen auftritt, kontaktieren Sie Ihre Hausarztpraxis.",
   },
 }
 `);
@@ -580,6 +637,20 @@ Bitte achten Sie auf folgendes Warnsymptom: Deutliche Verschlechterung der Selbs
     }
   });
 
+  it("erfindet bei Warnzeichen ohne festgelegtes Vorgehen keine konkrete Handlungsanweisung", () => {
+    const output = projectAnswers("finding-review", {
+      "safety-net": [{
+        warning_symptom: "atemnot",
+        action_if_warning: "kein_vorgehen",
+      }],
+    }, "patientenbrief");
+
+    expect(output).toContain("Besprochene Warnzeichen: Atemnot.");
+    expect(output).toContain("Für diese Warnzeichen wurde kein konkretes Vorgehen festgelegt.");
+    expect(output).not.toContain("Notruf");
+    expect(output).not.toContain("Notaufnahme");
+  });
+
   it("erzeugt Facharztinformation nur bei ausdrücklicher Auswahl und begrenzt sie auf relevante Angaben", () => {
     const noRequest = projectAnswers("finding-review", {
       "co-provider": [{
@@ -587,6 +658,9 @@ Bitte achten Sie auf folgendes Warnsymptom: Deutliche Verschlechterung der Selbs
         recipient: "facharzt",
         recipient_specialty: "kardiologie",
         information_reason: "medikamentenaenderung",
+        completed_actions: "labor_veranlasst",
+        attachments: "facharztbefund",
+        considerations: "funktion",
       }],
     }, "facharztbrief");
     expect(noRequest).toBe("");
@@ -596,23 +670,408 @@ Bitte achten Sie auf folgendes Warnsymptom: Deutliche Verschlechterung der Selbs
         inform: "ja",
         recipient: "facharzt",
         recipient_specialty: "kardiologie",
+        recipient_specialty_other: "Neurologie",
         information_reason: "medikamentenaenderung",
-        relevant_changes: "therapie,funktion",
-        completed_actions: "Laborkontrolle veranlasst.",
+        completed_actions: "labor_veranlasst",
+        completed_action_other: "Unbestätigte Maßnahme",
         attachments: "facharztbefund",
-        considerations: "funktion,abstimmung",
-        special_note: "Bitte Verlauf rückmelden.",
+        other_attachment: "Nicht beigefügtes Dokument",
+        considerations: "funktion,abstimmung,sonstige",
+        consideration_other: "Verlauf rückmelden",
       }],
       findings: [{ source_type: "labor", assessment: "unauffaellig" }],
     }, "facharztbrief");
 
-    expect(selected).toContain("Relevante Änderungen: therapeutisches Vorgehen und funktionelle Einschränkung.");
-    expect(selected).toContain("Bitte an den Mitbehandler: funktionelle Einschränkungen berücksichtigen und das weitere Vorgehen mit der Hausarztpraxis abstimmen.");
-    expect(selected).toContain("Laborkontrolle veranlasst.");
-    expect(selected).toContain("Beigefügt: Facharztbefund.");
-    expect(selected).toContain("Bitte Verlauf rückmelden.");
+    expect(selected).toContain("Dabei geht es um eine Medikamentenänderung.");
+    expect(selected).toContain("Bitte berücksichtigen Sie bei der weiteren Versorgung funktionelle Einschränkungen und die Abstimmung des weiteren Vorgehens mit der Hausarztpraxis.");
+    expect(selected).toContain("Wir haben bereits eine Laborkontrolle veranlasst.");
+    expect(selected).toContain("Beigefügt haben wir den Facharztbefund.");
+    expect(selected).toContain("Weitere Bitte: Verlauf rückmelden.");
+    expect(selected).not.toContain("An: Facharztpraxis");
     expect(selected).not.toContain("Befundquelle");
     expect(selected).not.toContain("unauffällig");
+    expect(selected).not.toContain("Neurologie");
+    expect(selected).not.toContain("Unbestätigte Maßnahme");
+    expect(selected).not.toContain("Nicht beigefügtes Dokument");
+  });
+
+  it("verknüpft alle Patienten- und Mitbehandleroptionen grammatikalisch anschlussfähig", () => {
+    const limitationPhrases: Record<string, string> = {
+      belastbarkeit: "Ihrer Belastbarkeit",
+      mobilitaet: "Ihrer Mobilität",
+      alltag: "Ihren Alltagsaktivitäten",
+      teilhabe: "Ihrer beruflichen oder sozialen Teilhabe",
+    };
+    const limitationValues = [...Object.keys(limitationPhrases), "sonstige"];
+    for (const selection of allSelections(limitationValues)) {
+      const output = projectAnswers("finding-review", {
+        "functional-limitations": {
+          __primary: selection.join(","),
+          functional_limitation_other: "Treppensteigen",
+        },
+      }, "patientenbrief");
+
+      if (selection.some((value) => value !== "sonstige")) {
+        expect(output).toContain("Sie erleben Einschränkungen bei ");
+      }
+      for (const value of selection) {
+        if (limitationPhrases[value]) expect(output).toContain(limitationPhrases[value]!);
+      }
+      if (selection.includes("sonstige")) {
+        expect(output).toContain("Eine weitere Einschränkung betrifft: Treppensteigen.");
+      }
+      expect(output).not.toContain("Funktionelle Einschränkungen:");
+    }
+
+    const goalPhrases: Record<string, string> = {
+      beschwerden_lindern: "Ihre Beschwerden lindern",
+      alltag_bewaeltigen: "Ihren Alltag besser bewältigen",
+      selbststaendigkeit: "Ihre Selbstständigkeit erhalten oder wiedergewinnen",
+      verschlechterung_verhindern: "einer Verschlechterung vorbeugen",
+      erkrankung_kontrollieren: "Ihre Erkrankung besser kontrollieren",
+      behandlung_vereinfachen: "Ihre Behandlung vereinfachen oder besser vertragen",
+      sonstiges: "",
+    };
+    for (const selection of allSelections(Object.keys(goalPhrases))) {
+      const output = projectAnswers("finding-review", {
+        "therapy-goals": {
+          __primary: selection.join(","),
+          goal_other: "sich im Alltag sicherer fühlen",
+        },
+      }, "patientenbrief");
+
+      if (selection.some((value) => value !== "sonstiges")) {
+        expect(output).toContain("Sie möchten vor allem ");
+      }
+      for (const value of selection) {
+        if (goalPhrases[value]) expect(output).toContain(goalPhrases[value]!);
+      }
+      if (selection.includes("sonstiges")) {
+        expect(output).toContain("Außerdem ist Ihnen wichtig: sich im Alltag sicherer fühlen.");
+      }
+    }
+
+    const measuresBlock = FINDING_REVIEW_STANDARD_BLOCKS.find(({ key }) => key === "measures")!.input;
+    const measureOptions = measuresBlock.additionalFields!.find(({ id }) => id === "measure_type")!.options!;
+    const measureOutputMap = measuresBlock.outputVariants!.patientenbrief!.repeatableGroups!.__primary!.optionTexts!.measure_type!;
+    for (const { value } of measureOptions) {
+      const output = projectAnswers("finding-review", {
+        measures: [{ measure_type: value, specialty: "neurologie", medication_change: "umstellung" }],
+      }, "patientenbrief");
+      const expected = measureOutputMap[value]?.documentationText;
+
+      expect(expected).toBeTruthy();
+      expect(output).toContain(expected!);
+    }
+
+    const medicationOptions = measuresBlock.additionalFields!.find(({ id }) => id === "medication_change")!.options!;
+    const medicationOutputMap = measuresBlock.outputVariants!.patientenbrief!.repeatableGroups!.__primary!.optionTexts!.medication_change!;
+    for (const { value } of medicationOptions) {
+      const output = projectAnswers("finding-review", {
+        measures: [{ measure_type: "medikament", medication_change: value }],
+      }, "patientenbrief");
+
+      expect(output).toContain("Eine medikamentöse Behandlung wurde besprochen.");
+      expect(output).toContain(medicationOutputMap[value]!.documentationText!);
+      expect(output).not.toMatch(/Eine medikamentöse Behandlung wurde besprochen\. Eine .* wurde besprochen\./);
+    }
+
+    const measureGroup = measuresBlock.outputVariants!.patientenbrief!.repeatableGroups!.__primary!;
+    const measureFieldParents: Record<string, string> = {
+      specialty: "facharzt_wiedervorstellung_vereinbart",
+      specialist_urgency: "facharzt_wiedervorstellung_vereinbart",
+      patient_decision: "labor",
+      medication_change: "medikament",
+      lifestyle_goals: "lebensstil",
+      readiness: "lebensstil",
+      barriers: "labor",
+      diagnostic_status: "labor",
+      medication_status: "medikament",
+      service_status: "rehabilitation",
+      lifestyle_status: "lebensstil",
+      responsible_party: "labor",
+      timeframe: "labor",
+      refusal_topics: "medikament",
+    };
+    for (const [fieldId, measureType] of Object.entries(measureFieldParents)) {
+      const field = measuresBlock.additionalFields!.find(({ id }) => id === fieldId)!;
+      const values = field.options!.map(({ value }) => value);
+      const selections = field.type === "multi_select" ? allSelections(values) : values.map((value) => [value]);
+      const outputMap = measureGroup.optionTexts?.[fieldId] ?? {};
+
+      for (const selection of selections) {
+        const measureAnswers: Record<string, string> = {
+          measure_type: measureType,
+          specialty: "neurologie",
+          patient_decision: "einverstanden",
+          individual_timeframe: "innerhalb von sechs Wochen",
+        };
+        measureAnswers[fieldId] = selection.join(",");
+        if (fieldId === "refusal_topics") measureAnswers.patient_decision = "abgelehnt";
+        if (fieldId === "specialty" && selection.includes("weitere")) measureAnswers.specialty_other = "Schmerzmedizin";
+
+        const output = projectAnswers("finding-review", { measures: [measureAnswers] }, "patientenbrief");
+        for (const value of selection) {
+          const phrase = outputMap[value]?.documentationText;
+          if (phrase) expect(output).toContain(phrase);
+        }
+        if (fieldId === "specialty" && selection.includes("weitere")) {
+          expect(output).toContain("Die weitere fachärztliche Betreuung ist in der Fachrichtung Schmerzmedizin vorgesehen.");
+          expect(output).not.toContain("Weitere Fachrichtung.");
+        }
+        if (fieldId === "timeframe" && selection.includes("individuell")) {
+          expect(output).toContain("Der Zeitraum für den nächsten Schritt ist innerhalb von sechs Wochen.");
+        }
+      }
+    }
+
+    const recommendedOutput = projectAnswers("finding-review", {
+      measures: [{ measure_type: "labor", recommended: "ja" }],
+    }, "patientenbrief");
+    expect(recommendedOutput).toContain("Wir empfehlen Ihnen diesen Schritt.");
+
+    const coProviderBlock = FINDING_REVIEW_STANDARD_BLOCKS.find(({ key }) => key === "co-provider")!.input;
+    const coProviderGroup = coProviderBlock.outputVariants!.facharztbrief!.repeatableGroups!.__primary!;
+    const coProviderListFields = [
+      { fieldId: "information_reason", otherFieldId: "information_reason_other" },
+      { fieldId: "completed_actions", otherFieldId: "completed_action_other" },
+      { fieldId: "attachments", otherFieldId: "other_attachment" },
+      { fieldId: "considerations", otherFieldId: "consideration_other" },
+      { fieldId: "additional_actions", otherFieldId: "additional_action_other" },
+    ];
+    for (const { fieldId, otherFieldId } of coProviderListFields) {
+      const fieldOptions = coProviderBlock.additionalFields!.find(({ id }) => id === fieldId)!.options!;
+      for (const selection of allSelections(fieldOptions.map(({ value }) => value))) {
+        const coProviderAnswers: Record<string, string> = {
+          inform: "ja",
+          recipient: "facharzt",
+          recipient_specialty: "neurologie",
+          information_reason: fieldId === "information_reason" ? selection.join(",") : "medikamentenaenderung",
+          [fieldId]: selection.join(","),
+        };
+        if (selection.includes("sonstige")) coProviderAnswers[otherFieldId] = "eine individuell abgestimmte Maßnahme";
+
+        const output = projectAnswers("personal-care-plan", {
+          "co-provider": [coProviderAnswers],
+        }, "facharztbrief");
+
+        expect(output).toContain("Guten Tag,");
+        expect(output).not.toContain("An: Facharztpraxis");
+        for (const value of selection) {
+          const phrase = coProviderGroup.optionTexts?.[fieldId]?.[value]?.documentationText;
+          if (phrase) expect(output).toContain(phrase);
+        }
+        if (fieldId === "information_reason" && selection.includes("unterstuetzung")) {
+          expect(output).toContain("einen Unterstützungs- oder Pflegebedarf");
+        }
+      }
+    }
+
+    const recipientField = coProviderBlock.additionalFields!.find(({ id }) => id === "recipient")!;
+    const specialtyField = coProviderBlock.additionalFields!.find(({ id }) => id === "recipient_specialty")!;
+    for (const { value } of recipientField.options!) {
+      const recipientAnswers: Record<string, string> = {
+        inform: "ja",
+        recipient: value,
+        information_reason: "medikamentenaenderung",
+        recipient_specialty: value === "facharzt" ? "neurologie" : "",
+        recipient_other: value === "sonstige" ? "Therapiezentrum" : "",
+      };
+      const output = projectAnswers("personal-care-plan", {
+        "co-provider": [recipientAnswers],
+      }, "facharztbrief");
+
+      expect(output).toContain("Guten Tag,");
+      expect(output).not.toContain("An: Facharztpraxis");
+      if (value === "facharzt") expect(output).toContain("Die fachärztliche Mitbehandlung erfolgt in der Fachrichtung Neurologie.");
+      if (value === "sonstige") expect(output).toContain("Die Mitteilung richtet sich an folgende Stelle: Therapiezentrum.");
+    }
+
+    const specialtyValues = specialtyField.options!.map(({ value }) => value);
+    for (const value of specialtyValues) {
+      const recipientAnswers: Record<string, string> = {
+        inform: "ja",
+        recipient: "facharzt",
+        recipient_specialty: value,
+        recipient_specialty_other: value === "weitere" ? "Schmerzmedizin" : "",
+        information_reason: "medikamentenaenderung",
+      };
+      const output = projectAnswers("personal-care-plan", {
+        "co-provider": [recipientAnswers],
+      }, "facharztbrief");
+
+      if (value === "weitere") expect(output).toContain("Die Fachrichtung ist Schmerzmedizin.");
+      else expect(output).toContain(`Die fachärztliche Mitbehandlung erfolgt in der Fachrichtung ${specialtyField.options!.find((option) => option.value === value)!.label}.`);
+    }
+  });
+
+  it("prüft alle Patientenwahlfelder und Warnzeichen-/Vorgehensoptionen in der Projektion", () => {
+    const patientViewBlock = FINDING_REVIEW_STANDARD_BLOCKS.find(({ key }) => key === "patient-view")!.input;
+    const patientViewMap = patientViewBlock.outputVariants!.patientenbrief!.optionTexts!.__primary!;
+    for (const { value } of patientViewBlock.options!) {
+      const output = projectAnswers("finding-review", { "patient-view": value! }, "patientenbrief");
+      expect(output).toContain(patientViewMap[value!]!.documentationText!);
+    }
+
+    const concernBlock = FINDING_REVIEW_STANDARD_BLOCKS.find(({ key }) => key === "patient-concerns")!.input;
+    const concernMap = concernBlock.outputVariants!.patientenbrief!.optionTexts!.__primary!;
+    const concernValues = concernBlock.options!.map(({ value }) => value!);
+    for (const selection of allSelections(concernValues)) {
+      const output = projectAnswers("finding-review", {
+        "patient-concerns": { __primary: selection.join(","), concern_other: "Unterstützung im Alltag" },
+      }, "patientenbrief");
+
+      if (selection.some((value) => value !== "sonstiges")) {
+        expect(output).toContain("Im Gespräch waren Ihnen folgende Themen wichtig:");
+      }
+      for (const value of selection) {
+        const phrase = concernMap[value]?.documentationText;
+        if (phrase) expect(output).toContain(phrase);
+      }
+      if (selection.includes("sonstiges")) expect(output).toContain("Außerdem: Unterstützung im Alltag.");
+      else expect(output).not.toContain("Unterstützung im Alltag");
+    }
+
+    const counselingBlock = FINDING_REVIEW_STANDARD_BLOCKS.find(({ key }) => key === "counseling")!.input;
+    const counselingMap = counselingBlock.outputVariants!.patientenbrief!.optionTexts!.__primary!;
+    for (const selection of allSelections(counselingBlock.options!.map(({ value }) => value!))) {
+      const output = projectAnswers("finding-review", { counseling: selection.join(",") }, "patientenbrief");
+      expect(output).toContain("Wir haben über ");
+      for (const value of selection) {
+        expect(output).toContain(counselingMap[value]!.documentationText!);
+      }
+    }
+
+    const understandingBlock = FINDING_REVIEW_STANDARD_BLOCKS.find(({ key }) => key === "understanding")!.input;
+    const understandingMap = understandingBlock.outputVariants!.patientenbrief!.optionTexts!.__primary!;
+    for (const { value } of understandingBlock.options!) {
+      const output = projectAnswers("finding-review", {
+        understanding: { __primary: value!, understanding_details: "die weitere Erklärung" },
+      }, "patientenbrief");
+
+      expect(output).toContain(understandingMap[value!]!.documentationText!);
+      if (value === "unsicher") expect(output).toContain("Noch offen ist: die weitere Erklärung");
+      else expect(output).not.toContain("die weitere Erklärung");
+    }
+
+    const agreementBlock = FINDING_REVIEW_STANDARD_BLOCKS.find(({ key }) => key === "plan-agreements")!.input;
+    const agreementMap = agreementBlock.outputVariants!.patientenbrief!.optionTexts!.__primary!;
+    for (const selection of allSelections(agreementBlock.options!.map(({ value }) => value!))) {
+      const output = projectAnswers("personal-care-plan", {
+        "plan-agreements": { __primary: selection.join(","), agreement_other: "ein weiterer Gesprächstermin" },
+      }, "patientenbrief");
+
+      if (selection.some((value) => value !== "sonstiges")) {
+        expect(output).toContain("Gemeinsam haben wir besprochen:");
+      }
+      for (const value of selection) {
+        const phrase = agreementMap[value]?.documentationText;
+        if (phrase) expect(output).toContain(phrase);
+      }
+      if (selection.includes("sonstiges")) {
+        expect(output).toContain("Zusätzlich haben wir vereinbart: ein weiterer Gesprächstermin.");
+      }
+    }
+
+    const safetyBlock = FINDING_REVIEW_STANDARD_BLOCKS.find(({ key }) => key === "safety-net")!.input;
+    const safetyGroup = safetyBlock.outputVariants!.patientenbrief!.repeatableGroups!.__primary!;
+    const warningField = safetyBlock.additionalFields!.find(({ id }) => id === "warning_symptom")!;
+    const warningMap = safetyGroup.optionTexts!.warning_symptom!;
+    for (const selection of allSelections(warningField.options!.map(({ value }) => value))) {
+      const output = projectAnswers("finding-review", {
+        "safety-net": [{
+          warning_symptom: selection.join(","),
+          warning_other: "plötzlich auftretende Beschwerden",
+          action_if_warning: "kein_vorgehen",
+        }],
+      }, "patientenbrief");
+
+      for (const value of selection) {
+        const phrase = warningMap[value]?.documentationText;
+        if (phrase) expect(output).toContain(phrase);
+      }
+      if (selection.includes("sonstiges")) {
+        expect(output).toContain("Weiteres besprochenes Warnzeichen: plötzlich auftretende Beschwerden.");
+      }
+      expect(output).toContain("Für diese Warnzeichen wurde kein konkretes Vorgehen festgelegt.");
+    }
+
+    const actionMap = safetyGroup.optionTexts!.action_if_warning!;
+    const actionExamples: Record<string, string> = {
+      notruf_112: "wählen Sie den Notruf 112",
+      notaufnahme: "suchen Sie die Notaufnahme auf",
+      bereitschaft_116117: "kontaktieren Sie den Bereitschaftsdienst unter 116117",
+      hausarztpraxis: "kontaktieren Sie Ihre Hausarztpraxis",
+      individuell: "gilt das individuell vereinbarte Vorgehen: Rücksprache mit der Praxis",
+      kein_vorgehen: "wurde kein konkretes Vorgehen festgelegt",
+    };
+    for (const { value } of safetyBlock.additionalFields!.find(({ id }) => id === "action_if_warning")!.options!) {
+      const output = projectAnswers("finding-review", {
+        "safety-net": [{
+          warning_symptom: "atemnot",
+          action_if_warning: value,
+          action_other: "Rücksprache mit der Praxis",
+        }],
+      }, "patientenbrief");
+      expect(output).toContain(actionExamples[value]!);
+      expect(actionMap[value]).toBeDefined();
+    }
+
+    const careBlock = FINDING_REVIEW_STANDARD_BLOCKS.find(({ key }) => key === "care-situation")!.input;
+    const careGroup = careBlock.outputVariants!.patientenbrief!.repeatableGroups!.__primary!;
+    const careTypeField = careBlock.additionalFields!.find(({ id }) => id === "care_type")!;
+    for (const { value } of careTypeField.options!) {
+      const output = projectAnswers("personal-care-plan", {
+        "care-situation": [{
+          care_type: value,
+          specialty: "neurologie",
+          specialty_other: "Schmerzmedizin",
+          care_interval: "halbjaehrlich",
+          care_interval_other: "nach dem Kontrolltermin",
+          care_type_other: "ambulante Unterstützung",
+        }],
+      }, "patientenbrief");
+      const phrase = careGroup.optionTexts!.care_type![value]!.documentationText;
+
+      if (phrase) expect(output).toContain(phrase);
+      if (value === "sonstiges") expect(output).toContain("Es besteht außerdem folgende Versorgung: ambulante Unterstützung.");
+      else expect(output).not.toContain("ambulante Unterstützung");
+      if (value !== "facharzt") expect(output).not.toContain("Die Betreuung erfolgt in der Fachrichtung Neurologie.");
+    }
+
+    const intervalField = careBlock.additionalFields!.find(({ id }) => id === "care_interval")!;
+    for (const { value } of intervalField.options!) {
+      const output = projectAnswers("personal-care-plan", {
+        "care-situation": [{
+          care_type: "facharzt",
+          specialty: "neurologie",
+          care_interval: value,
+          care_interval_other: "nach dem Kontrolltermin",
+        }],
+      }, "patientenbrief");
+      const phrase = careGroup.optionTexts!.care_interval![value]!.documentationText;
+
+      if (phrase) expect(output).toContain(phrase);
+      if (value === "individuell") expect(output).toContain("Das Kontrollintervall lautet: nach dem Kontrolltermin.");
+    }
+
+    const specialtyField = careBlock.additionalFields!.find(({ id }) => id === "specialty")!;
+    for (const { value, label } of specialtyField.options!) {
+      const output = projectAnswers("personal-care-plan", {
+        "care-situation": [{
+          care_type: "facharzt",
+          specialty: value,
+          specialty_other: "Schmerzmedizin",
+        }],
+      }, "patientenbrief");
+
+      if (value === "weitere") {
+        expect(output).toContain("Die Betreuung erfolgt in der Fachrichtung Schmerzmedizin.");
+        expect(output).not.toContain("Weitere Fachrichtung.");
+      } else {
+        expect(output).toContain(`Die Betreuung erfolgt in der Fachrichtung ${label}.`);
+      }
+    }
   });
 
   it("gibt die jeweilige Begrüßung aus, wenn der erste Baustein leer bleibt", () => {
@@ -620,12 +1079,12 @@ Bitte achten Sie auf folgendes Warnsymptom: Deutliche Verschlechterung der Selbs
       {
         templateKey: "finding-review",
         answers: { "patient-view": "unveraendert" },
-        greeting: "Liebe Patientin, lieber Patient,\n\nwir haben den aktuellen Befund gemeinsam eingeordnet",
+        greeting: "Liebe Patientin, lieber Patient,\n\nwir haben den Befund gemeinsam besprochen und eingeordnet",
       },
       {
         templateKey: "personal-care-plan",
         answers: { "patient-view": "unveraendert" },
-        greeting: "Liebe Patientin, lieber Patient,\n\nwir haben Ihre aktuelle Versorgungssituation gemeinsam eingeordnet",
+        greeting: "Liebe Patientin, lieber Patient,\n\nDamit Ihre gesundheitliche Versorgung auch weiterhin gut auf Ihre Bedürfnisse abgestimmt ist",
       },
     ];
 
@@ -641,13 +1100,13 @@ Bitte achten Sie auf folgendes Warnsymptom: Deutliche Verschlechterung der Selbs
   it("projiziert die wiederhergestellten strukturierten Maßnahmenfelder in Brief und Krankenblatt", () => {
     const measures = [
       {
-        measure_type: "facharzt",
+        measure_type: "facharzt_wiedervorstellung_vereinbart",
         specialty: "neurologie",
-        specialist_visit_type: "weiterbehandlung",
         specialist_urgency: "zeitnah",
         recommended: "ja",
         patient_decision: "einverstanden",
         barriers: "organisatorisch,zeitlich",
+        responsible_party: "patient,angehoerige",
       },
       {
         measure_type: "lebensstil",
@@ -655,24 +1114,25 @@ Bitte achten Sie auf folgendes Warnsymptom: Deutliche Verschlechterung der Selbs
         readiness: "unsicher",
       },
       {
-        measure_type: "unterstuetzung",
-        support_type: "ernaehrungsberatung",
+        measure_type: "ernaehrungsberatung",
+        service_status: "anfrage_gestellt",
       },
     ];
     const patientLetter = projectAnswers("finding-review", { measures }, "patientenbrief");
     const chartNote = projectAnswers("finding-review", { measures }, "krankenblatt");
 
-    expect(patientLetter).toContain("Art der Vorstellung: Weiterbehandlung.");
+    expect(patientLetter).toContain("Eine fachärztliche Wiedervorstellung wurde vereinbart.");
     expect(patientLetter).toContain("Die Vorstellung ist zeitnah vorgesehen.");
-    expect(patientLetter).toContain("Als besprochene Lebensstilziele wurden Rauchstopp und mehr Bewegung.");
+    expect(patientLetter).toContain("Sie möchten mit dem Rauchen aufhören und mehr Bewegung in den Alltag bringen.");
     expect(patientLetter).toContain("Sie sind noch unsicher.");
-    expect(patientLetter).toContain("Konkret ging es um eine Ernährungsberatung.");
-    expect(patientLetter).toContain("Als Umsetzungshindernisse wurden genannt: organisatorische Gründe und zeitliche Gründe.");
-    expect(chartNote).toContain("Weiterbehandlung.");
+    expect(patientLetter).toContain("Eine Ernährungsberatung wurde besprochen.");
+    expect(patientLetter).toContain("Bei der Umsetzung sehen Sie folgende Hindernisse: organisatorische Hürden und zeitliche Hürden.");
+    expect(patientLetter).toContain("An der Umsetzung beteiligt: Sie und Ihre Angehörigen oder Bezugspersonen.");
+    expect(chartNote).toContain("Fachärztliche Wiedervorstellung: Termin vereinbart");
     expect(chartNote).toContain("Dringlichkeit: zeitnah.");
     expect(chartNote).toContain("Lebensstilziele: Rauchstopp und Bewegung.");
     expect(chartNote).toContain("Unsicher.");
-    expect(chartNote).toContain("Ernährungsberatung.");
+    expect(chartNote).toContain("Ernährungsberatung. Anfrage oder Verordnung gestellt.");
     expect(chartNote).toContain("Hindernisse: organisatorisch und zeitlich.");
   });
 
