@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
+
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     $transaction: jest.fn(),
@@ -15,21 +19,26 @@ import {
 } from "@/lib/practice/documentationBlocks";
 import {
   buildFunctionalSupportStandardDefinitions,
-  FUNCTIONAL_SUPPORT_ACTIVITY_FIELDS,
+  FUNCTIONAL_SUPPORT_MAX_ADDITIONAL_FIELDS,
   FUNCTIONAL_SUPPORT_STANDARD_BLOCKS,
   FUNCTIONAL_SUPPORT_STANDARD_NAME,
   FUNCTIONAL_SUPPORT_STANDARD_OUTPUT_VARIANTS,
-  FUNCTIONAL_SUPPORT_TASK_OPTION_LABELS,
   getFunctionalSupportStandardBlockId,
   getFunctionalSupportStandardPlacements,
   getFunctionalSupportStandardTemplateId,
 } from "@/lib/practice/functionalSupportStandard";
 import {
   installFunctionalSupportStandard,
-  updateFunctionalSupportStandardLabels,
+  updateFunctionalSupportStandard,
 } from "@/lib/practice/installFunctionalSupportStandard";
 import { buildPracticeOutputProjection } from "@/lib/questionnaire/practiceOutputProjection";
 import { computeVisibleQuestionIds } from "@/lib/questionnaire/conditionalLogic";
+import { validateFrozenAnswers } from "@/lib/questionnaire/validateFrozenAnswers";
+import { serializeInternalTemplateLayout } from "@/lib/questionnaire/internalBlockLayout";
+import {
+  functionalSupportPackageDigest,
+  isHistoricalFunctionalSupportPackage,
+} from "@/lib/practice/functionalSupportStandardComparison";
 
 const practiceId = "practice-functional-support";
 const transaction = prisma.$transaction as jest.Mock;
@@ -54,6 +63,101 @@ function buildFrozenStandard() {
   };
 }
 
+type HistoricalBlock = {
+  id: string;
+  title: string;
+  block_type: string;
+  definition: Record<string, any>;
+};
+
+const historicalFixture = JSON.parse(gunzipSync(readFileSync(
+  join(__dirname, "fixtures/functionalSupportStandardHistory.json.gz"),
+)).toString("utf8")) as {
+  sourceCommits: { original: string; labelFix: string };
+  cases: { original: HistoricalBlock[]; corrected: HistoricalBlock[] };
+};
+
+function currentBlocksAsRows(): HistoricalBlock[] {
+  return buildFunctionalSupportStandardDefinitions(practiceId).map(({ input, definition }) => ({
+    id: definition.block.id,
+    title: input.title,
+    block_type: input.blockType,
+    definition,
+  }));
+}
+
+function installUpdateFixture(blocks: readonly HistoricalBlock[]) {
+  const rows = blocks.map(({ id, title, block_type, definition }) => ({
+    id,
+    practice_id: practiceId,
+    is_active: true,
+    title,
+    block_type,
+    definition: structuredClone(definition),
+  }));
+  const templates = [{ id: getFunctionalSupportStandardTemplateId(practiceId), name: FUNCTIONAL_SUPPORT_STANDARD_NAME,
+    practice_id: practiceId, block_layout: serializeInternalTemplateLayout(getFunctionalSupportStandardPlacements(practiceId), ["patientenbrief"]) }];
+  const tx = {
+    practiceDocumentationTemplate: {
+      findMany: jest.fn(async () => templates),
+      findUnique: jest.fn(async () => templates[0]),
+      update: jest.fn(),
+    },
+    practiceDocumentationBlock: {
+      findMany: jest.fn(async () => rows),
+      findUnique: jest.fn(async ({ where }: { where: { id: string } }) => rows.find(({ id }) => id === where.id)),
+      update: jest.fn(async ({ where, data }: { where: { id: string }; data: object }) =>
+        Object.assign(rows.find(({ id }) => id === where.id)!, data)),
+    },
+    patientQuestionnaireSession: { update: jest.fn(), updateMany: jest.fn() },
+  };
+  transaction.mockImplementation(async (callback: (value: typeof tx) => unknown) => callback(tx));
+  return { tx, rows, templates };
+}
+
+(describe)("functional support historical release replay", () => {
+  it.each(["original", "installed with corrected labels", "labels corrected after installation"])(
+    "atomically upgrades %s without changing templates or snapshots", async (version) => {
+      const definitions = version === "original" ? historicalFixture.cases.original : historicalFixture.cases.corrected;
+      const { tx, rows, templates } = installUpdateFixture(definitions);
+      const shared = { ...templates[0]!, id: "custom-template", name: "Eigene Verlaufsvorlage" };
+      templates.push(shared);
+      const templateBefore = structuredClone(templates);
+      const existingSnapshot = { frozen_blocks: resolvePracticeDocumentationBlocks(rows, getFunctionalSupportStandardPlacements(practiceId)) };
+      const snapshotBefore = structuredClone(existingSnapshot);
+      const preview = await updateFunctionalSupportStandard(practiceId);
+      expect(preview).toMatchObject({ status: "ready", affectedTemplates: [{ id: shared.id, name: shared.name }] });
+      expect(tx.practiceDocumentationBlock.update).not.toHaveBeenCalled();
+      if (preview.status !== "ready") throw new Error("Expected historical preview");
+      shared.name = "Umbenannte Vorlage";
+      await expect(updateFunctionalSupportStandard(practiceId, preview.confirmation)).resolves.toMatchObject({ status: "conflict" });
+      expect(tx.practiceDocumentationBlock.update).not.toHaveBeenCalled();
+      shared.name = templateBefore[1]!.name;
+      rows[0]!.definition.questions[0]!.text += " (individuell)";
+      await expect(updateFunctionalSupportStandard(practiceId, preview.confirmation)).resolves.toMatchObject({ status: "conflict" });
+      expect(tx.practiceDocumentationBlock.update).not.toHaveBeenCalled();
+      rows[0]!.definition.questions[0]!.text = buildFunctionalSupportStandardDefinitions(practiceId)[0]!.definition.questions[0]!.text;
+
+      await expect(updateFunctionalSupportStandard(practiceId, preview.confirmation)).resolves.toEqual({ status: "updated" });
+      expect(transaction).toHaveBeenLastCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
+      expect(tx.practiceDocumentationBlock.update.mock.calls.map(([{ where }]) => where.id).sort()).toEqual(rows.map(({ id }) => id).sort());
+      expect(rows.find(({ id }) => id === getFunctionalSupportStandardBlockId(practiceId, "mobility"))?.definition.questions)
+        .toEqual(expect.arrayContaining([expect.objectContaining({ id: "mobility_sit" })]));
+      expect(templates).toEqual(templateBefore);
+      expect(tx.practiceDocumentationTemplate.update).not.toHaveBeenCalled();
+      expect(tx.patientQuestionnaireSession.update).not.toHaveBeenCalled();
+      expect(tx.patientQuestionnaireSession.updateMany).not.toHaveBeenCalled();
+      expect(existingSnapshot).toEqual(snapshotBefore);
+      await expect(updateFunctionalSupportStandard(practiceId)).resolves.toEqual({ status: "already_up_to_date" });
+    },
+  );
+
+  it.each(["original", "corrected"] as const)("keeps the fixed %s package fixture recognized", (version) => {
+    const digest = functionalSupportPackageDigest(historicalFixture.cases[version], practiceId);
+    expect(isHistoricalFunctionalSupportPackage(digest)).toBe(true);
+  });
+});
+
 function blockByKey(frozenBlocks: ReturnType<typeof buildFrozenStandard>["frozenBlocks"], key: string) {
   const block = frozenBlocks.find(({ id }) => id === getFunctionalSupportStandardBlockId(practiceId, key));
   if (!block) throw new Error(`Missing standard block ${key}`);
@@ -66,6 +170,10 @@ function primaryValue(block: ReturnType<typeof blockByKey>, label: string): stri
   );
   if (!option || typeof option === "string") throw new Error(`Missing primary option ${label}`);
   return option.value;
+}
+
+function visibleIn(block: ReturnType<typeof blockByKey>, answers: Record<string, string>) {
+  return computeVisibleQuestionIds(block.conditionalRules, block.questions.map(({ id }) => id), answers);
 }
 
 function project(
@@ -88,8 +196,7 @@ describe("functional support central standard", () => {
 
   it("validates every central block and configures only the Patientenbrief variant", () => {
     for (const { input } of FUNCTIONAL_SUPPORT_STANDARD_BLOCKS) {
-      expect(validatePracticeDocumentationBlock(input)).toMatchObject({ ok: true });
-      const validation = validatePracticeDocumentationBlock(input);
+      const validation = validatePracticeDocumentationBlock(input, FUNCTIONAL_SUPPORT_MAX_ADDITIONAL_FIELDS);
       if (!validation.ok) throw new Error(validation.error);
       const definition = buildPracticeDocumentationBlockDefinition(validation.value);
       expect(getPracticeDocumentationConfiguredOutputVariantIds(definition)).toEqual(["patientenbrief"]);
@@ -97,12 +204,10 @@ describe("functional support central standard", () => {
     expect(FUNCTIONAL_SUPPORT_STANDARD_OUTPUT_VARIANTS).toEqual(["patientenbrief"]);
   });
 
-  it("has 31 functional tasks and gates the shared support questions on visible A/T/V answers", () => {
+  it("gates the shared support questions on visible A/T/V answers", () => {
     const { frozenBlocks } = buildFrozenStandard();
     const supportBlock = blockByKey(frozenBlocks, "support");
     const supportQuestion = supportBlock.questions[0]!;
-    const triggerRules = supportBlock.conditionalRules.filter((rule) => rule.targetId === supportQuestion.id);
-    expect(triggerRules).toHaveLength(31 * 3);
 
     const mobility = blockByKey(frozenBlocks, "mobility");
     const mobilityGate = mobility.questions[0]!;
@@ -130,7 +235,7 @@ describe("functional support central standard", () => {
     expect(visibleAfterYes.has(supportQuestion.id)).toBe(true);
   });
 
-  it("shows the requested labels for all 31 functional task answers without changing their codes", () => {
+  it("shows the original labels for 34 tasks and offers H only with a task-specific aid field", () => {
     const expectedOptions = [
       { value: "S", label: "Selbstständig" },
       { value: "E", label: "Selbstständig, aber erschwert" },
@@ -141,16 +246,98 @@ describe("functional support central standard", () => {
       { value: "U", label: "Nicht beurteilbar" },
       { value: "–", label: "Nicht zutreffend" },
     ];
-    const functionalTasks = buildFrozenStandard().frozenBlocks.flatMap((block) =>
+    const { frozenBlocks } = buildFrozenStandard();
+    const functionalTasks = frozenBlocks.flatMap((block) =>
       block.questions.filter((question) => question.options?.some((option) =>
         typeof option !== "string" && option.value === "S",
       )),
     );
 
-    expect(functionalTasks).toHaveLength(31);
+    expect(functionalTasks).toHaveLength(34);
+    expect(functionalTasks.map(({ id }) => id)).toEqual(expect.arrayContaining(["mobility_sit", "mobility_stand", "selfcare_continence"]));
+    const noAids = ["cognition_decide", "psychological_anxiety", "psychological_motivation", "psychological_behavior", "therapy_measurements", "therapy_devices", "therapy_appointments", "participation_sleep"];
     for (const task of functionalTasks) {
-      expect(task.options).toEqual(expectedOptions);
+      const aids = frozenBlocks.some(({ questions }) => questions.some(({ id }) => id === `${task.id}_devices`));
+      expect(Boolean(aids)).toBe(!noAids.includes(task.id));
+      expect(task.options).toEqual(aids ? expectedOptions : expectedOptions.filter(({ value }) => value !== "H"));
     }
+  });
+
+  it("gates mobility details by code and emits only visible selections and free text", () => {
+    const { frozenBlocks } = buildFrozenStandard();
+    const mobility = blockByKey(frozenBlocks, "mobility");
+    const area = { [mobility.questions[0]!.id]: primaryValue(mobility, "Ja") };
+    const options = (id: string) => mobility.questions.find((item) => item.id === id)?.options?.map((option) => typeof option === "string" ? option : option.label);
+    expect(options("mobility_bed_position_devices")).toEqual(["Pflegebett", "Bettaufrichter", "Haltegriff", "Lagerungshilfen", "Sonstiges"]);
+    expect(options("mobility_stairs_handrail")).toEqual(["Einseitiger Handlauf", "Beidseitiger Handlauf"]);
+    const prefix = "mobility_outdoor_";
+    const fields = (code: string) => [...visibleIn(mobility, { ...area, mobility_outdoor: code })]
+      .filter((id) => id.startsWith(prefix)).map((id) => id.slice(prefix.length)).sort();
+    for (const code of ["S", "U", "–"]) expect(fields(code)).toEqual([]);
+    expect(fields("E")).toEqual(["difficulty"]);
+    expect(fields("H")).toEqual(["devices", "difficulty"]);
+    for (const code of ["A", "T", "V"]) expect(fields(code)).toEqual(["devices", "difficulty", "help_actions", "help_frequency"]);
+
+    const answers = {
+      ...area, mobility_outdoor: "T", mobility_outdoor_devices: "Rollator, Sonstiges",
+      mobility_outdoor_devices_other: "Individuelle Gehhilfe", mobility_outdoor_difficulty: "Begrenzte Gehstrecke, Pausenbedarf",
+      mobility_outdoor_difficulty_other: "80 m", mobility_outdoor_help_actions: "Sichernd begleiten",
+      mobility_outdoor_help_frequency: "Täglich", mobility_stairs: "–", mobility_height_alternative: "Aufzug",
+    };
+    expect(validateFrozenAnswers(answers, frozenBlocks).ok).toBe(true);
+    const report = project(answers, frozenBlocks).projection.noteText;
+    for (const text of ["Rollator", "Individuelle Gehhilfe", "80 m", "Sichernd begleiten", "täglich erforderlich", "Alternative zur Überwindung von Höhenunterschieden: Aufzug."]) {
+      expect(report).toContain(text);
+    }
+    expect(report).not.toContain("Treppen steigen");
+    expect(project({ ...answers, mobility_outdoor_devices: "Rollator" }, frozenBlocks).projection.noteText).not.toContain("Individuelle Gehhilfe");
+    expect(project({ ...answers, mobility_outdoor: "S" }, frozenBlocks).projection.noteText).not.toMatch(/Rollator|80 m|Sichernd begleiten|täglich erforderlich/);
+  });
+
+  it("documents continence separately when the rest of self-care is unrestricted", () => {
+    const { frozenBlocks } = buildFrozenStandard();
+    const selfCare = blockByKey(frozenBlocks, "self-care");
+    const nutrition = blockByKey(frozenBlocks, "nutrition-continence");
+    expect(nutrition.questions.some(({ id }) => id.startsWith("continence"))).toBe(false);
+    expect(nutrition.questions.map(({ id }) => id)).toEqual(expect.arrayContaining(["appetite_change", "swallowing_gate", "weight_loss_amount"]));
+    const answers = {
+      [selfCare.questions[0]!.id]: primaryValue(selfCare, "Nein – Gesamter Bereich uneingeschränkt"),
+      selfcare_continence: "S", continence_types: "Harninkontinenz, Versorgung mit Urinkatheter",
+      selfcare_continence_help_actions: "Entleeren", selfcare_toilet: "V",
+    };
+    const visible = visibleIn(selfCare, answers);
+    expect(visible.has("selfcare_toilet")).toBe(false);
+    expect(visible.has("selfcare_continence")).toBe(true);
+    const independent = project(answers, frozenBlocks).projection.noteText;
+    expect(independent).toContain("Versorgung mit Urinkatheter");
+    expect(independent).toContain("gelingt selbstständig");
+    expect(independent).not.toMatch(/Entleeren|Toilette benutzen|Personeller Unterstützungsbedarf/);
+    const support = blockByKey(frozenBlocks, "support");
+    const assisted = project({ ...answers, selfcare_continence: "T", [support.questions[0]!.id]: primaryValue(support, "Teilweise") }, frozenBlocks).projection.noteText;
+    expect(assisted).toContain("Entleeren");
+    expect(assisted).toContain("Die erforderliche personelle Unterstützung ist teilweise verfügbar.");
+  });
+
+  it("keeps local support conditions in addition to the global A/T/V trigger", () => {
+    const { frozenBlocks } = buildFrozenStandard();
+    const therapy = blockByKey(frozenBlocks, "therapy");
+    const support = blockByKey(frozenBlocks, "support");
+    const answers = {
+      [therapy.questions[0]!.id]: primaryValue(therapy, "Ja"), therapy_measurements: "A",
+      therapy_measurements_tasks: "Injektionen", therapy_measurements_help_actions: "Messung oder Behandlung vorbereiten",
+      [support.questions[0]!.id]: primaryValue(support, "Nicht verfügbar"), support_providers: "Angehörige / Partner",
+      night_support: "nein", night_support_frequency: "Regelmäßig",
+      caregiver_burden: "Nicht zutreffend", caregiver_burden_source: "Angehörigenangabe",
+    };
+    const report = project(answers, frozenBlocks).projection.noteText;
+    expect(report).toContain("Betroffene Maßnahme oder Gerät bei „Verordnete Messungen und Behandlungen durchführen“: Injektionen.");
+    expect(report).not.toMatch(/Unterstützung erfolgt durch|regelmäßig erforderlich|Quelle der Angabe zur Angehörigenbelastung/);
+    expect(visibleIn(support, { ...answers, [support.questions[0]!.id]: "" })).toEqual(new Set([support.questions[0]!.id]));
+    const visible = visibleIn(support, { ...answers, night_support: "ja", caregiver_burden: "Gering" });
+    expect(visible.has("night_support_frequency")).toBe(true);
+    expect(visible.has("caregiver_burden_source")).toBe(true);
+    expect(visible.has("support_providers")).toBe(false);
+    expect(validateFrozenAnswers({ ...answers, therapy_measurements: "H" }, frozenBlocks).ok).toBe(false);
   });
 
   it("does not report hidden task answers or let them trigger support details", () => {
@@ -160,7 +347,7 @@ describe("functional support central standard", () => {
     const { projection, frozenBlocks } = project({
       [mobility.questions[0]!.id]: primaryValue(mobility, "Nein – Gesamter Bereich uneingeschränkt"),
       mobility_bed_position: "A",
-      mobility_bed_position_devices: "Rollator",
+      mobility_bed_position_devices: "Pflegebett",
       mobility_bed_position_help_frequency: "Täglich",
       [support.questions[0]!.id]: primaryValue(support, "Nicht ausreichend"),
       support_providers: "Angehörige / Partner",
@@ -181,7 +368,7 @@ describe("functional support central standard", () => {
     expect(projection.noteText).not.toContain("Aufstehen");
     expect(projection.noteText).not.toContain("erforderliche personelle Unterstützung");
     expect(projection.noteText).not.toContain("Angehörige / Partner");
-    expect(projection.noteText).not.toContain("Rollator");
+    expect(projection.noteText).not.toContain("Pflegebett");
     expect(projection.noteText).not.toContain("täglich erforderlich");
   });
 
@@ -193,7 +380,8 @@ describe("functional support central standard", () => {
       [basis.questions[0]!.id]: primaryValue(basis, "Eigenanamnese"),
       [mobility.questions[0]!.id]: primaryValue(mobility, "ja"),
       mobility_bed_position: "A",
-      mobility_bed_position_devices: "Rollator",
+      mobility_bed_position_devices: "Pflegebett",
+      mobility_bed_position_help_actions: "Lagerungshilfe bereitstellen",
       mobility_bed_position_help_frequency: "Täglich",
       source_override_mobility: "ja",
       source_mobility: "Fremdanamnese",
@@ -206,7 +394,8 @@ describe("functional support central standard", () => {
     };
     const projection = buildPracticeOutputProjection({ answers, frozenBlocks, outputVariantId: "patientenbrief" });
     expect(projection.noteText).toContain("Im Bett die Position verändern");
-    expect(projection.noteText).toContain("Rollator");
+    expect(projection.noteText).toContain("Pflegebett");
+    expect(projection.noteText).toContain("Lagerungshilfe bereitstellen");
     expect(projection.noteText).toContain("ist täglich erforderlich");
     expect(projection.noteText).toContain("Die erforderliche personelle Unterstützung ist nicht ausreichend verfügbar.");
     expect(projection.noteText).toContain("Abweichende Informationsquelle im Bereich A. Mobilität und Körperhaltung: Fremdanamnese.");
@@ -321,99 +510,19 @@ describe("functional support central standard", () => {
     expect(tx.practiceDocumentationBlock.create).not.toHaveBeenCalled();
   });
 
-  it("updates only the eight answer labels in an installed package", async () => {
-    const storedDefinitions = new Map<string, Record<string, unknown>>();
-    for (const { key, definition } of buildFunctionalSupportStandardDefinitions(practiceId)) {
-      storedDefinitions.set(
-        getFunctionalSupportStandardBlockId(practiceId, key),
-        structuredClone(definition) as unknown as Record<string, unknown>,
-      );
-    }
-    for (const { areaKey, fieldId } of FUNCTIONAL_SUPPORT_ACTIVITY_FIELDS) {
-      const definition = storedDefinitions.get(getFunctionalSupportStandardBlockId(practiceId, areaKey))!;
-      const questions = definition.questions as Array<Record<string, unknown>>;
-      const question = questions.find((candidate) => candidate.id === fieldId)!;
-      question.options = (question.options as Array<Record<string, unknown>>).map((option) => ({
-        ...option,
-        label: option.value,
-      }));
-    }
-    const expectedDefinitions = new Map(
-      [...storedDefinitions].map(([id, definition]) => [id, structuredClone(definition)]),
-    );
-    for (const { areaKey, fieldId } of FUNCTIONAL_SUPPORT_ACTIVITY_FIELDS) {
-      const definition = expectedDefinitions.get(getFunctionalSupportStandardBlockId(practiceId, areaKey))!;
-      const questions = definition.questions as Array<Record<string, unknown>>;
-      const question = questions.find((candidate) => candidate.id === fieldId)!;
-      question.options = (question.options as Array<Record<string, unknown>>).map((option) => ({
-        ...option,
-        label: FUNCTIONAL_SUPPORT_TASK_OPTION_LABELS[option.value as keyof typeof FUNCTIONAL_SUPPORT_TASK_OPTION_LABELS] ?? option.label,
-      }));
-    }
-    const tx = {
-      practiceDocumentationTemplate: {
-        findUnique: jest.fn().mockResolvedValue({
-          id: getFunctionalSupportStandardTemplateId(practiceId),
-          practice_id: practiceId,
-        }),
-      },
-      practiceDocumentationBlock: {
-        findUnique: jest.fn().mockImplementation(({ where }: { where: { id: string } }) => Promise.resolve({
-          id: where.id,
-          practice_id: practiceId,
-          is_active: true,
-          definition: storedDefinitions.get(where.id),
-        })),
-        update: jest.fn().mockResolvedValue({}),
-      },
-    };
-    transaction.mockImplementation(async (callback: (value: typeof tx) => unknown) => callback(tx));
-
-    await expect(updateFunctionalSupportStandardLabels(practiceId)).resolves.toEqual({ status: "updated" });
-
-    const expectedUpdatedBlockIds = new Set(FUNCTIONAL_SUPPORT_ACTIVITY_FIELDS.map(({ areaKey }) =>
-      getFunctionalSupportStandardBlockId(practiceId, areaKey),
-    ));
-    expect(tx.practiceDocumentationBlock.update).toHaveBeenCalledTimes(expectedUpdatedBlockIds.size);
-    for (const [call] of tx.practiceDocumentationBlock.update.mock.calls) {
-      expect(expectedUpdatedBlockIds.has(call.where.id)).toBe(true);
-      expect(call.data.definition).toEqual(expectedDefinitions.get(call.where.id));
-      expectedUpdatedBlockIds.delete(call.where.id);
-    }
-    expect(expectedUpdatedBlockIds.size).toBe(0);
+  it("recognizes an already current installation without rewriting any block", async () => {
+    const { tx } = installUpdateFixture(currentBlocksAsRows());
+    await expect(updateFunctionalSupportStandard(practiceId)).resolves.toEqual({ status: "already_up_to_date" });
+    expect(tx.practiceDocumentationBlock.update).not.toHaveBeenCalled();
   });
 
-  it("does not partially update labels when an installed task block is missing", async () => {
-    const definitions = buildFunctionalSupportStandardDefinitions(practiceId);
-    const lastArea = FUNCTIONAL_SUPPORT_ACTIVITY_FIELDS.at(-1)!.areaKey;
-    const missingBlockId = getFunctionalSupportStandardBlockId(practiceId, lastArea);
-    const definitionsById = new Map(definitions.map(({ key, definition }) => [
-      getFunctionalSupportStandardBlockId(practiceId, key),
-      definition,
-    ]));
-    const tx = {
-      practiceDocumentationTemplate: {
-        findUnique: jest.fn().mockResolvedValue({
-          id: getFunctionalSupportStandardTemplateId(practiceId),
-          practice_id: practiceId,
-        }),
-      },
-      practiceDocumentationBlock: {
-        findUnique: jest.fn().mockImplementation(({ where }: { where: { id: string } }) => {
-          if (where.id === missingBlockId) return Promise.resolve(null);
-          return Promise.resolve({
-            id: where.id,
-            practice_id: practiceId,
-            is_active: true,
-            definition: definitionsById.get(where.id),
-          });
-        }),
-        update: jest.fn(),
-      },
-    };
-    transaction.mockImplementation(async (callback: (value: typeof tx) => unknown) => callback(tx));
-
-    await expect(updateFunctionalSupportStandardLabels(practiceId)).resolves.toMatchObject({ status: "conflict" });
+  it.each(["definition", "title", "missing", "inactive"])("blocks the entire update for a %s deviation", async (deviation) => {
+    const { tx, rows } = installUpdateFixture(currentBlocksAsRows());
+    if (deviation === "definition") rows[0]!.definition.questions[0]!.text = "Practice-specific";
+    if (deviation === "title") rows[0]!.title = "Practice-specific";
+    if (deviation === "missing") rows.pop();
+    if (deviation === "inactive") rows[0]!.is_active = false;
+    await expect(updateFunctionalSupportStandard(practiceId, "stale")).resolves.toMatchObject({ status: "conflict" });
     expect(tx.practiceDocumentationBlock.update).not.toHaveBeenCalled();
   });
 

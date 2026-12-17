@@ -887,7 +887,7 @@ function normalizeFieldOptions(raw: unknown): PracticeDocumentationFieldOptionIn
   });
 }
 
-export function validatePracticeDocumentationBlock(input: unknown): ValidationResult {
+export function validatePracticeDocumentationBlock(input: unknown, maxAdditionalFields?: number): ValidationResult {
   if (!isRecord(input)) return { ok: false, error: "Ungültiger Dokumentationsbaustein." };
   try {
     const blockType = input.blockType;
@@ -934,7 +934,7 @@ export function validatePracticeDocumentationBlock(input: unknown): ValidationRe
       input.additionalFields,
       normalizedType !== "repeatable" && !DIRECT_SEGMENT_BLOCK_TYPES.includes(normalizedType),
       value.title,
-      normalizedType === "repeatable" ? 32 : 20,
+      maxAdditionalFields ?? (normalizedType === "repeatable" ? 32 : 20),
     );
     value.outputVariants = normalizeOutputVariants(input.outputVariants, value.title, value.additionalFields, value.options ?? []);
     const additionalFields = value.additionalFields;

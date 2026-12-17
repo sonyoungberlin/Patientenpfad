@@ -7,6 +7,7 @@ import {
   updatePracticeDocumentationBlock,
   validatePracticeDocumentationBlock,
 } from "@/lib/practice/documentationBlocks";
+import { isCentralStandardDocumentationBlockId } from "@/lib/practice/standardDocumentationBlocks";
 
 const WRITE_ROLES = [PracticeRole.OWNER, PracticeRole.ADMIN];
 
@@ -39,8 +40,18 @@ export async function PATCH(
   }
 
   const body = await req.json().catch(() => null);
-  const input = body && typeof body === "object" && !Array.isArray(body) &&
+  const blockId = (await params).id;
+  const isDeactivation = body && typeof body === "object" && !Array.isArray(body) &&
     (body as Record<string, unknown>).isActive === false
+    ? true
+    : false;
+  if (!isDeactivation && isCentralStandardDocumentationBlockId(blockId, practice.id)) {
+    return NextResponse.json({
+      ok: false,
+      error: "Zentrale Standardbausteine können nicht inhaltlich bearbeitet werden. Duplizieren Sie den Baustein für eigene Anpassungen.",
+    }, { status: 403 });
+  }
+  const input = isDeactivation
     ? { isActive: false as const }
     : validatePracticeDocumentationBlock(body);
   if ("ok" in input && !input.ok) {
@@ -49,7 +60,7 @@ export async function PATCH(
 
   const updated = await updatePracticeDocumentationBlock(
     practice.id,
-    (await params).id,
+    blockId,
     "ok" in input ? input.value : input,
   );
   if (updated === "not_found") {

@@ -10,7 +10,7 @@ import {
   buildPracticeDocumentationBlockDefinition,
   validatePracticeDocumentationBlock,
 } from "@/lib/practice/documentationBlocks";
-import type { ConditionalRule } from "@/lib/questionnaire/conditionalLogic";
+import type { Condition, ConditionalRule } from "@/lib/questionnaire/conditionalLogic";
 import type { InternalBlockPlacement } from "@/lib/questionnaire/internalBlockLayout";
 import type { PracticeDocumentationOutputVariantId } from "@/lib/practice/documentationTemplates";
 
@@ -168,7 +168,9 @@ const areas = [
     prompt: "Wie selbstständig können Sie sich bewegen und Ihre Körperposition verändern? Bestehen Einschränkungen in diesem Bereich?",
     tasks: [
       ["mobility_bed_position", "Im Bett die Position verändern"],
+      ["mobility_sit", "Stabil sitzen"],
       ["mobility_transfer", "Aufstehen und Umsetzen, z. B. Bett oder Stuhl"],
+      ["mobility_stand", "Stehen"],
       ["mobility_indoor", "Innerhalb der Wohnung fortbewegen"],
       ["mobility_stairs", "Treppen steigen"],
       ["mobility_outdoor", "Außerhalb der Wohnung fortbewegen"],
@@ -182,7 +184,8 @@ const areas = [
     tasks: [
       ["selfcare_wash", "Waschen, Duschen oder Baden"],
       ["selfcare_dress", "An- und Auskleiden"],
-      ["selfcare_toilet", "Toilette benutzen und Ausscheidung versorgen"],
+      ["selfcare_toilet", "Toilette benutzen"],
+      ["selfcare_continence", "Kontinenz und Ausscheidung versorgen"],
       ["selfcare_eat", "Essen"],
       ["selfcare_drink", "Trinken"],
     ],
@@ -258,6 +261,53 @@ const areas = [
   },
 ] as const;
 
+type ActivityDetail = {
+  aids?: readonly string[];
+  support: readonly string[];
+  concrete?: readonly string[];
+  difficulty?: readonly string[];
+  difficultyHint?: string;
+};
+
+const walkingDifficulty = ["Begrenzte Gehstrecke", "Pausenbedarf", "Gangunsicherheit"];
+const activityDetails: Record<(typeof areas)[number]["tasks"][number][0], ActivityDetail> = {
+  mobility_bed_position: { aids: ["Pflegebett", "Bettaufrichter", "Haltegriff", "Lagerungshilfen"], support: ["Lagerungshilfe bereitstellen", "Beim Positionswechsel abstützen", "Umlagern"] },
+  mobility_sit: { aids: ["Angepasste Sitzgelegenheit", "Rückenstütze", "Seitenstütze"], support: ["Sitzposition vorbereiten", "Sitzposition sichern", "Beim Aufrichten abstützen"] },
+  mobility_transfer: { aids: ["Haltegriffe", "Armlehnen", "Aufstehhilfe", "Rutschbrett", "Patientenlifter"], support: ["Transferhilfe bereitstellen", "Zum Transfer anleiten", "Transfer sichern", "Beim Aufstehen abstützen", "Beim Umsetzen unterstützen"] },
+  mobility_stand: { aids: ["Haltegriffe", "Stehhilfe", "Orthese", "Prothese"], support: ["Stehhilfe bereitstellen", "Stand sichern", "Im Stand abstützen"] },
+  mobility_indoor: { aids: ["Abstützen an Möbeln oder Wänden", "Gehstock", "Unterarmgehstützen", "Rollator", "Rollstuhl", "Orthese", "Prothese"], support: ["Gehhilfe bereitstellen", "Sichernd begleiten", "Beim Gehen abstützen", "Rollstuhl schieben"], difficulty: walkingDifficulty, difficultyHint: "z. B. Gehstrecke in Metern" },
+  mobility_stairs: { aids: ["Gehstock", "Unterarmgehstützen"], support: ["Gehhilfe bereitstellen", "Sichernd begleiten", "Beim Treppensteigen abstützen"], difficulty: ["Begrenzte Zahl bewältigbarer Stufen oder Etagen", "Pausenbedarf", "Unsicherheit auf der Treppe"], difficultyHint: "z. B. Anzahl bewältigbarer Stufen oder Etagen" },
+  mobility_outdoor: { aids: ["Gehstock", "Unterarmgehstützen", "Rollator", "Manueller Rollstuhl", "Elektrorollstuhl", "Elektromobil", "Orthese", "Prothese"], support: ["Gehhilfe bereitstellen", "Sichernd begleiten", "Beim Gehen abstützen", "Rollstuhl schieben"], difficulty: [...walkingDifficulty, "Probleme auf unebenem Untergrund"], difficultyHint: "z. B. Gehstrecke in Metern" },
+  selfcare_wash: { aids: ["Duschstuhl", "Badewannenlift", "Haltegriffe", "Waschhilfen"], support: ["Waschhilfen bereitstellen", "Zur Körperpflege anleiten", "Einstieg sichern oder unterstützen", "Bestimmte Körperregionen waschen", "Abtrocknen", "Bei der Mund- und Zahnpflege helfen"] },
+  selfcare_dress: { aids: ["Strumpfanziehhilfe", "Langer Schuhlöffel", "Greifhilfe", "Spezielle Verschlusshilfen"], support: ["Kleidung oder Anziehhilfe bereitlegen", "Beim Ankleiden anleiten", "Oberkörper ankleiden", "Unterkörper ankleiden", "Bei Schuhen und Strümpfen helfen"] },
+  selfcare_toilet: { aids: ["Toilettensitzerhöhung", "Haltegriffe", "Toilettenstuhl", "Toiletten-/Intimhygienehilfe"], support: ["Beim Hinsetzen helfen", "Beim Aufstehen helfen", "Kleidung richten", "Bei der Intimhygiene helfen"] },
+  selfcare_continence: { aids: ["Vorlagen und Einlagen", "Inkontinenzhosen/Pants", "Urinal", "Dauerkatheter mit Urinbeutel", "Urostomaversorgung", "Enterostomaversorgung"], support: ["Versorgungsmaterial bereitstellen", "Beim Anlegen helfen", "Beim Wechseln helfen", "Entleeren", "Entsorgen", "Reinigen"] },
+  selfcare_eat: { aids: ["Angepasstes Besteck", "Spezialgeschirr", "Antirutschunterlage"], support: ["Esshilfen bereitstellen", "Speisen zerkleinern", "Nahrung anreichen", "Bei der Nahrungsaufnahme unterstützen"] },
+  selfcare_drink: { aids: ["Trinkbecher", "Trinkaufsatz", "Angepasste Trinkhilfe"], support: ["Getränk oder Trinkhilfe bereitstellen", "Eingießen", "An das Trinken erinnern", "Getränk anreichen"] },
+  senses_grip: { aids: ["Greifhilfe", "Griffverdickung", "Öffnungshilfe", "Hand- oder Armschiene"], support: ["Greifhilfe bereitstellen", "Bei feinmotorischen Tätigkeiten helfen", "Gegenstände öffnen", "Beim Bedienen von Gegenständen helfen"] },
+  senses_see: { aids: ["Brille", "Lupe", "Elektronische Sehhilfe", "Vorlesehilfe"], support: ["Sehhilfe bereitstellen", "Vorlesen", "Beim Erkennen oder Erfassen visueller Informationen helfen"] },
+  senses_hear: { aids: ["Hörgerät", "Hörimplantat", "Technische Hörhilfe"], support: ["Deutlich sprechen", "Gesagtes wiederholen", "Schriftlich kommunizieren"] },
+  cognition_orient: { aids: ["Orientierungshilfe", "Kalender", "Uhr", "Beschilderung"], support: ["Zeitliche Orientierung geben", "Bei der Wegfindung anleiten", "Begleiten"] },
+  cognition_remember: { aids: ["Notizzettel", "Erinnerungsfunktion", "Kalender"], support: ["An Informationen oder Absprachen erinnern", "Informationen wiederholen"] },
+  cognition_decide: { support: ["Beim Abwägen helfen", "Beim Entscheiden unterstützen", "Auf Risiken hinweisen", "Beim Vermeiden von Gefahren unterstützen"] },
+  cognition_communicate: { aids: ["Bildkarten", "Kommunikationstafel", "Elektronische Kommunikationshilfe"], support: ["Kommunikationshilfe bereitstellen", "Vereinfachte Sprache verwenden", "Aufforderungen wiederholen", "Beim Ausdrücken von Bedürfnissen helfen"] },
+  psychological_anxiety: { support: ["Beruhigenden Zuspruch geben", "Begleiten", "In Belastungssituationen unterstützen"] },
+  psychological_motivation: { support: ["Erinnern", "Zur Tätigkeit auffordern", "Motivieren", "Tätigkeit gemeinsam durchführen"] },
+  psychological_behavior: { support: ["Beruhigend unterstützen", "Orientierung geben", "Beaufsichtigen", "Bei nächtlicher Unruhe unterstützen"] },
+  therapy_medicines: { aids: ["Medikamentendosierer", "Wochenbox", "Verblisterung", "Erinnerungsfunktion"], support: ["Medikamente stellen", "An die Einnahme erinnern", "Medikamente verabreichen", "Einnahme kontrollieren"] },
+  therapy_measurements: { concrete: ["Blutdruckmessung", "Blutzuckermessung", "Injektionen", "Inhalationen", "Wundversorgung / Verbandswechsel"], support: ["Messung oder Behandlung vorbereiten", "Bei der Durchführung anleiten", "Messung oder Behandlung durchführen", "Durchführung kontrollieren"] },
+  therapy_devices: { concrete: ["Sauerstoffversorgung", "Atemtherapiegerät", "Orthese", "Prothese", "Kompressionsversorgung"], support: ["Beim Anlegen helfen", "Beim Ablegen helfen", "Bei der Bedienung anleiten oder helfen", "Reinigen", "Wechseln"] },
+  therapy_appointments: { support: ["Termine organisieren", "Zu Terminen begleiten", "Transport organisieren oder übernehmen"] },
+  participation_routine: { aids: ["Kalender", "Tagesplan", "Erinnerungsfunktion"], support: ["Tagesablauf strukturieren", "An geplante Tätigkeiten erinnern"] },
+  participation_sleep: { support: ["Beim Einhalten des Tages- und Nachtrhythmus helfen", "Beim Zubettgehen unterstützen", "Beim Aufstehen unterstützen"] },
+  participation_social: { aids: ["Angepasste Beschäftigungsmöglichkeiten", "Kommunikationshilfe"], support: ["Zu Aktivitäten motivieren", "Bei der Kontaktaufnahme helfen", "Zu Aktivitäten begleiten"] },
+  household_shop_cook: { aids: ["Einkaufstrolley", "Angepasste Küchenutensilien", "Öffnungshilfe"], support: ["Beim Einkaufen unterstützen", "Zutaten vorbereiten", "Beim Kochen anleiten oder helfen", "Einkauf oder Kochen übernehmen"] },
+  household_clean_laundry: { aids: ["Ergonomische Haushaltshilfen"], support: ["Beim Reinigen helfen", "Bei der Wäscheversorgung helfen", "Körperlich belastende Haushaltsarbeiten übernehmen"] },
+  household_transport: { aids: ["Orientierungshilfe", "Navigationshilfe"], support: ["Wege planen", "Auf Wegen begleiten", "Bei der Nutzung von Verkehrsmitteln helfen"] },
+  household_admin: { aids: ["Lesehilfe", "Schreibhilfe", "Digitale Assistenzhilfe"], support: ["Beim Verstehen helfen", "Beim Ausfüllen helfen", "Angelegenheiten planen", "Organisatorische Angelegenheiten erledigen"] },
+};
+
+const continenceTypes = ["Harninkontinenz", "Stuhlinkontinenz", "Versorgung mit Urinkatheter", "Versorgung mit Harnstoma", "Versorgung mit Darmstoma"] as const;
 const blockInputs: BlockInput[] = [];
 
 const basisSourceOptions = ["Eigenanamnese", "Fremdanamnese", "Eigen- und Fremdanamnese", "Ausschließlich Aktenlage"] as const;
@@ -342,11 +392,21 @@ for (const area of areas) {
   const activityChoices: Record<string, Record<string, string | null>> = {};
   const activityFieldOutputs: Record<string, string | null> = {};
   for (const [fieldId, label] of area.tasks) {
+    const detail = activityDetails[fieldId];
+    const taskOptions = functionalOptions.filter(({ value }) => value !== "H" || detail.aids);
+    const areaGateOptions = fieldId === "selfcare_continence" ? areaAnswers.slice(0, 2) : ["Ja"];
     activityFields.push({ areaKey: area.key, fieldId, label });
-    const taskField = field(fieldId, label, "select", [], "__primary", ["Ja"]);
-    taskField.options = functionalOptions;
+    if (fieldId === "selfcare_continence") {
+      areaFields.push(field("continence_types", "Welche Kontinenz- oder Ausscheidungsversorgung liegt vor?", "multi_select", continenceTypes, "__primary", areaGateOptions));
+      activityChoices.continence_types = Object.fromEntries(continenceTypes.map((value) => [value, `Kontinenz und Ausscheidung: ${value}.`]));
+    }
+    const taskField = field(fieldId, label, "select", [], "__primary", areaGateOptions);
+    taskField.options = taskOptions;
+    if (fieldId === "senses_see" || fieldId === "senses_hear") {
+      taskField.helperText = "Eine gewöhnliche Brille oder ein Hörgerät allein gilt nicht als Einschränkung.";
+    }
     areaFields.push(taskField);
-    taskOutputs[fieldId] = Object.fromEntries(functionalCodes.map((code) => [
+    taskOutputs[fieldId] = Object.fromEntries(taskOptions.map(({ value: code }) => [
       code,
       code === "–" ? null : code === "S"
         ? `Die Tätigkeit „${label}“ gelingt selbstständig ohne relevante Einschränkung.`
@@ -355,19 +415,43 @@ for (const area of areas) {
           : code === "H"
             ? `Die Tätigkeit „${label}“ gelingt selbstständig mithilfe eines Hilfsmittels.`
             : code === "A"
-              ? `Bei der Tätigkeit „${label}“ ist personelle Anleitung, Erinnerung, Vorbereitung oder Beaufsichtigung erforderlich.`
+              ? `Bei der Tätigkeit „${label}“ ist nichtkörperliche personelle Unterstützung erforderlich.`
               : code === "T"
                 ? `Bei der Tätigkeit „${label}“ ist teilweise körperliche Unterstützung erforderlich.`
                 : code === "V"
                   ? `Die Tätigkeit „${label}“ wird weitgehend oder vollständig durch eine andere Person übernommen.`
                   : `Die Selbstständigkeit bei der Tätigkeit „${label}“ ist unklar oder nicht beurteilbar.`,
     ]));
-    const taskDevicesId = `${fieldId}_devices`;
-    areaFields.push(field(taskDevicesId, `Welche Hilfsmittel werden bei folgender Tätigkeit verwendet: ${label}?`, "multi_select", deviceOptions, fieldId, [...aidAndHelpCodes]));
-    activityChoices[taskDevicesId] = Object.fromEntries(deviceOptions.map((device) => [device, `Für die Tätigkeit „${label}“ wird ${device} verwendet.`]));
+    const addDetails = (suffix: string, question: string, choices: readonly string[], codes: readonly string[], prefix: string, detailsHint?: string) => {
+      const id = `${fieldId}_${suffix}`;
+      areaFields.push(field(id, `${label}: ${question}`, "multi_select", [...choices, "Sonstiges"], fieldId, [...codes]));
+      activityChoices[id] = Object.fromEntries([...choices, "Sonstiges"].map((value) => [value, value === "Sonstiges" ? null : `${prefix} bei „${label}“: ${value}.`]));
+      areaFields.push(field(`${id}_other`, `${label}: ${detailsHint ?? "Sonstiges konkretisieren"}`, "text", [], id, detailsHint ? [...choices, "Sonstiges"] : ["Sonstiges"]));
+      activityFieldOutputs[`${id}_other`] = `${prefix} bei „${label}“, Ergänzung: `;
+    };
+    if (detail.aids) {
+      addDetails("devices", "Welche Hilfsmittel oder Einrichtungen werden verwendet?", detail.aids, aidAndHelpCodes, "Hilfsmittel oder Einrichtung");
+    }
+    if (fieldId === "mobility_stairs") {
+      const handrails = ["Einseitiger Handlauf", "Beidseitiger Handlauf"];
+      areaFields.push(field("mobility_stairs_handrail", "Welcher Handlauf wird beim Treppensteigen genutzt?", "select", handrails, fieldId, [...aidAndHelpCodes]));
+      activityChoices.mobility_stairs_handrail = Object.fromEntries(handrails.map((value) => [value, `Handlauf beim Treppensteigen: ${value}.`]));
+    }
+    if (detail.difficulty) {
+      addDetails("difficulty", "Welche Schwierigkeiten treten auf?", detail.difficulty, ["E", ...aidAndHelpCodes], "Einschränkung", `Einschränkung konkretisieren (${detail.difficultyHint})`);
+    }
+    if (detail.concrete) {
+      addDetails("tasks", "Welche Maßnahmen oder Geräte betrifft die Unterstützung?", detail.concrete, supportRequiredCodes, "Betroffene Maßnahme oder Gerät");
+    }
+    addDetails("help_actions", "Wobei und wie wird personell geholfen?", detail.support, supportRequiredCodes, "Personelle Hilfe");
     const frequencyId = `${fieldId}_help_frequency`;
     areaFields.push(field(frequencyId, `Wie häufig ist bei folgender Tätigkeit personelle Unterstützung erforderlich: ${label}?`, "select", helpFrequency, fieldId, [...supportRequiredCodes]));
     activityChoices[frequencyId] = Object.fromEntries(helpFrequency.map((frequency) => [frequency, `Die Unterstützung bei der Tätigkeit „${label}“ ist ${frequency.toLowerCase()} erforderlich.`]));
+  }
+  if (area.key === "mobility") {
+    const alternatives = ["Treppenlift", "Aufzug"];
+    areaFields.push(field("mobility_height_alternative", "Welche Alternativen werden zur Überwindung von Höhenunterschieden genutzt?", "multi_select", alternatives, "__primary", ["Ja"]));
+    activityChoices.mobility_height_alternative = Object.fromEntries(alternatives.map((value) => [value, `Alternative zur Überwindung von Höhenunterschieden: ${value}.`]));
   }
   const specialId = `special_${area.key}`;
   areaFields.push(field(specialId, `Besondere funktionelle Einschränkungen in diesem Bereich, z. B. Gehstrecke oder Pausenbedarf (${area.title})`, "textarea", [], "__primary", ["Ja"]));
@@ -378,26 +462,28 @@ for (const area of areas) {
   areaFields.push(field(overrideSourceId, `Abweichende Informationsquelle (${area.title})`, "select", sourceOptions, overrideGateId, ["ja"]));
   activityChoices[overrideGateId] = { ja: null, nein: null };
   activityChoices[overrideSourceId] = Object.fromEntries(sourceOptions.map((source) => [source, `Abweichende Informationsquelle im Bereich ${area.title}: ${source}.`]));
-  blockInputs.push({
-    key: area.key,
-    section: area.section,
-    input: configuredInput(
-      area.title,
-      `${area.prompt} „Nein – Gesamter Bereich uneingeschränkt“ blendet die Tätigkeiten aus; bei „Ja“ werden sie eingeblendet.`,
-      "selection",
-      areaAnswers,
-      areaFields,
-      {
-        primary: {
-          Ja: null,
-          "Nein – Gesamter Bereich uneingeschränkt": `Für den Funktionsbereich ${area.title} wurden keine Einschränkungen angegeben.`,
-          Unklar: `Die Selbstständigkeit im Funktionsbereich ${area.title} ist anhand der vorliegenden Angaben nicht beurteilbar.`,
-        },
-        choices: { ...taskOutputs, ...activityChoices },
-        fields: activityFieldOutputs,
+  const input = configuredInput(
+    area.title,
+    area.prompt,
+    "selection",
+    areaAnswers,
+    areaFields,
+    {
+      primary: {
+        Ja: null,
+        "Nein – Gesamter Bereich uneingeschränkt": area.key === "self-care"
+          ? "Für die übrige Körperpflege und Selbstversorgung wurden keine Einschränkungen angegeben. Die Ausscheidungsversorgung wird getrennt beurteilt."
+          : `Für den Funktionsbereich ${area.title} wurden keine Einschränkungen angegeben.`,
+        Unklar: `Die Selbstständigkeit im Funktionsbereich ${area.title} ist anhand der vorliegenden Angaben nicht beurteilbar.`,
       },
-    ),
-  });
+      choices: { ...taskOutputs, ...activityChoices },
+      fields: activityFieldOutputs,
+    },
+  );
+  if (area.key === "self-care") {
+    input.helperText = "Kontinenz und Ausscheidungsversorgung werden unabhängig von Einschränkungen in der übrigen Selbstversorgung erfasst.";
+  }
+  blockInputs.push({ key: area.key, section: area.section, input });
 }
 
 blockInputs.push({
@@ -510,14 +596,12 @@ const nutritionBlockFields = [
   field("appetite_change", "War der Appetit in den letzten drei Monaten vermindert?", "select", yesNoUnclear),
   field("swallowing_gate", "Bestehen Schluckstörungen?", "select", yesNoUnclear),
   field("swallowing_types", "Wobei treten Schluckstörungen auf?", "multi_select", ["Flüssigkeiten", "Feste Nahrung", "Tabletten"], "swallowing_gate", ["ja"]),
-  field("continence_gate", "Bestehen Probleme mit der Kontinenz?", "select", yesNoUnclear),
-  field("continence_type", "Welche Form der Inkontinenz besteht?", "select", ["Harninkontinenz", "Stuhlinkontinenz", "Beides"], "continence_gate", ["ja"]),
 ];
 blockInputs.push({
   key: "nutrition-continence",
   section: 3,
   input: configuredInput(
-    "Ernährung, Schlucken und Kontinenz",
+    "Ernährung und Schlucken",
     "Gab es in den letzten drei Monaten einen ungewollten Gewichtsverlust?",
     "selection",
     yesNoUnclear,
@@ -529,8 +613,6 @@ blockInputs.push({
         appetite_change: { ja: "Eine Appetitminderung in den letzten drei Monaten wurde angegeben.", nein: "Eine Appetitminderung in den letzten drei Monaten wurde verneint.", unklar: "Angaben zur Appetitminderung in den letzten drei Monaten sind unklar." },
         swallowing_gate: { ja: null, nein: "Schluckstörungen wurden verneint.", unklar: "Angaben zu Schluckstörungen sind unklar." },
         swallowing_types: Object.fromEntries(["Flüssigkeiten", "Feste Nahrung", "Tabletten"].map((value) => [value, `Schluckstörungen betreffen ${value.toLowerCase()}.`])),
-        continence_gate: { ja: null, nein: "Kontinenzprobleme wurden verneint.", unklar: "Angaben zu Kontinenzproblemen sind unklar." },
-        continence_type: { Harninkontinenz: "Harninkontinenz wurde angegeben.", Stuhlinkontinenz: "Stuhlinkontinenz wurde angegeben.", Beides: "Harn- und Stuhlinkontinenz wurden angegeben." },
       },
     },
   ),
@@ -748,6 +830,11 @@ blockInputs.push({
 
 export const FUNCTIONAL_SUPPORT_STANDARD_BLOCKS: readonly BlockInput[] = blockInputs;
 export const FUNCTIONAL_SUPPORT_ACTIVITY_FIELDS: readonly { areaKey: string; fieldId: string; label: string }[] = activityFields;
+export const FUNCTIONAL_SUPPORT_ADDED_ACTIVITY_IDS: ReadonlySet<string> = new Set(["mobility_sit", "mobility_stand", "selfcare_continence"]);
+
+export function functionalSupportActivityHasAids(fieldId: string): boolean {
+  return Object.hasOwn(activityDetails, fieldId) && Boolean(activityDetails[fieldId as keyof typeof activityDetails].aids);
+}
 
 export function getFunctionalSupportStandardTemplateId(practiceId: string): string {
   return `standard_${FUNCTIONAL_SUPPORT_STANDARD_KEY}_${practiceId}`;
@@ -765,74 +852,49 @@ export function isFunctionalSupportStandardTemplateId(id: string, practiceId: st
   return id === getFunctionalSupportStandardTemplateId(practiceId);
 }
 
+export const FUNCTIONAL_SUPPORT_MAX_ADDITIONAL_FIELDS = 64;
+
 export function buildFunctionalSupportStandardDefinitions(practiceId: string) {
   const definitions = FUNCTIONAL_SUPPORT_STANDARD_BLOCKS.map(({ key, input }) => {
-    const validation = validatePracticeDocumentationBlock(input);
+    const validation = validatePracticeDocumentationBlock(input, FUNCTIONAL_SUPPORT_MAX_ADDITIONAL_FIELDS);
     if (!validation.ok) {
       throw new Error(`Ungültige zentrale Standarddefinition „${key}“: ${validation.error}`);
     }
     const definition = buildPracticeDocumentationBlockDefinition(validation.value);
     definition.block.id = getFunctionalSupportStandardBlockId(practiceId, key);
-    return { key, input: validation.value, definition };
-  });
-  const definitionsByKey = new Map(definitions.map((entry) => [entry.key, entry.definition]));
-  const supportDefinition = definitionsByKey.get("support");
-  if (!supportDefinition) throw new Error("Der zentrale Unterstützungsbaustein fehlt.");
-  const supportQuestionId = supportDefinition.questions[0]?.id;
-  if (!supportQuestionId) throw new Error("Die Einstiegsfrage zum Unterstützungsbedarf fehlt.");
-
-  const supportRules: ConditionalRule[] = [];
-  const supportQuestionIds = supportDefinition.questions.map((question) => question.id);
-  const nightSupportQuestionId = supportDefinition.questions.find((question) => question.id === "night_support")?.id;
-  for (const targetId of supportQuestionIds) {
-    const additionalCondition = targetId === "night_support_frequency" && nightSupportQuestionId
-      ? { target: { kind: "question" as const, questionId: nightSupportQuestionId }, operator: "equals" as const, value: "ja" }
-      : undefined;
-    for (const { areaKey, fieldId } of activityFields) {
-    const areaDefinition = definitionsByKey.get(areaKey);
-    const areaGateQuestion = areaDefinition?.questions[0];
-    const areaGateId = areaGateQuestion?.id;
-    if (!areaGateId) throw new Error(`Der Einstiegsfrage des Bereichs ${areaKey} fehlt.`);
-    const yesOption = areaGateQuestion.options?.find((option) =>
-      typeof option !== "string" && option.label === "Ja",
-    );
-    const areaYesValue = typeof yesOption === "string" ? yesOption : yesOption?.value;
-    if (!areaYesValue) throw new Error(`Der Ja-Antwortwert des Bereichs ${areaKey} fehlt.`);
-
-      areaDefinition!.block.conditionalRules = (areaDefinition!.block.conditionalRules ?? []).map((rule) => {
-        if (rule.action !== "showQuestion" || rule.targetId === areaGateId) return rule;
-        const currentConditions = "mode" in rule.condition ? rule.condition.conditions : [rule.condition];
-        return {
-          ...rule,
-          condition: {
-            mode: "AND",
-            conditions: [
-              ...currentConditions,
-              { target: { kind: "question", questionId: areaGateId }, operator: "equals", value: areaYesValue },
-            ],
-          },
-        };
-      });
-
-      for (const code of supportRequiredCodes) {
-        supportRules.push({
-          action: "showQuestion",
-          targetId,
-          condition: {
-            mode: "AND",
-            conditions: [
-              { target: { kind: "question", questionId: areaGateId }, operator: "equals", value: areaYesValue },
-              { target: { kind: "question", questionId: fieldId }, operator: "equals", value: code },
-              ...(additionalCondition ? [additionalCondition] : []),
-            ],
-          },
-        });
-      }
+    const rules = definition.block.conditionalRules ?? [];
+    const localConditions = new Map<string, Condition[][]>();
+    for (const rule of rules) {
+      if (rule.action !== "showQuestion" || "mode" in rule.condition || rule.condition.target.kind !== "question") continue;
+      const sourceId = rule.condition.target.questionId;
+      const source = definition.questions.find(({ id }) => id === sourceId);
+      const condition = { ...rule.condition, operator: source?.type === "multi_select" ? "contains" as const : rule.condition.operator };
+      const parents = localConditions.get(sourceId) ?? [[]];
+      const alternatives = localConditions.get(rule.targetId) ?? [];
+      alternatives.push(...parents.map((parent) => [...parent, condition]));
+      localConditions.set(rule.targetId, alternatives);
     }
-  }
-  supportDefinition.block.conditionalRules = supportRules;
-
-  return definitions;
+    definition.block.conditionalRules = [...localConditions].flatMap(([targetId, alternatives]) =>
+      alternatives.map((conditions): ConditionalRule => ({ action: "showQuestion", targetId, condition: conditions.length === 1 ? conditions[0]! : { mode: "AND", conditions } })),
+    );
+    return { key, input: validation.value, definition, localConditions };
+  });
+  const definitionsByKey = new Map(definitions.map((entry) => [entry.key, entry]));
+  const support = definitionsByKey.get("support");
+  if (!support) throw new Error("Der zentrale Unterstützungsbaustein fehlt.");
+  const supportTriggers = activityFields.flatMap(({ areaKey, fieldId }) => {
+    const activityConditions = definitionsByKey.get(areaKey)?.localConditions.get(fieldId);
+    if (!activityConditions?.length) throw new Error(`Sichtbarkeitsregel für ${fieldId} fehlt.`);
+    return activityConditions.flatMap((conditions) => supportRequiredCodes.map((code): Condition[] => [
+      ...conditions, { target: { kind: "question", questionId: fieldId }, operator: "equals", value: code },
+    ]));
+  });
+  support.definition.block.conditionalRules = support.definition.questions.flatMap(({ id: targetId }) =>
+    (support.localConditions.get(targetId) ?? [[]]).flatMap((local) => supportTriggers.map((trigger): ConditionalRule => ({
+      action: "showQuestion", targetId, condition: { mode: "AND", conditions: [...trigger, ...local] },
+    }))),
+  );
+  return definitions.map(({ key, input, definition }) => ({ key, input, definition }));
 }
 
 export function getFunctionalSupportStandardPlacements(practiceId: string): InternalBlockPlacement[] {

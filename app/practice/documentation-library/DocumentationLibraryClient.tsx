@@ -28,6 +28,7 @@ type BlockRow = {
   title: string;
   definition: PracticeDocumentationBlockDefinition;
   isActive: boolean;
+  isSystem?: boolean;
   usedInTemplates?: Array<{ id: string; name: string }>;
 };
 
@@ -400,6 +401,7 @@ export default function DocumentationLibraryClient({
   }
 
   function startEdit(row: BlockRow) {
+    if (row.isSystem) return;
     const question = row.definition.questions[0];
     const rules = row.definition.block.conditionalRules ?? [];
     const fieldIdForQuestion = new Map(row.definition.questions.slice(1).map((candidate) => [candidate.id, candidate.id]));
@@ -512,7 +514,7 @@ export default function DocumentationLibraryClient({
     const outputDetails = blockOutputDetails(block);
     return <details key={key} style={{ border: "1px solid #ddd", padding: "0.65rem" }}>
       <summary style={{ cursor: "pointer" }}>
-        <strong>{block.title}</strong> · {TYPE_LABELS[block.definition.visibleType]} · Eingabe erforderlich: {blockInputRequired(block) ? "ja" : "nein"} · {usages.length > 0 ? `Verwendet in ${usages.length} Vorlage${usages.length === 1 ? "" : "n"}` : "Noch nicht verwendet"}
+        <strong>{block.title}</strong>{block.isSystem && <span className="text-muted text-small"> · Zentraler Systembaustein · schreibgeschützt</span>} · {TYPE_LABELS[block.definition.visibleType]} · Eingabe erforderlich: {blockInputRequired(block) ? "ja" : "nein"} · {usages.length > 0 ? `Verwendet in ${usages.length} Vorlage${usages.length === 1 ? "" : "n"}` : "Noch nicht verwendet"}
       </summary>
       <div style={{ display: "grid", gap: "0.35rem", marginTop: "0.6rem" }}>
         <p style={{ margin: 0 }}>{TYPE_PURPOSE[block.definition.visibleType]}</p>
@@ -521,7 +523,7 @@ export default function DocumentationLibraryClient({
         {usages.length > 0 && <div><strong>Vorlagen:</strong><ul>{usages.map((template) => <li key={template.id}>{template.name}</li>)}</ul></div>}
         {usages.length > 0 && <p role="note" className="text-muted" style={{ margin: 0 }}>Änderungen an diesem Baustein betreffen die aufgeführten Vorlagen.</p>}
         <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-          <button type="button" onClick={() => startEdit(block)} disabled={busy}>Bearbeiten</button>
+          {!block.isSystem && <button type="button" onClick={() => startEdit(block)} disabled={busy}>Bearbeiten</button>}
           <button type="button" onClick={() => void duplicateBlock(block)} disabled={busy}>Duplizieren</button>
           {block.isActive && <button type="button" onClick={() => void deactivate(block.id)} disabled={busy}>Deaktivieren</button>}
           <button type="button" onClick={() => void deleteBlock(block)} disabled={busy}>Löschen</button>
@@ -969,29 +971,49 @@ export default function DocumentationLibraryClient({
     }
   }
 
-  async function updateFunctionalSupportStandardLabels() {
-    const confirmed = window.confirm(
-      "Es werden ausschließlich die Beschriftungen der acht Antwortoptionen in den 31 Tätigkeitsfeldern aktualisiert. " +
-      "Interne Antwortcodes, Bedingungen, Ausgabelogik und sonstige Bausteininhalte bleiben unverändert. " +
-      "Bereits begonnene Sitzungen behalten ihren eingefrorenen Stand. Möchten Sie die Beschriftungen jetzt aktualisieren?",
-    );
-    if (!confirmed) return;
+  async function updateFunctionalSupportStandard() {
     setBusy(true);
     setError(null);
     setFunctionalSupportNotice(null);
     try {
-      const response = await fetch("/api/practice/documentation-library/functional-support", { method: "PUT" });
+      const url = "/api/practice/documentation-library/functional-support";
+      const previewResponse = await fetch(url, { cache: "no-store" });
+      const preview = await previewResponse.json() as {
+        ok?: boolean; status?: string; error?: string; confirmation?: string; affectedTemplates?: Array<{ name: string }>;
+      };
+      if (!previewResponse.ok || !preview.ok) {
+        setError(preview.error ?? "Paketaktualisierung konnte nicht geprüft werden.");
+        return;
+      }
+      if (preview.status === "already_up_to_date") {
+        setFunctionalSupportNotice("Das Standardpaket ist bereits aktuell.");
+        return;
+      }
+      if (preview.status !== "ready" || !preview.confirmation || !preview.affectedTemplates) {
+        setError("Paketaktualisierung konnte nicht geprüft werden.");
+        return;
+      }
+      const usages = preview.affectedTemplates.length > 0
+        ? `\n\nWeitere Vorlagen, die künftig die aktualisierten Bausteine verwenden:\n${preview.affectedTemplates.map(({ name }) => `- ${name}`).join("\n")}`
+        : "\n\nKeine weiteren Vorlagen verwenden diese Bausteine.";
+      if (!window.confirm("Die zentralen Bausteine werden vollständig aktualisiert. Vorlageneinstellungen und bereits begonnene Vorgänge bleiben unverändert." +
+        usages + "\n\nStandardpaket jetzt aktualisieren?")) return;
+      const response = await fetch(url, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmation: preview.confirmation }),
+      });
       const result = await response.json() as { ok?: boolean; status?: string; error?: string };
       if (!response.ok || !result.ok) {
-        setError(result.error ?? "Beschriftungen konnten nicht aktualisiert werden.");
+        setError(result.error ?? "Standardpaket konnte nicht aktualisiert werden.");
         return;
       }
       setFunctionalSupportNotice(result.status === "already_up_to_date"
-        ? "Die Antwortbeschriftungen sind bereits aktuell."
-        : "Die Antwortbeschriftungen der 31 Tätigkeitsfelder wurden aktualisiert.");
+        ? "Das Standardpaket ist bereits aktuell."
+        : "Das Standardpaket wurde aktualisiert.");
       router.refresh();
     } catch {
-      setError("Beschriftungen konnten nicht aktualisiert werden. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+      setError("Standardpaket konnte nicht aktualisiert werden. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
     } finally {
       setBusy(false);
     }
@@ -1076,7 +1098,7 @@ export default function DocumentationLibraryClient({
         {functionalSupportStandardInstalled
           ? <>
             <p role="status" className="text-muted">Die Standardvorlage ist bereits vorhanden. Eine erneute Übernahme ändert keine vorhandenen Inhalte.</p>
-            <button type="button" onClick={() => void updateFunctionalSupportStandardLabels()} disabled={busy}>Antwortbeschriftungen aktualisieren</button>
+            <button type="button" onClick={() => void updateFunctionalSupportStandard()} disabled={busy}>Paketaktualisierung prüfen</button>
           </>
           : <button type="button" onClick={() => void importFunctionalSupportStandard()} disabled={busy}>Standardvorlage übernehmen</button>}
         {functionalSupportNotice && <p role="status" className="text-muted">{functionalSupportNotice}</p>}

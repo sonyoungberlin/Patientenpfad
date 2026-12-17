@@ -215,6 +215,57 @@ describe("Dokumentationsbibliothek Inline-Bearbeitung", () => {
     await act(async () => root.unmount());
   });
 
+  it("kennzeichnet Systembausteine und lässt nur Duplizieren zu", async () => {
+    const container = createContainer();
+    const root = createRoot(container);
+    const definition = {
+      schemaVersion: 1,
+      visibleType: "text",
+      block: { id: "standard_finding-review_practice-1_findings", label: "Befund", displayOrder: 0, questionIds: ["question-1"] },
+      questions: [{ id: "question-1", text: "Befund", type: "textarea", required: false }],
+    } as unknown as PracticeDocumentationBlockDefinition;
+
+    await act(async () => root.render(<DocumentationLibraryClient initialBlocks={[{
+      id: "standard_finding-review_practice-1_findings",
+      title: "Befund",
+      definition,
+      isActive: true,
+      isSystem: true,
+    }]} />));
+
+    expect(container.textContent).toContain("Zentraler Systembaustein · schreibgeschützt");
+    expect(Array.from(container.querySelectorAll("button")).some((button) => button.textContent === "Bearbeiten")).toBe(false);
+    expect(Array.from(container.querySelectorAll("button")).some((button) => button.textContent === "Duplizieren")).toBe(true);
+
+    await act(async () => root.unmount());
+  });
+
+  it.each([false, true])("zeigt weitere Vorlagen vor der Paketbestätigung (bestätigt: %s)", async (confirmed) => {
+    const url = "/api/practice/documentation-library/functional-support";
+    const preview = { ok: true, status: "ready", affectedTemplates: [{ name: "Eigene Verlaufsvorlage" }], confirmation: "preview-token" };
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => preview })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, status: "updated" }) });
+    global.fetch = fetchMock as jest.Mock;
+    window.confirm = jest.fn(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      return confirmed;
+    });
+    const container = createContainer();
+    const root = createRoot(container);
+    await act(async () => root.render(<DocumentationLibraryClient initialBlocks={[]} functionalSupportStandardInstalled />));
+
+    await clickEdit(container, "Paketaktualisierung prüfen");
+
+    expect(fetchMock).toHaveBeenNthCalledWith(1, url, { cache: "no-store" });
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("- Eigene Verlaufsvorlage"));
+    expect(fetchMock).toHaveBeenCalledTimes(confirmed ? 2 : 1);
+    if (confirmed) expect(fetchMock).toHaveBeenNthCalledWith(2, url, expect.objectContaining({
+      method: "PUT", body: JSON.stringify({ confirmation: preview.confirmation }),
+    }));
+    await act(async () => root.unmount());
+  });
+
   it("lädt, bearbeitet und speichert Ausgabearten samt Hinweis auf fehlende Bausteinformulierungen", async () => {
     const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
     global.fetch = fetchMock as jest.Mock;

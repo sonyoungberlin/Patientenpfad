@@ -20,6 +20,7 @@ import { requirePracticeRole } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
 import { POST } from "@/app/api/practice/documentation-library/route";
 import { DELETE, PATCH, POST as duplicateBlock } from "@/app/api/practice/documentation-library/[id]/route";
+import { PUT as updateFunctionalSupport } from "@/app/api/practice/documentation-library/functional-support/route";
 import {
   GET as previewSharedBlocks,
   POST as detachSharedBlocks,
@@ -46,7 +47,7 @@ const templateDb = prisma.practiceDocumentationTemplate as unknown as {
 const transaction = prisma.$transaction as jest.Mock;
 const sessionDb = prisma.patientQuestionnaireSession as unknown as { findMany: jest.Mock };
 
-function request(path: string, method: "GET" | "POST" | "PATCH" | "DELETE", body?: unknown) {
+function request(path: string, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", body?: unknown) {
   return new NextRequest(`http://localhost${path}`, {
     method,
     ...(body === undefined ? {} : {
@@ -100,6 +101,12 @@ describe("Praxis-Dokumentationsbibliothek API", () => {
         definition: expect.objectContaining({ visibleType: "text" }),
       }),
     });
+  });
+
+  it("lässt den alten Beschriftungs-Request nicht ohne bestätigte Paketvorschau schreiben", async () => {
+    const response = await updateFunctionalSupport(request("/api/practice/documentation-library/functional-support", "PUT"));
+    expect(response.status).toBe(400);
+    expect(transaction).not.toHaveBeenCalled();
   });
 
   it("dupliziert einen Praxisbaustein mit neuer ID und verständlichem Titel", async () => {
@@ -380,6 +387,24 @@ describe("Praxis-Dokumentationsbibliothek API", () => {
         }),
       }),
     }));
+  });
+
+  it.each([
+    "standard_finding-review_practice-1_findings",
+    "standard_functional-support_practice-1_mobility",
+  ])("weist Inhaltsänderungen an zentralen Systembausteinen (%s) ab", async (id) => {
+    const response = await PATCH(
+      request(`/api/practice/documentation-library/${id}`, "PATCH", {
+        title: "Individuell geändert",
+        blockType: "text",
+        text: "Änderung",
+      }),
+      { params: Promise.resolve({ id }) },
+    );
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toMatchObject({ ok: false });
+    expect(blockDb.updateMany).not.toHaveBeenCalled();
   });
 
   it("verhindert die Deaktivierung eines von einer aktiven Vorlage verwendeten Bausteins", async () => {
