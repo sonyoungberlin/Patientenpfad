@@ -262,6 +262,31 @@ describe("buildFrozenBlocks – echte Katalog-Blöcke", () => {
       );
     }
   });
+
+  it("friert Terminwunsch-Blöcke ein und dedupliziert gemeinsame Verfügbarkeitsfragen", () => {
+    const frozen = buildFrozenBlocks([
+      "TERMINWUNSCH_BLUTENTNAHME",
+      "TERMINWUNSCH_BEFUNDBESPRECHUNG",
+    ]);
+
+    expect(frozen.map((block) => block.label)).toEqual([
+      "Terminwunsch – Blutentnahme",
+      "Terminwunsch – Befundbesprechung",
+    ]);
+    expect(frozen[0].questions.map((question) => question.id)).toEqual([
+      "TERMINWUNSCH_WOCHENTAGE",
+      "TERMINWUNSCH_TAGESZEIT",
+      "TERMINWUNSCH_EINSCHRAENKUNGEN",
+    ]);
+    expect(frozen[1].questions).toEqual([]);
+    expect(frozen[0].questions[0].options).toEqual([
+      "Montag",
+      "Dienstag",
+      "Mittwoch",
+      "Donnerstag",
+      "Freitag",
+    ]);
+  });
 });
 
 // ---------------------------------------------------------------------------

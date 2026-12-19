@@ -31,6 +31,15 @@ export const QUESTIONNAIRE_BLOCK_GROUPS = [
     ],
   },
   {
+    id: "terminwuensche",
+    label: "Terminwünsche",
+    blockIds: [
+      "TERMINWUNSCH_BLUTENTNAHME",
+      "TERMINWUNSCH_BEFUNDBESPRECHUNG",
+      "TERMINWUNSCH_ALLGEMEIN",
+    ],
+  },
+  {
     id: "gesundheit-anamnese",
     label: "Gesundheit & Anamnese",
     blockIds: [

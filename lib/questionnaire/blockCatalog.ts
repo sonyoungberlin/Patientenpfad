@@ -2117,6 +2117,27 @@ export const QUESTION_CATALOG: Record<string, QuestionDefinition> = {
     type: "date",
     required: true,
   },
+  TERMINWUNSCH_WOCHENTAGE: {
+    id: "TERMINWUNSCH_WOCHENTAGE",
+    text: "An welchen Wochentagen sind Sie verfügbar?",
+    type: "multi_select",
+    required: true,
+    options: ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag"],
+  },
+  TERMINWUNSCH_TAGESZEIT: {
+    id: "TERMINWUNSCH_TAGESZEIT",
+    text: "Zu welchen Tageszeiten sind Sie verfügbar?",
+    type: "multi_select",
+    required: true,
+    options: ["Vormittags", "Nachmittags"],
+  },
+  TERMINWUNSCH_EINSCHRAENKUNGEN: {
+    id: "TERMINWUNSCH_EINSCHRAENKUNGEN",
+    text: "Gibt es weitere zeitliche Einschränkungen?",
+    type: "textarea",
+    required: false,
+    maxLength: 500,
+  },
 };
 
 /**
@@ -3183,6 +3204,36 @@ export const BLOCK_CATALOG: Record<string, QuestionnaireBlock> = {
       "ADIP_SICHERHEIT_MAGEN_DARM",
       "ADIP_SCHWANGERSCHAFT",
       "ADIP_BERATUNGSWUNSCH",
+    ],
+  },
+  TERMINWUNSCH_BLUTENTNAHME: {
+    id: "TERMINWUNSCH_BLUTENTNAHME",
+    label: "Terminwunsch – Blutentnahme",
+    displayOrder: 320,
+    questionIds: [
+      "TERMINWUNSCH_WOCHENTAGE",
+      "TERMINWUNSCH_TAGESZEIT",
+      "TERMINWUNSCH_EINSCHRAENKUNGEN",
+    ],
+  },
+  TERMINWUNSCH_BEFUNDBESPRECHUNG: {
+    id: "TERMINWUNSCH_BEFUNDBESPRECHUNG",
+    label: "Terminwunsch – Befundbesprechung",
+    displayOrder: 321,
+    questionIds: [
+      "TERMINWUNSCH_WOCHENTAGE",
+      "TERMINWUNSCH_TAGESZEIT",
+      "TERMINWUNSCH_EINSCHRAENKUNGEN",
+    ],
+  },
+  TERMINWUNSCH_ALLGEMEIN: {
+    id: "TERMINWUNSCH_ALLGEMEIN",
+    label: "Terminwunsch – Allgemein",
+    displayOrder: 322,
+    questionIds: [
+      "TERMINWUNSCH_WOCHENTAGE",
+      "TERMINWUNSCH_TAGESZEIT",
+      "TERMINWUNSCH_EINSCHRAENKUNGEN",
     ],
   },
 };

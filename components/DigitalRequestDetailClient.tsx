@@ -214,6 +214,9 @@ export function DigitalRequestDetailClient({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             selected_confirmation_ids: Array.from(selectedConfirmations),
+            ...(completionMessage.trim()
+              ? { completion_message: completionMessage.trim() }
+              : {}),
             ...(hasPatientReference && selfCheckInQrEnabled
               ? { self_check_in_qr: true }
               : {}),
@@ -509,7 +512,7 @@ export function DigitalRequestDetailClient({
                 htmlFor="completion_message"
                 className="mb-1 block text-sm font-medium text-gray-800"
               >
-                Antwort senden & abschließen
+                Antwort an Patient/in
               </label>
               <textarea
                 id="completion_message"
@@ -544,7 +547,9 @@ export function DigitalRequestDetailClient({
                 className="rounded bg-green-700 px-4 py-2 text-sm font-medium text-white hover:bg-green-800 disabled:opacity-50"
                 data-testid="complete-btn"
               >
-                {completing ? "Wird versendet…" : "Antwort senden & abschließen"}
+                {completing ? "Wird versendet…" : currentSelectedBlockIds.length > 0
+                  ? "Nur Antwort senden & abschließen"
+                  : "Antwort senden & abschließen"}
               </button>
               {completionError && (
                 <span className="text-sm text-red-600" role="alert" data-testid="completion-error">
@@ -586,7 +591,11 @@ export function DigitalRequestDetailClient({
               data-testid="send-questionnaire-btn"
               className="rounded bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50"
             >
-              {sending ? "Wird versendet…" : "Fragebogen senden"}
+              {sending
+                ? "Wird versendet…"
+                : completionMessage.trim()
+                  ? "Antwort und Fragebogen senden"
+                  : "Fragebogen senden"}
             </button>
 
             {sendError && (

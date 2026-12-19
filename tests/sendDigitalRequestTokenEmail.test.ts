@@ -87,6 +87,18 @@ describe("buildDigitalRequestTokenEmailBody", () => {
     expect(text).toContain(SAMPLE_SIGNATURE);
   });
 
+  it("enthält eine optionale individuelle Nachricht vor dem Fragebogenlink", () => {
+    const { text } = buildDigitalRequestTokenEmailBody({
+      questionnaireUrl: SAMPLE_URL,
+      message: "Ihr Termin ist am Dienstag um 15:30 Uhr.",
+      practiceName: SAMPLE_PRACTICE,
+    });
+    expect(text).toContain("Ihr Termin ist am Dienstag um 15:30 Uhr.");
+    expect(text.indexOf("Ihr Termin ist am Dienstag")).toBeLessThan(
+      text.indexOf(SAMPLE_URL),
+    );
+  });
+
   it("enthält keine Signatur wenn nicht übergeben", () => {
     const { text } = buildDigitalRequestTokenEmailBody({
       questionnaireUrl: SAMPLE_URL,

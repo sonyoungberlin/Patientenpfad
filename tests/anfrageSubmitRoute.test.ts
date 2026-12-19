@@ -267,6 +267,24 @@ describe("POST /api/anfrage/[slug]", () => {
     expect(data.requested_topics).toBe(Prisma.DbNull);
   });
 
+  it("speichert neue Terminanfragen mit eigenem Anliegenwert", async () => {
+    pm.practice.findUnique.mockResolvedValue(activePractice());
+    const res = await POST(
+      makeJsonReq("meine-praxis", validBody({
+        request_intent: "appointment_request",
+        requested_topics: [],
+        concern_text: "Ich benötige einen Termin zur Blutentnahme.",
+      })),
+      CTX("meine-praxis"),
+    );
+
+    expect(res.status).toBe(303);
+    const data = pm.digitalRequest.create.mock.calls[0][0].data;
+    expect(data.request_intent).toBe("appointment_request");
+    expect(data.concern_text).toBe("Ich benötige einen Termin zur Blutentnahme.");
+    expect(data.requested_topics).toBe(Prisma.DbNull);
+  });
+
   it("verlangt concern_text beim Terminweg und begrenzt ihn auf 500 Zeichen", async () => {
     pm.practice.findUnique.mockResolvedValue(activePractice());
     const res = await POST(

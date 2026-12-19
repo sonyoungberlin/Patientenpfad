@@ -266,6 +266,24 @@ describe("DigitalRequestDetailClient — Send-Interaktion", () => {
     await cleanup(root, container);
   });
 
+  it("sendet die optionale Freitextantwort mit der Fragebogenanfrage", async () => {
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, status: "sent" }) });
+    const { container, root } = await renderComponent(defaultProps());
+    await act(async () => container.querySelector<HTMLButtonElement>(
+      '[data-testid="completion-quick-text"]',
+    )!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>(
+      '[data-testid="send-questionnaire-btn"]',
+    )!.click());
+
+    const processOptions = mockFetch.mock.calls[1][1] as RequestInit;
+    expect(JSON.parse(String(processOptions.body)).completion_message)
+      .toBe("Vielen Dank. Wir haben Ihre Information erhalten.");
+    await cleanup(root, container);
+  });
+
   it("sendet das QR-Flag bei vorhandener Patientennummer", async () => {
     mockFetch
       .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true }) })

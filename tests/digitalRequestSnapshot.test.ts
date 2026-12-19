@@ -57,10 +57,26 @@ describe("DigitalRequest-Follow-up-Snapshot", () => {
     expect(detail.digitalRequestContext).toEqual(expect.objectContaining({
       submitter_name: "Erika Muster",
       patient_relationship_label: "Bestandspatient/in",
-      request_intent_label: "Termin vereinbaren",
+      request_intent_label: "Ergänzung zu bestehendem Termin",
       requested_topic_labels: ["Überweisung"],
     }));
     expect(detail.questions).toEqual([]);
+  });
+
+  it("kennzeichnet den neuen Anliegenwert als Terminanfrage", () => {
+    expect(parseDigitalRequestInboxContext({
+      request_intent: "appointment_request",
+      concern_text: "Blutentnahme",
+    })).toEqual(expect.objectContaining({
+      request_intent_label: "Terminanfrage",
+    }));
+    expect(formatDigitalRequestSnapshot({
+      request_intent: "appointment_request",
+      concern_text: "Blutentnahme",
+    })?.fields).toContainEqual({
+      label: "Terminanliegen",
+      value: "Blutentnahme",
+    });
   });
 
   it("bleibt ohne oder mit beschädigtem Snapshot kompatibel", () => {

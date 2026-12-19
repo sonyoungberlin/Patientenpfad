@@ -32,7 +32,8 @@ const PATIENT_RELATIONSHIP_LABEL: Record<string, string> = {
 };
 
 const REQUEST_INTENT_LABEL: Record<string, string> = {
-  existing_appointment: "Termin",
+  existing_appointment: "Ergänzung zu bestehendem Termin",
+  appointment_request: "Terminanfrage",
   digital_request: "Digitale Anfrage",
 };
 
@@ -138,7 +139,7 @@ export default async function DigitalRequestsPage() {
                   </td>
                   <td className="py-3 pr-4 text-gray-600">
                     {REQUEST_INTENT_LABEL[req.request_intent ?? ""] ?? "Nicht angegeben"}
-                    {req.request_intent === "existing_appointment" && req.concern_text?.trim()
+                    {(req.request_intent === "existing_appointment" || req.request_intent === "appointment_request") && req.concern_text?.trim()
                       ? `: ${formatConcernPreview(req.concern_text)}`
                       : null}
                   </td>

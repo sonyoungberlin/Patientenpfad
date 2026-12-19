@@ -1,6 +1,7 @@
 import {
   BLOCK_CATALOG,
   BLOCK_IDS_SORTED,
+  QUESTION_CATALOG,
 } from "../lib/questionnaire/blockCatalog";
 import {
   QUESTIONNAIRE_BLOCK_GROUPS,
@@ -11,8 +12,8 @@ import {
 describe("Questionnaire-Block-Präsentation", () => {
   it("enthält exakt alle aktuell auswählbaren Blöcke genau einmal", () => {
     const selectableIds = BLOCK_IDS_SORTED;
-    expect(QUESTIONNAIRE_BLOCK_IDS_PRESENTATION).toHaveLength(26);
-    expect(new Set(QUESTIONNAIRE_BLOCK_IDS_PRESENTATION).size).toBe(26);
+    expect(QUESTIONNAIRE_BLOCK_IDS_PRESENTATION).toHaveLength(29);
+    expect(new Set(QUESTIONNAIRE_BLOCK_IDS_PRESENTATION).size).toBe(29);
     expect([...QUESTIONNAIRE_BLOCK_IDS_PRESENTATION].sort()).toEqual([...selectableIds].sort());
   });
 
@@ -39,6 +40,7 @@ describe("Questionnaire-Block-Präsentation", () => {
       "Basis & Kontakt",
       "Kurzanamnese",
       "Praxisanliegen & Verordnungen",
+      "Terminwünsche",
       "Gesundheit & Anamnese",
       "Vorsorge & Impfen",
       "Gewicht",
@@ -49,6 +51,9 @@ describe("Questionnaire-Block-Präsentation", () => {
         "ARBEITSUNFAEHIGKEIT",
         "REZEPT",
         "HEILMITTELVERORDNUNG",
+        "TERMINWUNSCH_BLUTENTNAHME",
+        "TERMINWUNSCH_BEFUNDBESPRECHUNG",
+        "TERMINWUNSCH_ALLGEMEIN",
         "VOLLST_IMPFSTATUS",
         "IMPFBERATUNG",
       ]),
@@ -62,6 +67,37 @@ describe("Questionnaire-Block-Präsentation", () => {
 
     expect([rezeptIndex - auIndex, heilmittelIndex - rezeptIndex]).toEqual([1, 1]);
     expect(impfberatungIndex - impfstatusIndex).toBe(1);
+  });
+
+  it("definiert alle Terminwunsch-Blöcke mit gemeinsamen Verfügbarkeitsfragen", () => {
+    const appointmentBlockIds = [
+      "TERMINWUNSCH_BLUTENTNAHME",
+      "TERMINWUNSCH_BEFUNDBESPRECHUNG",
+      "TERMINWUNSCH_ALLGEMEIN",
+    ];
+    const sharedQuestionIds = [
+      "TERMINWUNSCH_WOCHENTAGE",
+      "TERMINWUNSCH_TAGESZEIT",
+      "TERMINWUNSCH_EINSCHRAENKUNGEN",
+    ];
+
+    for (const id of appointmentBlockIds) {
+      expect(BLOCK_CATALOG[id].questionIds).toEqual(sharedQuestionIds);
+    }
+    expect(QUESTION_CATALOG.TERMINWUNSCH_WOCHENTAGE.options).toEqual([
+      "Montag",
+      "Dienstag",
+      "Mittwoch",
+      "Donnerstag",
+      "Freitag",
+    ]);
+    expect(QUESTION_CATALOG.TERMINWUNSCH_TAGESZEIT.options).toEqual([
+      "Vormittags",
+      "Nachmittags",
+    ]);
+    expect(QUESTION_CATALOG.TERMINWUNSCH_EINSCHRAENKUNGEN).toEqual(
+      expect.objectContaining({ type: "textarea", required: false }),
+    );
   });
 
   it("gruppiert übergebene Choices ohne Auswahlzustand zu verändern", () => {

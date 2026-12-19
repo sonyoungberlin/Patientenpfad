@@ -25,6 +25,11 @@ export default async function EingegangeneAnfragePage({ params }: { params: Prom
         Vielen Dank. Ihre Anfrage wurde übermittelt. Die Praxis prüft Ihr
         Anliegen und meldet sich mit dem nächsten Schritt.
       </p>
+      <p className="mt-3 text-sm text-gray-700">
+        Falls Sie einen Termin angefragt haben: Das ist noch keine
+        Terminbestätigung. Für dringende medizinische Beschwerden ist dieser
+        Weg nicht vorgesehen.
+      </p>
       <PublicPracticeFooter practice={practice} />
     </main>
   );

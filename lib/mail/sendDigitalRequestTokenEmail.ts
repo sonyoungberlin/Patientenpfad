@@ -34,6 +34,8 @@ export type DigitalRequestTokenMailInput = {
   to: string;
   /** Vollständige Fragebogen-URL inkl. Token (z. B. https://…/q/<uuid>). */
   questionnaireUrl: string;
+  /** Optionale individuelle Nachricht für Patientenanfragen. */
+  message?: string;
   /** Anzeigename der Praxis, wird im Betreff und im Bodytext genutzt. */
   practiceName: string;
   /** Optionale Praxis-Signatur (Adresse, Öffnungszeiten o. ä.). */
@@ -77,6 +79,7 @@ function selectFallbackTransport(): MailTransport {
  */
 export function buildDigitalRequestTokenEmailBody(input: {
   questionnaireUrl: string;
+  message?: string;
   practiceName: string;
   practiceSignature?: string | null;
   variant?: "patient" | "office";
@@ -85,6 +88,7 @@ export function buildDigitalRequestTokenEmailBody(input: {
   const signature = input.practiceSignature?.trim()
     ? `\n\n${input.practiceSignature.trim()}`
     : "";
+  const message = input.message?.trim();
 
   if (input.variant === "office") {
     if (input.salutation === "du") {
@@ -116,6 +120,7 @@ export function buildDigitalRequestTokenEmailBody(input: {
     text:
       `Vielen Dank für Ihre Anfrage.\n\n` +
       `Die Praxis hat Ihnen einen passenden Fragebogen zusammengestellt.\n\n` +
+      (message ? `${message}\n\n` : "") +
       `Bitte öffnen Sie den folgenden Link und füllen Sie die Angaben aus:\n` +
       `${input.questionnaireUrl}\n` +
       signature +
@@ -136,6 +141,7 @@ export async function sendDigitalRequestTokenEmail(
 ): Promise<ResolvedMailTransport> {
   const { subject, text } = buildDigitalRequestTokenEmailBody({
     questionnaireUrl: input.questionnaireUrl,
+    message: input.message,
     practiceName: input.practiceName,
     practiceSignature: input.practiceSignature,
     variant: input.variant,

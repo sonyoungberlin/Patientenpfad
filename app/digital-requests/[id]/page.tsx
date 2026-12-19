@@ -39,7 +39,8 @@ const PATIENT_RELATIONSHIP_LABEL: Record<string, string> = {
 };
 
 const REQUEST_INTENT_LABEL: Record<string, string> = {
-  existing_appointment: "Termin",
+  existing_appointment: "Ergänzung zu bestehendem Termin",
+  appointment_request: "Terminanfrage",
   digital_request: "Digitale Anfrage",
 };
 
@@ -190,14 +191,14 @@ export default async function DigitalRequestDetailPage({
         </div>
       )}
 
-      {request.status === "closed" && request.completion_message && (
+      {(request.status === "closed" || request.status === "sent") && request.completion_message && (
         <div
           className="mb-6 rounded-lg border border-green-200 bg-green-50 p-4 text-sm text-green-800"
           data-testid="completion-notice"
         >
           <p className="font-medium">Antwort der Praxis</p>
           <p className="mt-2 whitespace-pre-wrap">{request.completion_message}</p>
-          {request.completed_at && (
+          {request.status === "closed" && request.completed_at && (
             <p className="mt-2 text-green-700">
               Abgeschlossen am {formatDate(request.completed_at)}
             </p>
@@ -252,9 +253,11 @@ export default async function DigitalRequestDetailPage({
             {REQUEST_INTENT_LABEL[request.request_intent ?? ""] ?? "Nicht angegeben"}
           </dd>
 
-          {request.request_intent === "existing_appointment" && (
+          {(request.request_intent === "existing_appointment" || request.request_intent === "appointment_request") && (
             <>
-              <dt className="font-medium text-gray-500">Termin-Grund</dt>
+              <dt className="font-medium text-gray-500">
+                {request.request_intent === "appointment_request" ? "Terminanliegen" : "Termin-Grund"}
+              </dt>
               <dd className="whitespace-pre-wrap text-gray-900">
                 {request.concern_text || "Nicht angegeben"}
               </dd>

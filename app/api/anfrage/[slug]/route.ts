@@ -325,7 +325,11 @@ export async function POST(
       typeof fields.request_intent === "string"
         ? fields.request_intent.trim()
         : "";
-    if (requestIntent !== "existing_appointment" && requestIntent !== "digital_request") {
+    if (
+      requestIntent !== "existing_appointment" &&
+      requestIntent !== "appointment_request" &&
+      requestIntent !== "digital_request"
+    ) {
       logSubmit("invalid_request_intent", { slug: slugValidation.slug });
       return new NextResponse("Bitte wählen Sie aus, was Sie tun möchten.", {
         status: 400,
@@ -339,7 +343,8 @@ export async function POST(
         ? fields.concern_text.trim()
         : "";
     if (
-      requestIntent === "existing_appointment" &&
+      (requestIntent === "existing_appointment" ||
+        requestIntent === "appointment_request") &&
       (rawConcernText.length === 0 ||
         rawConcernText.length > 500 ||
         !ALLOWED_ANSWER_CHARACTERS_REGEX.test(rawConcernText))
@@ -381,7 +386,10 @@ export async function POST(
         submitter_email_hash: submitterEmailHash,
         birth_date: typeof fields.birth_date === "string" ? fields.birth_date.trim() : undefined,
         ...(birthDateHash !== null ? { birth_date_hash: birthDateHash } : {}),
-        concern_text: requestIntent === "existing_appointment" ? rawConcernText : null,
+        concern_text:
+          requestIntent === "existing_appointment" || requestIntent === "appointment_request"
+            ? rawConcernText
+            : null,
         patient_relationship: patientRelationship,
         request_intent: requestIntent,
         requested_topics:

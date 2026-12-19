@@ -487,6 +487,25 @@ describe("POST /api/digital-requests/[id]/process", () => {
     expect(data.sent_at).toBeInstanceOf(Date);
   });
 
+  it("versendet und speichert eine optionale Antwort zusammen mit dem Fragebogen", async () => {
+    getSessionAccountMock.mockResolvedValue(ACCOUNT_WITH_PRACTICE);
+    pm.digitalRequest.findFirst.mockResolvedValue(DR_READY);
+    createQuestionnaireSessionMock.mockResolvedValue(SESSION_RESULT);
+    sendDigitalRequestTokenEmailMock.mockResolvedValue("practice");
+    pm.digitalRequest.update.mockResolvedValue({});
+
+    const res = await POST(
+      makeRequest("dr-1", { completion_message: "  Ihr Termin ist am Dienstag.  " }),
+      CTX("dr-1"),
+    );
+
+    expect(res.status).toBe(200);
+    expect(sendDigitalRequestTokenEmailMock.mock.calls[0][0].message)
+      .toBe("Ihr Termin ist am Dienstag.");
+    expect(pm.digitalRequest.update.mock.calls[0][0].data.completion_message)
+      .toBe("Ihr Termin ist am Dienstag.");
+  });
+
   // --- Mailversand schlägt fehl ---
 
   it("setzt status NICHT auf sent wenn Mailversand fehlschlägt", async () => {

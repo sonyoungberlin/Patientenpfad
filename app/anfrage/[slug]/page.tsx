@@ -84,6 +84,11 @@ export default async function AnfragePage({
       <p style={{ marginBottom: "2rem", color: "#777" }}>
         Die Praxis prüft Ihre Angaben und meldet sich anschließend bei Ihnen.
       </p>
+      <p style={{ marginBottom: "2rem", color: "#777" }}>
+        Wenn Sie einen Termin anfragen: Ihre Anfrage ist noch keine
+        Terminbestätigung. Für dringende medizinische Beschwerden ist dieser
+        Weg nicht vorgesehen.
+      </p>
 
       <form method="POST" action={`/api/anfrage/${validation.slug}`}>
         {/* Name */}

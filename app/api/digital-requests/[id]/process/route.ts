@@ -36,6 +36,7 @@ import { buildDigitalRequestFollowUpSnapshot } from "@/lib/questionnaire/digital
 
 /** Status-Werte, bei denen kein erneuter Prozess erlaubt ist. */
 const TERMINAL_STATUSES = new Set(["sent", "closed", "rejected"]);
+const MAX_COMPLETION_MESSAGE_LENGTH = 1000;
 
 export async function POST(
   req: NextRequest,
@@ -46,6 +47,30 @@ export async function POST(
 
   const { id } = await ctx.params;
   const body = await req.json().catch(() => ({})) as Record<string, unknown>;
+  const rawCompletionMessage = body.completion_message;
+  if (
+    rawCompletionMessage !== undefined &&
+    rawCompletionMessage !== null &&
+    typeof rawCompletionMessage !== "string"
+  ) {
+    return NextResponse.json(
+      { ok: false, error: "Die Antwort muss Text sein." },
+      { status: 400 },
+    );
+  }
+  const completionMessage =
+    typeof rawCompletionMessage === "string"
+      ? rawCompletionMessage.trim()
+      : "";
+  if (completionMessage.length > MAX_COMPLETION_MESSAGE_LENGTH) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: `Die Antwort darf höchstens ${MAX_COMPLETION_MESSAGE_LENGTH} Zeichen enthalten.`,
+      },
+      { status: 400 },
+    );
+  }
   const requestedSelfCheckInQr = body.self_check_in_qr === true;
   const selectedConfirmationIds = parseSelectedPracticeConfirmationIds(
     body.selected_confirmation_ids,
@@ -220,6 +245,7 @@ export async function POST(
     await sendDigitalRequestTokenEmail({
       to: dr.submitter_email,
       questionnaireUrl,
+      ...(completionMessage ? { message: completionMessage } : {}),
       practiceName,
       practiceSignature,
       practiceId: dr.owner_practice_id ?? null,
@@ -239,6 +265,7 @@ export async function POST(
       status: "sent",
       questionnaire_session_id: sessionId,
       sent_at: new Date(),
+      ...(completionMessage ? { completion_message: completionMessage } : {}),
     },
   });
 

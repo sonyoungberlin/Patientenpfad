@@ -71,7 +71,9 @@ export function parseDigitalRequestInboxContext(
           : null,
     request_intent_label:
       snapshot.request_intent === "existing_appointment"
-        ? "Termin vereinbaren"
+        ? "Ergänzung zu bestehendem Termin"
+        : snapshot.request_intent === "appointment_request"
+          ? "Terminanfrage"
         : snapshot.request_intent === "digital_request"
           ? "Digitale Anfrage senden"
           : null,
@@ -97,7 +99,14 @@ export function formatDigitalRequestSnapshot(
   if (context.request_intent_label) {
     fields.push({ label: "Art der Anfrage", value: context.request_intent_label });
   }
-  if (context.concern_text) fields.push({ label: "Besuchsgrund", value: context.concern_text });
+  if (context.concern_text) {
+    fields.push({
+      label: context.request_intent === "appointment_request"
+        ? "Terminanliegen"
+        : "Besuchsgrund",
+      value: context.concern_text,
+    });
+  }
   if (context.requested_topic_labels.length > 0) {
     fields.push({
       label: "Anfragekategorien",

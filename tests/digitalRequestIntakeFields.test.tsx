@@ -48,16 +48,14 @@ describe("DigitalRequestIntakeFields — sichtbares Anliegen-Wording", () => {
     });
 
     expect(container.textContent).toContain("Was ist Ihr Anliegen?");
-    expect(container.textContent).toContain(
-      "Ich habe bereits einen Termin und möchte den Grund für meinen Besuch angeben.",
-    );
+    expect(container.textContent).toContain("Ich benötige einen Termin.");
     expect(container.textContent).toContain("Ich möchte eine digitale Anfrage stellen.");
 
     await act(async () => {
-      container.querySelector<HTMLInputElement>('input[name="request_intent"][value="existing_appointment"]')!.click();
+      container.querySelector<HTMLInputElement>('input[name="request_intent"][value="appointment_request"]')!.click();
     });
 
-    expect(container.textContent).toContain("Worum geht es bei Ihrem Termin?");
+    expect(container.textContent).toContain("Bitte beschreiben Sie kurz Ihr Anliegen.");
 
     await act(async () => root.unmount());
     container.remove();

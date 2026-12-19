@@ -60,13 +60,13 @@ export function DigitalRequestIntakeFields() {
               <input
                 type="radio"
                 name="request_intent"
-                value="existing_appointment"
+                value="appointment_request"
                 required
-                checked={requestIntent === "existing_appointment"}
+                checked={requestIntent === "appointment_request"}
                 onChange={(event) => setRequestIntent(event.target.value)}
                 style={{ marginTop: "0.2rem", flexShrink: 0, width: "1rem", height: "1rem" }}
               />
-              <span>Ich habe bereits einen Termin und möchte den Grund für meinen Besuch angeben.</span>
+              <span>Ich benötige einen Termin.</span>
             </label>
             <label style={{ display: "flex", alignItems: "flex-start", gap: "0.75rem", cursor: "pointer", fontWeight: 400 }}>
               <input
@@ -83,10 +83,10 @@ export function DigitalRequestIntakeFields() {
         </div>
       )}
 
-      {requestIntent === "existing_appointment" && (
+      {requestIntent === "appointment_request" && (
         <div style={{ marginBottom: "2rem" }} data-testid="appointment-fields">
           <label htmlFor="concern_text" style={{ display: "block", marginBottom: "0.25rem" }}>
-            Worum geht es bei Ihrem Termin? <span aria-hidden="true">*</span>
+            Bitte beschreiben Sie kurz Ihr Anliegen. <span aria-hidden="true">*</span>
           </label>
           <textarea
             id="concern_text"
