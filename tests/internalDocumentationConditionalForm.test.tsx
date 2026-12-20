@@ -12,6 +12,7 @@ import {
   type PracticeDocumentationBlockInput,
 } from "@/lib/practice/documentationBlocks";
 import { FINDING_REVIEW_STANDARD_BLOCKS } from "@/lib/practice/findingReviewStandard";
+import { buildGeriatricCheckDefinitions, geriatricCheckPlacements } from "@/lib/practice/geriatricCheckStandard";
 import { formatDocumentationSegmentAnswer } from "@/lib/questionnaire/formatAnswer";
 
 jest.mock("@/components/SelfCheckInQrCode", () => ({ SelfCheckInQrCode: () => null }));
@@ -34,8 +35,7 @@ function buildRuntime(input: PracticeDocumentationBlockInput) {
   };
 }
 
-async function renderInternalForm(input: PracticeDocumentationBlockInput) {
-  const runtime = buildRuntime(input);
+async function renderInternalRuntime(runtime: ReturnType<typeof buildRuntime>) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -57,6 +57,10 @@ async function renderInternalForm(input: PracticeDocumentationBlockInput) {
   return { ...runtime, container, root };
 }
 
+async function renderInternalForm(input: PracticeDocumentationBlockInput) {
+  return renderInternalRuntime(buildRuntime(input));
+}
+
 async function select(container: HTMLElement, label: string) {
   await act(async () => {
     const button = [...container.querySelectorAll<HTMLButtonElement>("button[role=radio]")]
@@ -73,6 +77,49 @@ async function cleanup(root: ReturnType<typeof createRoot>, container: HTMLEleme
 
 describe("produktives internes Dokumentationsformular – Conditional Rules", () => {
   beforeEach(() => fetchMock.mockReset().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) }));
+
+  it("keeps geriatric routine fields independent and saves a concrete task in the closed disclosure", async () => {
+    const practiceId = "geriatric-form-test";
+    const definitions = buildGeriatricCheckDefinitions(practiceId);
+    const frozenBlocks = resolvePracticeDocumentationBlocks(definitions, geriatricCheckPlacements(practiceId));
+    const view = await renderInternalRuntime({
+      definition: definitions[0].definition, frozenBlocks, conditionalRules: frozenBlocks.flatMap(({ conditionalRules }) => conditionalRules),
+    });
+    const field = (key: string) => view.container.querySelector<HTMLSelectElement>(`select[data-rg-field="0:${key}"]`);
+    const choose = async (control: HTMLSelectElement, value: string) => act(async () => {
+      control.value = value;
+      control.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    try {
+      expect(view.container.querySelectorAll('button[role="radio"][aria-checked="true"]')).toHaveLength(0);
+      expect(view.container.textContent).toContain("Aktuelle Sturzgefahr");
+      expect(view.container.textContent).not.toContain("Kognition und Orientierung");
+      await select(view.container, "Keine relevanten neuen oder zunehmenden Auffälligkeiten in den heute beurteilten Bereichen");
+      await select(view.container, "Ein Sturz");
+      expect(view.container.textContent).toContain("Verletzung infolge eines Sturzes?");
+      await select(view.container, "Einzelbereiche anzeigen");
+      expect(view.container.textContent).toContain("Kognition und Orientierung");
+      expect(field("gc_measure_type")?.value).toBe("");
+      await choose(field("gc_measure_type")!, "home");
+      expect(field("gc_measure_status")?.closest("details")).toBeNull();
+      expect(field("gc_task_apply")).toBeNull();
+      const task = field("gc_task_home")!;
+      const disclosure = task.closest("details")!;
+      const summary = disclosure.querySelector("summary")!;
+      expect(disclosure.open).toBe(false);
+      expect(summary.textContent).toContain("Besondere Vereinbarungen");
+      await act(async () => summary.click());
+      await choose(task, "practice");
+      await act(async () => summary.click());
+      expect(disclosure.open).toBe(false);
+      await act(async () => view.container.querySelector<HTMLButtonElement>("[data-q-submit]")!.click());
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const { answers } = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(JSON.parse(answers.gc_measures_entries)).toEqual([expect.objectContaining({ gc_measure_type: "home", gc_task_home: "practice" })]);
+    } finally {
+      await cleanup(view.root, view.container);
+    }
+  });
 
   it("erfasst Routinemassnahmen direkt und speichert besondere Aufgaben auch zugeklappt", async () => {
     const input = FINDING_REVIEW_STANDARD_BLOCKS.find(({ key }) => key === "measures")!.input;

@@ -369,11 +369,13 @@ export default function DocumentationLibraryClient({
   initialBlocks,
   initialTemplates = [],
   standardPackageInstalled = false,
+  geriatricCheckInstalled = false,
   functionalSupportStandardInstalled = false,
 }: {
   initialBlocks: BlockRow[];
   initialTemplates?: TemplateRow[];
   standardPackageInstalled?: boolean;
+  geriatricCheckInstalled?: boolean;
   functionalSupportStandardInstalled?: boolean;
 }) {
   const router = useRouter();
@@ -383,6 +385,7 @@ export default function DocumentationLibraryClient({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [functionalSupportNotice, setFunctionalSupportNotice] = useState<string | null>(null);
+  const [geriatricCheckNotice, setGeriatricCheckNotice] = useState<string | null>(null);
   const editorFormRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
@@ -947,6 +950,41 @@ export default function DocumentationLibraryClient({
     }
   }
 
+  async function manageGeriatricCheck(replace: boolean) {
+    setBusy(true);
+    setGeriatricCheckNotice(null);
+    const url = "/api/practice/documentation-library/geriatric-check";
+    try {
+      let confirmation: string | undefined;
+      if (replace) {
+        const response = await fetch(url, { cache: "no-store" });
+        const preview = await response.json() as { ok?: boolean; confirmation?: string; templateName?: string; error?: string };
+        if (!response.ok || !preview.ok || !preview.confirmation) {
+          setGeriatricCheckNotice(preview.error ?? "Die Ersetzung konnte nicht geprüft werden.");
+          return;
+        }
+        if (!window.confirm(`„${preview.templateName}“ und die zugehörigen Standardbausteine werden durch die zentrale Fassung ersetzt. Bereits gestartete Sitzungen und andere Vorlagen bleiben unverändert.\n\nJetzt ausdrücklich ersetzen?`)) return;
+        confirmation = preview.confirmation;
+      }
+      const response = await fetch(url, confirmation
+        ? { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirmation }) }
+        : { method: "POST" });
+      const result = await response.json() as { ok?: boolean; status?: string; error?: string };
+      if (!response.ok || !result.ok) {
+        setGeriatricCheckNotice(result.error ?? "Das Geriatriepaket konnte nicht gespeichert werden.");
+        return;
+      }
+      setGeriatricCheckNotice(replace ? "Das Geriatriepaket wurde ersetzt. Bereits gestartete Sitzungen bleiben unverändert."
+        : result.status === "already_installed" ? "Das Geriatriepaket ist bereits vorhanden. Nichts wurde geändert."
+          : "Das Geriatriepaket wurde in die Praxisbibliothek übernommen.");
+      router.refresh();
+    } catch {
+      setGeriatricCheckNotice("Das Geriatriepaket konnte nicht gespeichert werden. Bitte prüfen Sie die Verbindung.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function importFunctionalSupportStandard() {
     setBusy(true);
     setError(null);
@@ -1102,6 +1140,14 @@ export default function DocumentationLibraryClient({
           </>
           : <button type="button" onClick={() => void importFunctionalSupportStandard()} disabled={busy}>Standardvorlage übernehmen</button>}
         {functionalSupportNotice && <p role="status" className="text-muted">{functionalSupportNotice}</p>}
+      </section>
+
+      <section>
+        <h2>Geriatrischer Kurzcheck und Versorgungsplanung</h2>
+        <button type="button" onClick={() => void manageGeriatricCheck(geriatricCheckInstalled)} disabled={busy}>
+          {geriatricCheckInstalled ? "Geriatriepaket ausdrücklich ersetzen" : "Geriatriepaket übernehmen"}
+        </button>
+        {geriatricCheckNotice && <p role="status" className="text-muted">{geriatricCheckNotice}</p>}
       </section>
 
       <section>

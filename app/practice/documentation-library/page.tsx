@@ -16,6 +16,7 @@ import {
   isFunctionalSupportStandardTemplateName,
 } from "@/lib/practice/functionalSupportStandard";
 import { isCentralStandardDocumentationBlockId } from "@/lib/practice/standardDocumentationBlocks";
+import { geriatricCheckTemplateId } from "@/lib/practice/geriatricCheckStandard";
 import { getInternalTemplatePlacements } from "@/lib/questionnaire/internalBlockLayout";
 import DocumentationLibraryClient from "./DocumentationLibraryClient";
 
@@ -92,6 +93,7 @@ export default async function PracticeDocumentationLibraryPage() {
         initialTemplates={templateRows}
         standardPackageInstalled={standardPackageInstalled}
         functionalSupportStandardInstalled={functionalSupportStandardInstalled}
+        geriatricCheckInstalled={templates.some(({ id }) => id === geriatricCheckTemplateId(practice.id))}
       />
     </main>
   );

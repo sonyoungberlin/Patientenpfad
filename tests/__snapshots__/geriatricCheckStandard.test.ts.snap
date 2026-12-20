@@ -1,0 +1,135 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`generates full patient and chart outputs: Gebesserte Mobilität mit verbleibendem Unterstützungsbedarf: Krankenblatt 1`] = `
+"Lebt mit Partner/in.
+Mobilität gebessert. Mobilitätshilfe vorhanden. Art: Gehstock.
+Gesundheitlich gebessert. Teilweise kompensiert. Versorgung anpassen.
+Besprochene Rezeptwege: Patient selbst, Angehörige oder Pflegedienst.
+Persönliche HA-Kontrolle in 3 Mon."
+`;
+
+exports[`generates full patient and chart outputs: Gebesserte Mobilität mit verbleibendem Unterstützungsbedarf: Patientenbrief 1`] = `
+"Bericht
+
+Sie leben mit Ihrer Partnerin oder Ihrem Partner zusammen.
+
+Ihre Mobilität hat sich gebessert. Sie nutzen Hilfsmittel zur Fortbewegung. Dabei handelt es sich um einen Gehstock.
+
+Ihre gesundheitliche Situation hat sich gebessert. Ihre bestehenden Einschränkungen sind teilweise ausgeglichen. Die bisherige Versorgung muss angepasst werden.
+
+Wie besprochen können Sie Rezeptanfragen selbst, über Ihre Angehörigen oder über Ihren Pflegedienst stellen.
+
+Die nächste persönliche hausärztliche Kontrolle ist in drei Monaten vorgesehen."
+`;
+
+exports[`generates full patient and chart outputs: Gemischte Versorgung und durchgeführter Test: Krankenblatt 1`] = `
+"Lebt mit Familie. Hilfe vorhanden, nicht ausreichend. Durch Angehörige.
+Ernährung/Flüssigkeit: neu/zunehmend auffällig. Betrifft: verminderte Trinkmenge.
+Timed Up and Go: 14 Sekunden.
+Medikation durch Hilfe gesichert. Hygiene selbstständig gesichert. Ernährung/Trinken nicht ausreichend gesichert. Pflege: Sicherstellung nicht beurteilbar. Versorgungslücke: Beim Trinken fehlt zeitweise Unterstützung.
+Veränderungen mit Beobachtungsbedarf. Versorgung anpassen.
+Persönliche HA-Kontrolle: Dienstag, 19. Januar."
+`;
+
+exports[`generates full patient and chart outputs: Gemischte Versorgung und durchgeführter Test: Patientenbrief 1`] = `
+"Bericht
+
+Sie leben mit Ihrer Familie zusammen. Die bestehende Unterstützung reicht derzeit nicht aus. Diese erfolgt bisher durch Angehörige.
+
+Bei der Ernährung und Flüssigkeitsaufnahme bestehen neue oder zunehmende Auffälligkeiten. Konkret betrifft dies eine verminderte Trinkmenge.
+
+Folgende Tests wurden durchgeführt:
+    – Timed Up and Go: 14 Sekunden.
+
+Ihre Medikamenteneinnahme ist durch Unterstützung sichergestellt. Ihre Körperpflege ist eigenständig sichergestellt. Ihre Versorgung mit Nahrung und Flüssigkeit ist derzeit nicht ausreichend sichergestellt. Ob die notwendige pflegerische Versorgung sichergestellt ist, war nicht beurteilbar. Ergänzend zur Versorgung: Beim Trinken fehlt zeitweise Unterstützung.
+
+Die festgestellten Veränderungen sollen weiter beobachtet werden. Die bisherige Versorgung muss angepasst werden.
+
+Nächste persönliche hausärztliche Kontrolle: Dienstag, 19. Januar."
+`;
+
+exports[`generates full patient and chart outputs: Selbstständige Routinekontrolle: Krankenblatt 1`] = `
+"Lebt allein. Selbstversorgung selbstständig.
+Kurzcheck heute ohne relevante neue/zunehmende Auffälligkeiten.
+Medikation, Hygiene, Ernährung und Trinken eigenständig gesichert; keine pflegerische Versorgung erforderlich.
+Gesundheitlich stabil. Kein zusätzlicher Handlungsbedarf.
+Persönliche HA-Kontrolle in 12 Mon."
+`;
+
+exports[`generates full patient and chart outputs: Selbstständige Routinekontrolle: Patientenbrief 1`] = `
+"Bericht
+
+Sie leben allein. Ihre Selbstversorgung gelingt selbstständig.
+
+In den heute beurteilten Bereichen wurden keine relevanten neuen oder zunehmenden Auffälligkeiten festgestellt.
+
+Ihre Medikamenteneinnahme, Körperpflege sowie Ernährung und Flüssigkeitsversorgung sind eigenständig sichergestellt. Eine pflegerische Versorgung ist nicht erforderlich.
+
+Ihre gesundheitliche Situation ist stabil. Aktuell besteht kein zusätzlicher Handlungsbedarf.
+
+Die nächste persönliche hausärztliche Kontrolle ist in zwölf Monaten vorgesehen."
+`;
+
+exports[`generates full patient and chart outputs: Stabil trotz Pflegegrad, Rollator und Pflegedienst: Krankenblatt 1`] = `
+"Lebt allein. PG 2. Hilfe vorhanden. Durch Angehörige und Pflegedienst.
+Kurzcheck heute ohne relevante neue/zunehmende Auffälligkeiten. Mobilität unverändert eingeschränkt. Mobilitätshilfe vorhanden. Art: Rollator. Ein Sturz in den letzten 12 Monaten, ohne Verletzung. Sturzgefahr erhöht.
+Medikation, Hygiene, Ernährung/Trinken und notwendige Pflege durch Hilfe gesichert.
+Gesundheitlich stabil. Ausreichend kompensiert. Kein zusätzlicher Handlungsbedarf.
+Versorgung unverändert fortführen. Besprochene Rezeptwege: Pflegedienst.
+Persönliche HA-Kontrolle in 6 Mon."
+`;
+
+exports[`generates full patient and chart outputs: Stabil trotz Pflegegrad, Rollator und Pflegedienst: Patientenbrief 1`] = `
+"Bericht
+
+Sie leben allein. Es besteht Pflegegrad 2. Sie erhalten Unterstützung. Diese erfolgt durch Angehörige und einen Pflegedienst.
+
+In den heute beurteilten Bereichen wurden keine relevanten neuen oder zunehmenden Auffälligkeiten festgestellt. Ihre bekannten Mobilitätseinschränkungen sind unverändert. Sie nutzen Hilfsmittel zur Fortbewegung. Dabei handelt es sich um einen Rollator. Sie sind in den vergangenen zwölf Monaten einmal gestürzt, ohne sich dabei zu verletzen. Ihre aktuelle Sturzgefahr ist erhöht.
+
+Ihre Medikamenteneinnahme, Körperpflege, Ernährung und Flüssigkeitsversorgung sowie die notwendige pflegerische Versorgung sind durch die bestehende Unterstützung sichergestellt.
+
+Ihre gesundheitliche Situation ist stabil. Ihre bestehenden Einschränkungen sind ausreichend ausgeglichen. Aktuell besteht kein zusätzlicher Handlungsbedarf.
+
+Die bisherige Versorgung kann unverändert fortgeführt werden. Wie besprochen können Sie Rezeptanfragen über Ihren Pflegedienst stellen.
+
+Die nächste persönliche hausärztliche Kontrolle ist in sechs Monaten vorgesehen."
+`;
+
+exports[`generates full patient and chart outputs: Zunehmende Einschränkungen und Anpassungsbedarf: Krankenblatt 1`] = `
+"Lebt allein. PG 2. Hilfe vorhanden, nicht ausreichend. Durch Pflegedienst.
+Kurzcheck: relevante neue/zunehmende Auffälligkeiten. Mehrere Stürze in den letzten 12 Monaten. Sturzgefahr erhöht. Gangunsicherheit neu/zunehmend.
+Medikation nicht ausreichend gesichert.
+Veränderungen mit Beobachtungsbedarf. Abklärungsbedarf; Versorgung anpassen.
+Häusliche Unterstützung anpassen (1 Wo.) – vereinbart. Hilfe: Pflegedienst. Häusliche Hilfe abstimmen: Hausarztpraxis.
+Weitere geriatrische Abklärung – empfohlen.
+Persönliche HA-Kontrolle in 1 Mon."
+`;
+
+exports[`generates full patient and chart outputs: Zunehmende Einschränkungen und Anpassungsbedarf: Patientenbrief 1`] = `
+"Bericht
+
+Sie leben allein. Es besteht Pflegegrad 2. Die bestehende Unterstützung reicht derzeit nicht aus. Diese erfolgt bisher durch einen Pflegedienst.
+
+Im heutigen Kurzcheck wurden relevante neue oder zunehmende Auffälligkeiten festgestellt. Sie sind in den vergangenen zwölf Monaten mehrfach gestürzt. Ihre aktuelle Sturzgefahr ist erhöht. Ihr Gang ist neu oder zunehmend unsicher.
+
+Ihre Medikamenteneinnahme ist derzeit nicht ausreichend sichergestellt.
+
+Die festgestellten Veränderungen sollen weiter beobachtet werden. Eine weitere medizinische Abklärung und eine Anpassung der bisherigen Versorgung sind erforderlich.
+
+Zum weiteren Vorgehen haben wir Folgendes besprochen:
+    – Anpassung der häuslichen Unterstützung innerhalb einer Woche – vereinbart. Dies betrifft die Unterstützung durch den Pflegedienst. Unsere Praxis stimmt die häusliche Hilfe ab.
+    – Weitere geriatrische Abklärung – empfohlen.
+
+Die nächste persönliche hausärztliche Kontrolle ist in einem Monat vorgesehen."
+`;
+
+exports[`produces clean German output for every answer option in both variants: Antworten ohne eigene Ausgabe 1`] = `
+[
+  "gc_home=other",
+  "gc_markers=other",
+  "gc_details=open",
+  "gc_coverage=details",
+  "gc_communication=open",
+  "gc_control=other",
+]
+`;
