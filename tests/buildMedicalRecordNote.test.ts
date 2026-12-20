@@ -50,7 +50,7 @@ describe("buildMedicalRecordNote – DigitalRequest-Snapshot", () => {
 
     expect(result.indexOf("Ursprüngliche digitale Anfrage")).toBeLessThan(result.indexOf("Beschwerden: Husten"));
     expect(result).toContain("Patientenangabe: Bestandspatient/in");
-    expect(result).toContain("Art der Anfrage: Termin vereinbaren");
+    expect(result).toContain("Art der Anfrage: Ergänzung zu bestehendem Termin");
     expect(result).toContain("Anfragekategorien: Arbeitsunfähigkeitsbescheinigung");
     expect(result).not.toContain("existing_patient");
   });
