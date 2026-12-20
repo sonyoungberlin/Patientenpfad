@@ -48,6 +48,49 @@ Die festgestellten Veränderungen sollen weiter beobachtet werden. Die bisherige
 Nächste persönliche hausärztliche Kontrolle: Dienstag, 19. Januar."
 `;
 
+exports[`generates full patient and chart outputs: Komplexer Musterfall: Krankenblatt 1`] = `
+"Wohnform: einer Wohngemeinschaft. Selbstversorgung: teilweise Hilfe. PG 2. PG-Höherstufung beantragt. Hilfe vorhanden, nicht ausreichend. Durch Angehörige und Pflegedienst. Weitere Hilfe: eine Nachbarin. Soziale Kontakte vorhanden. Kontakte über Familie, Nachbarn und soziale Aktivitäten.
+Vertretung: Vorsorgevollmacht und rechtliche Betreuung. Bevollmächtigte Person: Anna Muster. Name der Betreuungsperson: Ben Beispiel. GdB 70. Merkzeichen: G und B.
+Kurzcheck: relevante neue/zunehmende Auffälligkeiten. Mobilität unverändert eingeschränkt. Mobilitätshilfe vorhanden. Art: Gehstock und Rollator. Mehrere Stürze in den letzten 12 Monaten, mit Verletzung. Sturzgefahr erhöht. Gangunsicherheit neu/zunehmend. Schwindel unverändert. Gedächtnis/Orientierung: neu/zunehmend auffällig. Betrifft: Gedächtnis und Orientierung. Stimmung/Antrieb: neu/zunehmend auffällig. Betrifft: verminderter Antrieb. Ernährung/Flüssigkeit: neu/zunehmend auffällig. Betrifft: verminderte Trinkmenge und unbeabsichtigter Gewichtsverlust. Schlucken bekannt, unverändert. Kontinenz bekannt, unverändert. Schmerzen neu/zunehmend, Alltagsauswirkung relevant. Sehen bekannt, unverändert. Hören gebessert. Ergänzung: Hörgerät zum Gespräch mitgebracht.
+Timed Up and Go: 18 Sekunden. Datum: 20.12.2026.
+Chair-Rise-Test: 5 Wiederholungen in 19 Sekunden.
+Medikation durch Hilfe gesichert. Hygiene durch Hilfe gesichert. Ernährung/Trinken nicht ausreichend gesichert. Pflege durch Hilfe gesichert. Versorgungslücke: Am Nachmittag fehlt Unterstützung beim Trinken.
+Sprachbarriere. Durch Bezugsperson. Persönliche Verständigung mit Unterstützung möglich. Telefonische Verständigung mit Unterstützung möglich. Digitale Kommunikation derzeit nicht möglich. Umsetzungshilfe nötig. Durch Angehörige und Pflegedienst.
+Veränderungen mit Beobachtungsbedarf. Teilweise kompensiert. Abklärungsbedarf; Versorgung anpassen.
+Versorgung mit Anpassungen fortführen. Besprochene Rezeptwege: Patient selbst, Angehörige oder Pflegedienst.
+Häusliche Unterstützung anpassen (1 Wo.) – vereinbart. Hilfe: Pflegedienst und Haushaltshilfe. Häusliche Hilfe abstimmen: Hausarztpraxis. Einverstanden. Vereinbarung: Die Tochter nimmt am nächsten Gespräch teil.
+Hilfsmittelversorgung anpassen – empfohlen. Hilfsmittel: Gehstock und Rollator. Hilfsmittelversorgung abstimmen: Angehörige.
+Persönliche HA-Kontrolle: 20. Januar 2027."
+`;
+
+exports[`generates full patient and chart outputs: Komplexer Musterfall: Patientenbrief 1`] = `
+"Bericht
+
+Sie leben in folgender Wohnform: einer Wohngemeinschaft. Bei der Selbstversorgung benötigen Sie teilweise Hilfe. Es besteht Pflegegrad 2. Eine Höherstufung des Pflegegrads wurde beantragt. Die bestehende Unterstützung reicht derzeit nicht aus. Diese erfolgt bisher durch Angehörige und einen Pflegedienst. Weitere Unterstützung besteht durch eine Nachbarin. Sie haben soziale Kontakte. Diese bestehen über Ihre Familie, Nachbarn und soziale Aktivitäten.
+
+Als rechtliche Vertretung ist dokumentiert: eine Vorsorgevollmacht und eine rechtliche Betreuung. Bevollmächtigte Person: Anna Muster. Name der Betreuungsperson: Ben Beispiel. Der Grad der Behinderung beträgt 70. Dokumentierte Merkzeichen: G und B.
+
+Im heutigen Kurzcheck wurden relevante neue oder zunehmende Auffälligkeiten festgestellt. Ihre bekannten Mobilitätseinschränkungen sind unverändert. Sie nutzen Hilfsmittel zur Fortbewegung. Dabei handelt es sich um einen Gehstock und einen Rollator. Sie sind in den vergangenen zwölf Monaten mehrfach gestürzt und haben sich dabei verletzt. Ihre aktuelle Sturzgefahr ist erhöht. Ihr Gang ist neu oder zunehmend unsicher. Ihr bekannter Schwindel ist unverändert. Bei Gedächtnis und Orientierung bestehen neue oder zunehmende Auffälligkeiten. Konkret betrifft dies Gedächtnis und Orientierung. Bei Stimmung und Antrieb bestehen neue oder zunehmende Auffälligkeiten. Konkret betrifft dies einen verminderten Antrieb. Bei der Ernährung und Flüssigkeitsaufnahme bestehen neue oder zunehmende Auffälligkeiten. Konkret betrifft dies eine verminderte Trinkmenge und einen unbeabsichtigten Gewichtsverlust. Beim Schlucken bestehen bekannte, unveränderte Einschränkungen. Bei der Kontinenz bestehen bekannte, unveränderte Einschränkungen. Es bestehen neue oder zunehmende Schmerzen – sie wirken sich relevant auf den Alltag aus. Beim Sehen bestehen bekannte, unveränderte Einschränkungen. Beim Hören haben sich die bekannten Einschränkungen gebessert. Ergänzend: Hörgerät zum Gespräch mitgebracht.
+
+Folgende Tests wurden durchgeführt:
+    – Timed Up and Go: 18 Sekunden. Durchgeführt am 20.12.2026.
+    – Chair-Rise-Test: 5 Wiederholungen in 19 Sekunden.
+
+Ihre Medikamenteneinnahme ist durch Unterstützung sichergestellt. Ihre Körperpflege ist durch Unterstützung sichergestellt. Ihre Versorgung mit Nahrung und Flüssigkeit ist derzeit nicht ausreichend sichergestellt. Die notwendige pflegerische Versorgung ist durch Unterstützung sichergestellt. Ergänzend zur Versorgung: Am Nachmittag fehlt Unterstützung beim Trinken.
+
+Bei der Verständigung besteht eine Sprachbarriere. Zur Verständigung erfolgt Unterstützung durch eine Bezugsperson. Die persönliche Verständigung ist mit Unterstützung möglich. Die telefonische Verständigung ist mit Unterstützung möglich. Die digitale Kommunikation ist derzeit nicht möglich. Bei der Umsetzung medizinischer Empfehlungen benötigen Sie Unterstützung. Die Unterstützung kann durch Angehörige und den Pflegedienst erfolgen.
+
+Die festgestellten Veränderungen sollen weiter beobachtet werden. Ihre bestehenden Einschränkungen sind teilweise ausgeglichen. Eine weitere medizinische Abklärung und eine Anpassung der bisherigen Versorgung sind erforderlich.
+
+Die bisherige Versorgung wird mit Anpassungen fortgeführt. Wie besprochen können Sie Rezeptanfragen selbst, über Ihre Angehörigen oder über Ihren Pflegedienst stellen.
+
+Zum weiteren Vorgehen haben wir Folgendes besprochen:
+    – Anpassung der häuslichen Unterstützung innerhalb einer Woche – vereinbart. Dies betrifft die Unterstützung durch den Pflegedienst und die Haushaltshilfe. Unsere Praxis stimmt die häusliche Hilfe ab. Sie sind mit dieser Maßnahme einverstanden. Besonders vereinbart: Die Tochter nimmt am nächsten Gespräch teil.
+    – Anpassung der Hilfsmittelversorgung – empfohlen. Dies betrifft einen Gehstock und einen Rollator. Ihre Angehörigen stimmen die Hilfsmittelversorgung ab.
+
+Nächste persönliche hausärztliche Kontrolle: 20. Januar 2027."
+`;
+
 exports[`generates full patient and chart outputs: Selbstständige Routinekontrolle: Krankenblatt 1`] = `
 "Lebt allein. Selbstversorgung selbstständig.
 Kurzcheck heute ohne relevante neue/zunehmende Auffälligkeiten.

@@ -305,6 +305,8 @@ const blocks: Block[] = [
     multi("gc_representation", "Rechtliche Vertretung", [
       frag("proxy", "Vorsorgevollmacht", "eine Vorsorgevollmacht", "Vorsorgevollmacht"), frag("legal", "rechtliche Betreuung", "eine rechtliche Betreuung", "rechtliche Betreuung"),
     ], { pre: "Als rechtliche Vertretung ist dokumentiert: ", post: "." }, { pre: "Vertretung: ", post: "." }),
+    detail("gc_proxy_person", "Bevollmächtigte Person", answer("Bevollmächtigte Person: ", "gc_proxy_person"), answer("Bevollmächtigte Person: ", "gc_proxy_person"), gate("gc_representation", "proxy")),
+    detail("gc_legal_person", "Name der Betreuungsperson", answer("Name der Betreuungsperson: ", "gc_legal_person"), answer("Name der Betreuungsperson: ", "gc_legal_person"), gate("gc_representation", "legal")),
     select("gc_gdb", "Grad der Behinderung (GdB)", [
       ...[20, 30, 40, 50, 60, 70, 80, 90, 100].map((degree): Choice => [String(degree), String(degree), `Der Grad der Behinderung beträgt ${degree}.`, `GdB ${degree}.`]),
       ["unknown", "Unbekannt", "Der Grad der Behinderung ist nicht bekannt.", "GdB unbekannt."],

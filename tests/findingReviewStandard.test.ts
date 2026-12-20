@@ -781,7 +781,7 @@ Funktion: Alltagsaktivitäten erschwert.
 
 Anliegen: Alltag, Beruf oder Belastbarkeit.
 
-Besprochen: Behandlungsmöglichkeiten und Risiken.
+Besprochen: Risiken und Behandlungsmöglichkeiten.
 
 Verständnis noch unsicher.
 
@@ -806,7 +806,7 @@ Sie erleben Einschränkungen bei Alltagsaktivitäten.
 
 Ihre Sorgen und Anliegen betreffen Alltag, Beruf oder Belastbarkeit.
 
-Wir haben über Behandlungsmöglichkeiten und gesundheitliche Risiken gesprochen.
+Wir haben über gesundheitliche Risiken und Behandlungsmöglichkeiten gesprochen.
 
 Für Sie sind noch nicht alle besprochenen Inhalte klar.
 
@@ -1736,7 +1736,7 @@ Sie erleben Einschränkungen bei Alltagsaktivitäten und beruflicher oder sozial
 
 Ihre Sorgen und Anliegen betreffen Versorgung oder Organisation und Unterstützung durch Angehörige.
 
-Wir haben über Behandlungsmöglichkeiten und gesundheitliche Risiken gesprochen.
+Wir haben über gesundheitliche Risiken und Behandlungsmöglichkeiten gesprochen.
 
 Sie haben ausdrücklich bestätigt, die besprochenen Inhalte verstanden zu haben.
 
@@ -1752,7 +1752,7 @@ Aktualisierung des Versorgungsplans innerhalb von sechs Monaten.
 
 Wir haben auch über Warnzeichen, den Notfallplan und Ihren eigenen Beitrag zur Behandlung gesprochen. Individuell haben wir vereinbart: ein Gespräch mit der Tochter. Sie sind an der Umsetzung beteiligt. Die Hausarztpraxis ist ebenfalls beteiligt.
 
-Bei neuen neurologischen Symptomen oder Bewusstseinsstörung suchen Sie bitte die Notaufnahme auf."
+Bei Bewusstseinsstörung oder neuen neurologischen Symptomen suchen Sie bitte die Notaufnahme auf."
 `);
   });
 

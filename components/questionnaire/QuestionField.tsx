@@ -1336,7 +1336,7 @@ export function QuestionField({
               aria-checked={value === getQuestionOptionValue(opt)}
               disabled={disabled}
               onClick={() => onChange(question.id, getQuestionOptionValue(opt))}
-              style={{ ...answerChoiceStyle(value === getQuestionOptionValue(opt), disabled), minHeight: "2.75rem", textAlign: "left" }}
+              style={{ ...answerChoiceStyle(value === getQuestionOptionValue(opt), disabled), minWidth: 0, minHeight: "2.75rem", textAlign: "left", whiteSpace: "normal", overflowWrap: "anywhere" }}
               data-q-select={`${question.id}:${getQuestionOptionValue(opt)}`}
             >
               {getQuestionOptionLabel(opt)}

@@ -90,7 +90,7 @@ function outputText(
           hasMissingAnswer = true;
           return "";
         }
-        const selected = parseMultiSelectValue(raw, getQuestionOptionValues(question));
+        const selected = selectedValues(question, raw);
         const fragments: string[] = [];
         const selectedOptionKeys: string[] = [];
         const nestedConsumed = new Set<string>();
@@ -133,7 +133,7 @@ function outputText(
         hasMissingAnswer = true;
         return "";
       }
-      return formatDocumentationSegmentAnswer(question, raw);
+      return formatDocumentationSegmentAnswer(question, question.type === "multi_select" ? selectedValues(question, raw).join(", ") : raw);
     }).join("");
     const resolved = resolve(output.documentationSegments);
     if (hasMissingAnswer || !resolved.trim()) return null;
@@ -165,11 +165,12 @@ function collectReferences(
   }
 }
 
-function selectedValues(question: QuestionDefinition, raw: string): string[] {
+function selectedValues(question: Pick<QuestionDefinition, "type" | "options">, raw: string): string[] {
   if (!raw.trim()) return [];
-  return question.type === "multi_select"
-    ? parseMultiSelectValue(raw, getQuestionOptionValues(question))
-    : [raw];
+  if (question.type !== "multi_select") return [raw];
+  const options = getQuestionOptionValues(question);
+  const selected = new Set(parseMultiSelectValue(raw, options));
+  return [...options.filter((value) => selected.delete(value)), ...selected];
 }
 
 function blockItemType(block: FrozenBlock): SemanticDocumentItem["type"] {
@@ -487,11 +488,12 @@ export function buildPracticeOutputProjection(input: {
     const optionTexts = variant.optionTexts ?? {};
     const consumedOptionOutputs = new Set<string>();
 
-    const optionOutputs: Array<{ sourceQuestionId: string; optionValue: string; output: VariantOutputText; text: string }> = [];
-    for (const [questionId, questionOptionTexts] of Object.entries(optionTexts)) {
-      const question = questionsById.get(questionId);
+    const optionOutputs = new Map<string, Array<{ optionValue: string; output: VariantOutputText; text: string }>>();
+    for (const question of block.questions) {
+      const { id: questionId } = question;
+      const questionOptionTexts = optionTexts[questionId];
       const raw = (answers[questionId] ?? "").trim();
-      if (!question || !visibleQuestionIds.has(questionId) || !raw) continue;
+      if (!questionOptionTexts || !visibleQuestionIds.has(questionId) || !raw) continue;
       for (const optionValue of selectedValues(question, raw)) {
         const output = questionOptionTexts[optionValue];
         if (!output) {
@@ -511,25 +513,27 @@ export function buildPracticeOutputProjection(input: {
           sawEmpty = true;
           continue;
         }
-        optionOutputs.push({ sourceQuestionId: questionId, optionValue, output, text });
+        const outputs = optionOutputs.get(questionId) ?? [];
+        outputs.push({ optionValue, output, text });
+        optionOutputs.set(questionId, outputs);
       }
     }
 
-    const fieldOutputs: Array<{ questionId: string; output: VariantOutputText; text: string }> = [];
-    for (const [questionId, output] of Object.entries(variant.fieldTexts ?? {})) {
-      const question = questionsById.get(questionId);
-      if (!question || !visibleQuestionIds.has(questionId) || !(answers[questionId] ?? "").trim()) continue;
+    const fieldOutputs = new Map<string, { output: VariantOutputText; text: string }>();
+    for (const { id: questionId } of block.questions) {
+      const output = variant.fieldTexts?.[questionId];
+      if (!output || !visibleQuestionIds.has(questionId) || !(answers[questionId] ?? "").trim()) continue;
       if (output.outputMode === "none") {
         sawNone = true;
         continue;
       }
       const text = outputText(output, questionsById, answers, optionTexts, consumedOptionOutputs, new Set(), visibleQuestionIds);
-      if (text) fieldOutputs.push({ questionId, output, text });
+      if (text) fieldOutputs.set(questionId, { output, text });
       else if (output.outputMode === "text" || output.documentationText?.trim() || output.documentationSegments?.length) sawEmpty = true;
       else sawUnconfigured = true;
     }
 
-    for (const { questionId, output } of fieldOutputs) {
+    for (const [questionId, { output }] of fieldOutputs) {
       collectReferences(output.documentationSegments, answers, questionsById, references, questionId);
     }
 
@@ -541,7 +545,14 @@ export function buildPracticeOutputProjection(input: {
       const fields = question.groupSchema ?? [];
       const group = variant.repeatableGroups?.[question.id] ?? variant.repeatableGroups?.__primary;
       const rows: RepeatableRow[] = [];
-      for (const entry of entries) {
+      for (const storedEntry of entries) {
+        const entry = { ...storedEntry };
+        for (const field of fields) {
+          const value = entry[field.key];
+          if (field.type === "multi_select" && typeof value === "string" && value.trim()) {
+            entry[field.key] = selectedValues({ type: "multi_select", options: field.options }, value).join(", ");
+          }
+        }
         const fragments: RepeatableFragment[] = [];
         const appendRow = () => {
           if (!fragments.length) return;
@@ -755,17 +766,24 @@ export function buildPracticeOutputProjection(input: {
       items.push({ type: itemType, text: rootOutput });
       collectReferences(variant.documentationSegments, answers, questionsById, references);
     }
-    if (optionOutputs.length > 0 && variant.sharedDocumentationText?.trim()) {
+    if (optionOutputs.size > 0 && variant.sharedDocumentationText?.trim()) {
       items.push({ type: "bodyText", text: variant.sharedDocumentationText.trim() });
     }
-    for (const { sourceQuestionId, optionValue, output, text } of optionOutputs) {
-      if (consumedOptionOutputs.has(JSON.stringify([sourceQuestionId, optionValue]))) continue;
-      collectReferences(output.documentationSegments, answers, questionsById, references);
-      items.push({ type: itemType, text });
+    const visibleOptionOutputs = new Map<string, string[]>();
+    for (const [questionId, outputs] of optionOutputs) {
+      const texts: string[] = [];
+      for (const { optionValue, output, text } of outputs) {
+        if (consumedOptionOutputs.has(JSON.stringify([questionId, optionValue]))) continue;
+        collectReferences(output.documentationSegments, answers, questionsById, references);
+        texts.push(text);
+      }
+      visibleOptionOutputs.set(questionId, texts);
     }
-    items.push(...fieldOutputs
-      .filter(({ questionId }) => !references.has(questionId))
-      .map(({ text }) => ({ type: itemType, text })));
+    for (const { id: questionId } of block.questions) {
+      for (const text of visibleOptionOutputs.get(questionId) ?? []) items.push({ type: itemType, text });
+      const field = fieldOutputs.get(questionId);
+      if (field && !references.has(questionId)) items.push({ type: itemType, text: field.text });
+    }
 
     const blockItems = variant.outputFormat === "prose"
       ? mergeAdjacentSameTypeItems(items)

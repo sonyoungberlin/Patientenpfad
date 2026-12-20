@@ -91,6 +91,29 @@ describe("produktives internes Dokumentationsformular – Conditional Rules", ()
       control.dispatchEvent(new Event("change", { bubbles: true }));
     });
     try {
+      for (const key of ["gc_check", "gc_coverage"]) {
+        const group = view.container.querySelector<HTMLElement>(`[role="radiogroup"][id="${key}"]`)!;
+        expect(group.style.gridTemplateColumns).toBe("repeat(auto-fit, minmax(min(100%, 14rem), 1fr))");
+        for (const button of group.querySelectorAll<HTMLButtonElement>("button")) {
+          expect(button.style.whiteSpace).toBe("normal");
+          expect(button.style.overflowWrap).toBe("anywhere");
+          expect(button.style.minHeight).toBe("2.75rem");
+          expect(button.style.height).toBe("");
+        }
+      }
+      const proxy = view.container.querySelector<HTMLButtonElement>('[data-q-multiselect="gc_representation:proxy"]')!;
+      const legal = view.container.querySelector<HTMLButtonElement>('[data-q-multiselect="gc_representation:legal"]')!;
+      const person = (key: string) => view.container.querySelector<HTMLInputElement>(`input[id="${key}"]`);
+      expect(person("gc_proxy_person")).toBeNull();
+      expect(person("gc_legal_person")).toBeNull();
+      await act(async () => proxy.click());
+      expect(person("gc_proxy_person")?.required).toBe(false);
+      expect(person("gc_legal_person")).toBeNull();
+      await act(async () => legal.click());
+      expect(person("gc_legal_person")?.required).toBe(false);
+      await act(async () => proxy.click());
+      expect(person("gc_proxy_person")).toBeNull();
+      expect(person("gc_legal_person")).not.toBeNull();
       expect(view.container.querySelectorAll('button[role="radio"][aria-checked="true"]')).toHaveLength(0);
       expect(view.container.textContent).toContain("Aktuelle Sturzgefahr");
       expect(view.container.textContent).not.toContain("Kognition und Orientierung");
