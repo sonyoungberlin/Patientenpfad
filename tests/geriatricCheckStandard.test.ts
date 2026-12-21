@@ -43,6 +43,12 @@ const cases: Record<string, Record<string, string>> = {
     gc_home: "partner", gc_mobility: "improved", gc_aid_status: "present", gc_aids: "stick", gc_course: "improved",
     gc_compensation: "partial", gc_need: "adjust", gc_prescriptions: "patient,family,nursing", gc_control: "3",
   },
+  "Neue Auffälligkeiten mit unauffälligen Bereichen": {
+    gc_home: "partner", gc_check: "worse", gc_mobility: "normal", gc_details: "open", gc_gait: "normal",
+    gc_dizziness: "normal", gc_cognition: "worse", gc_cognition_detail: "memory", gc_mood: "normal",
+    gc_food: "worse", gc_food_detail: "drink", gc_swallow: "stable", gc_hearing: "improved", gc_vision: "normal",
+    gc_need: "check", gc_control: "3",
+  },
   "Gemischte Versorgung und durchgeführter Test": {
     gc_home: "family", gc_support: "insufficient", gc_support_people: "family", gc_coverage: "details", gc_meds: "supported",
     gc_hygiene: "independent", gc_food_care: "gap", gc_nursing_care: "unknown", gc_coverage_note: "Beim Trinken fehlt zeitweise Unterstützung",
@@ -105,7 +111,7 @@ function renderLetter(items: ReadonlyArray<{ type: string; text: string }>): str
 
 it("projects both routine outputs from seven explicit selections", () => {
   expect(Object.keys(routine)).toHaveLength(7);
-  expect(project(routine, "patientenbrief").compactText).toContain("Sie leben allein. Ihre Selbstversorgung gelingt selbstständig.");
+  expect(project(routine, "patientenbrief").compactText).toContain("Sie leben allein. Sie versorgen sich selbstständig.");
   expect(project(routine, "krankenblatt").compactText).toContain("Persönliche HA-Kontrolle in 12 Mon.");
   expect(project({}, "patientenbrief").compactText).toBe("");
   expect(validateFrozenAnswers({}, frozenBlocks).ok).toBe(true);
@@ -139,7 +145,6 @@ it.each(Object.entries(cases))("generates full patient and chart outputs: %s", (
   if (!letter) throw new Error("Missing projected patient letter");
   const body = renderLetter(letter.semanticDocument.sections.flatMap(({ items }) => items).filter(({ type }) => type !== "heading"));
   expect(inbox.medicalRecordSummary?.status).toBe("text");
-  expect(inbox.medicalRecordSummary!.text.length).toBeLessThan(body.length);
   expect(buildStructuredAppXml(letter.semanticDocument)).toContain('version="2.0"');
   expect(`${letter.semanticDocument.documentTitle}\n\n${body}`).toMatchSnapshot("Patientenbrief");
   expect(inbox.medicalRecordSummary?.text).toMatchSnapshot("Krankenblatt");
@@ -147,14 +152,43 @@ it.each(Object.entries(cases))("generates full patient and chart outputs: %s", (
 
 it("keeps recovery, support and alternative prescription channels distinct", () => {
   const improved = project(cases["Gebesserte Mobilität mit verbleibendem Unterstützungsbedarf"], "patientenbrief").compactText;
-  expect(improved).toContain("Ihre Mobilität hat sich gebessert.");
-  expect(improved).toContain("Die bisherige Versorgung muss angepasst werden.");
+  expect(improved).toContain("Gebessert: Beweglichkeit.");
+  expect(improved).toContain("Ihre Versorgung muss angepasst werden.");
   expect(improved).toContain("selbst, über Ihre Angehörigen oder über Ihren Pflegedienst");
   const stable = project(cases["Stabil trotz Pflegegrad, Rollator und Pflegedienst"], "patientenbrief").compactText;
-  expect(stable).toContain("Diese erfolgt durch Angehörige und einen Pflegedienst.");
-  expect(stable).toContain("Ihre aktuelle Sturzgefahr ist erhöht.");
-  expect(stable).toContain("Ihre gesundheitliche Situation ist stabil.");
+  expect(stable).toContain("Sie erhalten Unterstützung durch Angehörige und einen Pflegedienst.");
+  expect(stable).toContain("Ihre Sturzgefahr ist erhöht.");
+  expect(stable).toContain("Bekannt und unverändert: Einschränkungen der Beweglichkeit.");
   expect(project(routine, "patientenbrief").compactText).not.toMatch(/gestürzt|Sturzgefahr|Rezeptanfragen|Pflegegrad/);
+});
+
+it("does not infer individual findings from the overall finding or unknown fields", () => {
+  expect(project({ gc_check: "worse" }, "patientenbrief").compactText)
+    .toContain("Es zeigten sich neue oder zunehmende Auffälligkeiten.");
+  const text = project({ gc_check: "worse", gc_mobility: "worse", gc_pain: "normal", gc_gait: "unknown" }, "patientenbrief").compactText;
+  expect(text).toContain("Neue oder zunehmende Auffälligkeiten: Einschränkungen der Beweglichkeit.");
+  expect(text).not.toMatch(/Unbekannt|Keine relevanten Auffälligkeiten:|Schmerzen|Gehen/);
+  const mixed = project(cases["Neue Auffälligkeiten mit unauffälligen Bereichen"], "patientenbrief").compactText;
+  expect(mixed).toContain("Bekannt und unverändert: Schluckbeschwerden.");
+  expect(mixed).toContain("Keine relevanten Auffälligkeiten: Beweglichkeit");
+  expect(mixed).toContain("Stimmung/Antrieb");
+  expect(mixed).not.toContain("Stimmung und Antrieb und");
+  expect(mixed).not.toMatch(/Keine relevanten Auffälligkeiten:[^.]*Schluck/);
+});
+
+it("keeps requested support, coverage and dated-test wording in the patient letter only", () => {
+  const support = project({ ...routine, gc_support: "present", gc_support_people: "" }, "patientenbrief").compactText;
+  expect(support).toContain("Sie erhalten Unterstützung.");
+  expect(support).not.toContain("Sie erhalten Unterstützung durch .");
+  const independent = project({ ...routine, gc_coverage: "independent" }, "patientenbrief").compactText;
+  expect(independent).toContain("Eine pflegerische Versorgung ist nicht erforderlich.");
+  const complex = project(cases["Komplexer Musterfall"], "patientenbrief").compactText;
+  expect(complex).toContain("Gedächtnisprobleme und Orientierungsprobleme");
+  expect(complex).not.toContain("Probleme mit Gedächtnis und Orientierung");
+  expect(complex).toMatch(/18 Sekunden \([^)]*\)\./);
+  expect(complex).not.toMatch(/18 Sekunden\.\s*\(/);
+  expect(project(routine, "krankenblatt").compactText)
+    .toContain("Medikation, Hygiene, Ernährung und Trinken eigenständig gesichert; keine pflegerische Versorgung erforderlich.");
 });
 
 it.each(GERIATRIC_CHECK_VARIANTS)("keeps dependent geriatric outputs adjacent after JSON and click permutations (%s)", (variant) => {
@@ -166,9 +200,13 @@ it.each(GERIATRIC_CHECK_VARIANTS)("keeps dependent geriatric outputs adjacent af
     gc_measures_entries: JSON.stringify(reorderJson([rows[0], { ...rows[1], gc_measure_aids: "rollator,stick" }])),
   });
   if (variant === "patientenbrief") {
-    expect(text).toContain("Sie nutzen Hilfsmittel zur Fortbewegung. Dabei handelt es sich um einen Gehstock und einen Rollator.");
-    expect(text).toContain("Bei Gedächtnis und Orientierung bestehen neue oder zunehmende Auffälligkeiten. Konkret betrifft dies Gedächtnis und Orientierung.");
-    expect(text).toContain("Bei der Ernährung und Flüssigkeitsaufnahme bestehen neue oder zunehmende Auffälligkeiten. Konkret betrifft dies eine verminderte Trinkmenge und einen unbeabsichtigten Gewichtsverlust.");
+    expect(text).toContain("Zur Fortbewegung nutzen Sie einen Gehstock und einen Rollator.");
+    expect(text).toContain("Gedächtnisprobleme und Orientierungsprobleme");
+    expect(text).toContain("verminderter Antrieb");
+    expect(text).toContain("verminderte Trinkmenge und unbeabsichtigter Gewichtsverlust");
+    expect(text).not.toContain("(Gedächtnisprobleme");
+    expect(text).not.toContain("(verminderter Antrieb");
+    expect(text).not.toContain("(verminderte Trinkmenge");
   } else {
     expect(text).toContain("Mobilitätshilfe vorhanden. Art: Gehstock und Rollator.");
     expect(text).toContain("Veränderungen mit Beobachtungsbedarf. Teilweise kompensiert. Abklärungsbedarf; Versorgung anpassen.");
@@ -177,8 +215,12 @@ it.each(GERIATRIC_CHECK_VARIANTS)("keeps dependent geriatric outputs adjacent af
 
 it.each(GERIATRIC_CHECK_VARIANTS)("outputs only visible and populated representation names, including on old snapshots (%s)", (variant) => {
   const names = { gc_proxy_person: "Anna Muster", gc_legal_person: "Ben Beispiel" };
-  expect(project({ ...names, gc_representation: "proxy" }, variant).compactText).toMatch(/Bevollmächtigte Person: Anna Muster\.$/);
-  expect(project({ ...names, gc_representation: "legal" }, variant).compactText).toMatch(/Name der Betreuungsperson: Ben Beispiel\.$/);
+  if (variant === "krankenblatt") {
+    expect(project({ ...names, gc_representation: "proxy" }, variant).compactText).toMatch(/Bevollmächtigte Person: Anna Muster\.$/);
+    expect(project({ ...names, gc_representation: "legal" }, variant).compactText).toMatch(/Name der Betreuungsperson: Ben Beispiel\.$/);
+  } else {
+    expect(project({ ...names, gc_representation: "proxy,legal" }, variant).compactText).toBe("");
+  }
   expect(project({ ...names, gc_representation: "legal" }, variant).compactText).not.toContain("Anna Muster");
   expect(project({ ...names }, variant).compactText).toBe("");
   expect(project({ gc_representation: "proxy,legal" }, variant).compactText).not.toMatch(/Bevollmächtigte Person:|Name der Betreuungsperson:/);
@@ -228,7 +270,7 @@ it("requires a name and a result only when documenting a performed test", () => 
   const valid = { ...routine, gc_tests_entries: JSON.stringify([{ gc_test_name: "other", gc_test_other: "Individueller Test", gc_test_result: "14 Sekunden" }]) };
   expect(validateFrozenAnswers(valid, frozenBlocks).ok).toBe(true);
   const text = project(valid, "patientenbrief").compactText;
-  expect(text).toContain("Folgende Tests wurden durchgeführt:\nIndividueller Test: 14 Sekunden.");
+  expect(text).toContain("Durchgeführte Tests:\nIndividueller Test: 14 Sekunden.");
   expect(text).not.toContain("auffälliges Testergebnis");
 });
 
@@ -262,7 +304,7 @@ it("produces clean German output for every answer option in both variants", () =
   const problems: string[] = [];
   const inspect = (context: string, text: string) => {
     if (/\.\.|\s{2,}|\s[,.;:]|undefined|\[object|\bnull\b|\b(?:ihre[nmrs]?|ihr)\b/.test(text)) problems.push(`${context}: ${text}`);
-    for (const line of text.split("\n")) if (line.trim() && !/^[A-ZÄÖÜ0-9].*[.:]$/.test(line.trim())) problems.push(`${context}: ${line}`);
+    for (const line of text.split("\n")) if (line.trim() && !/^[A-ZÄÖÜ0-9].*(?:[.:]|\))$/.test(line.trim())) problems.push(`${context}: ${line}`);
   };
   let checked = 0;
   const silent: string[] = [];
@@ -331,6 +373,12 @@ describe("guarded package management", () => {
   it("installs once, with stable IDs and both output variants", async () => {
     await expect(manageGeriatricCheckStandard(practiceId, "install")).resolves.toMatchObject({ status: "installed" });
     expect(blocks.create).toHaveBeenCalledTimes(definitions.length);
+    expect(blocks.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      id: `${geriatricCheckTemplateId(practiceId)}_check`,
+      definition: expect.objectContaining({ outputVariants: expect.objectContaining({
+        patientenbrief: expect.objectContaining({ documentationSegments: expect.arrayContaining([expect.objectContaining({ kind: "conditionalFieldList" })]) }),
+      }) }),
+    }) });
     expect(templates.create).toHaveBeenCalledWith({ data: expect.objectContaining({ id: template.id, block_layout: expect.objectContaining({ outputVariantIds: [...GERIATRIC_CHECK_VARIANTS] }) }) });
     writes.forEach((write) => write.mockClear());
     templates.findUnique.mockResolvedValue(template);

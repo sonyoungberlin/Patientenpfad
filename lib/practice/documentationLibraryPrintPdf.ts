@@ -2,6 +2,7 @@ import type { PracticeDocumentationBlockDefinition } from "@/lib/practice/docume
 import type { PrintPdfBlock } from "@/lib/pdf/printPdf";
 import { INTERNAL_DOCUMENT_TITLE_OPTIONS } from "@/lib/questionnaire/internalDocumentTitle";
 import { getInternalTemplatePlacements } from "@/lib/questionnaire/internalBlockLayout";
+import { formatSelectedOptionList } from "@/lib/questionnaire/selectedOptionList";
 
 type PrintBlock = {
   id: string;
@@ -99,6 +100,11 @@ function buildPrintLabelContext(definition: PracticeDocumentationBlockDefinition
       addOptionLabels(optionLabels, fieldsWithOptions, field.key, field.options);
     }
   }
+  const primary = definition.questions[0];
+  if (primary) {
+    fieldLabels.set("__primary", primary.text);
+    addOptionLabels(optionLabels, fieldsWithOptions, "__primary", primary.options);
+  }
 
   return { fieldLabels, optionLabels, fieldsWithOptions };
 }
@@ -136,6 +142,20 @@ function renderSegments(value: unknown, context: PrintLabelContext): string {
   return value.map((raw) => {
     if (!isRecord(raw)) return "";
     if (raw.kind === "text") return textValue(raw.text) ?? "";
+    if (raw.kind === "conditionalFieldList" && Array.isArray(raw.entries)) {
+      const entries = raw.entries.flatMap((entry) => {
+        if (!isRecord(entry) || typeof entry.fieldId !== "string") return [];
+        const details = Array.isArray(entry.details) ? entry.details.flatMap((detail) => {
+          if (!isRecord(detail) || typeof detail.fieldId !== "string") return [];
+          const field = resolveFieldLabel(detail.fieldId, context);
+          const value = typeof detail.optionValue === "string" ? ` bei „${resolveOptionLabel(detail.fieldId, detail.optionValue, context)}“` : "";
+          return [`${field}${value}${textValue(detail.text) ? `: ${textValue(detail.text)}` : ""}`];
+        }) : [];
+        const field = resolveFieldLabel(entry.fieldId, context);
+        return [`${textValue(entry.text) ?? ""} [${field}: „${resolveOptionLabel(entry.fieldId, entry.optionValue, context)}“${entry.fallback === true ? "; nur ohne regulären Treffer" : ""}${details.length ? `; optional: ${details.join("; ")}` : ""}]`];
+      });
+      return `[Bedingte Aufzählung: ${typeof raw.prefix === "string" ? raw.prefix : ""}${formatSelectedOptionList(entries, raw.conjunction === "or" ? "or" : "and")}${typeof raw.suffix === "string" ? raw.suffix : ""}]`;
+    }
     if (raw.kind === "answerRef" || raw.kind === "fieldRef") {
       const id = typeof raw.fieldKey === "string" ? raw.fieldKey
         : typeof raw.questionId === "string" ? raw.questionId
@@ -276,6 +296,13 @@ function appendBlock(blocks: PrintPdfBlock[], block: PrintBlock) {
   });
   const context = buildPrintLabelContext(definition);
   for (const question of definition.questions) appendQuestion(blocks, question, context);
+  for (const [variantId, variant] of Object.entries(definition.outputVariants ?? {})) {
+    const outputs = [variant, ...Object.values(variant.repeatableGroups ?? {}).flatMap((group) => Object.values(group.fieldTexts ?? {}))];
+    for (const output of outputs) {
+      const lists = output.documentationSegments?.filter((segment) => segment.kind === "conditionalFieldList");
+      if (lists?.length) blocks.push({ kind: "paragraph", text: `Ausgabe (${variantId}): ${renderSegments(lists, context)}` });
+    }
+  }
 
   const rules = definition.block.conditionalRules ?? [];
   if (rules.length > 0) {

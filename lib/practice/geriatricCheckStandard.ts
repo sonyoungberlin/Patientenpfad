@@ -391,7 +391,7 @@ const blocks: Block[] = [
     ], { required: true }),
     detail("gc_test_other", "Testbezeichnung", undefined, undefined, { ...gate("gc_test_name", "other"), required: true }),
     detail("gc_test_result", "Ergebnis, ggf. mit Einheit", testResult, testResult, { required: true }),
-    detail("gc_test_date", "Testdatum", answer("Durchgeführt am ", "gc_test_date"), answer("Datum: ", "gc_test_date"), { type: "date" }),
+    detail("gc_test_date", "Testdatum", answer("(", "gc_test_date", ")"), answer("Datum: ", "gc_test_date"), { type: "date" }),
   ] },
   { key: "coverage", title: "Sicherstellung der Versorgung", section: 2, entries: [
     select("gc_coverage", "Wie ist die Versorgung sichergestellt?", [
@@ -433,28 +433,28 @@ const blocks: Block[] = [
   { key: "assessment", title: "Ärztliche Gesamteinschätzung", section: 3, entries: [
     select("gc_course", "Wie ist der gesundheitliche Verlauf?", [
       ["stable", "Stabil", "Ihre gesundheitliche Situation ist stabil.", "Gesundheitlich stabil."],
-      ["improved", "Gebessert", "Ihre gesundheitliche Situation hat sich gebessert.", "Gesundheitlich gebessert."],
-      ["observe", "Veränderungen mit Beobachtungsbedarf", "Die festgestellten Veränderungen sollen weiter beobachtet werden.", "Veränderungen mit Beobachtungsbedarf."],
+      ["improved", "Gebessert", "Ihre gesundheitliche Situation hat sich verbessert.", "Gesundheitlich gebessert."],
+      ["observe", "Veränderungen mit Beobachtungsbedarf", "Wir möchten die Veränderungen weiter beobachten.", "Veränderungen mit Beobachtungsbedarf."],
       ["unknown", "Nicht beurteilbar", "Der gesundheitliche Verlauf war nicht beurteilbar.", "Verlauf nicht beurteilbar."],
     ]),
     select("gc_compensation", "Wie gut sind die bestehenden Einschränkungen ausgeglichen?", [
-      ["adequate", "Ausreichend", "Ihre bestehenden Einschränkungen sind ausreichend ausgeglichen.", "Ausreichend kompensiert."],
-      ["partial", "Teilweise ausreichend", "Ihre bestehenden Einschränkungen sind teilweise ausgeglichen.", "Teilweise kompensiert."],
-      ["inadequate", "Nicht ausreichend", "Ihre bestehenden Einschränkungen sind nicht ausreichend ausgeglichen.", "Nicht ausreichend kompensiert."],
+      ["adequate", "Ausreichend", "Ihre Einschränkungen sind ausreichend ausgeglichen.", "Ausreichend kompensiert."],
+      ["partial", "Teilweise ausreichend", "Ihre Einschränkungen sind nur teilweise ausgeglichen.", "Teilweise kompensiert."],
+      ["inadequate", "Nicht ausreichend", "Ihre Einschränkungen sind nicht ausreichend ausgeglichen.", "Nicht ausreichend kompensiert."],
       ["unknown", "Nicht beurteilbar", "Wie gut die Einschränkungen ausgeglichen sind, war nicht beurteilbar.", "Kompensation nicht beurteilbar."],
     ]),
     select("gc_need", "Besteht aktueller Handlungsbedarf?", [
       ["none", "Kein zusätzlicher Handlungsbedarf", "Aktuell besteht kein zusätzlicher Handlungsbedarf.", "Kein zusätzlicher Handlungsbedarf."],
       ["check", "Medizinische Abklärung", "Eine weitere medizinische Abklärung ist erforderlich.", "Medizinischer Abklärungsbedarf."],
-      ["adjust", "Versorgung anpassen", "Die bisherige Versorgung muss angepasst werden.", "Versorgung anpassen."],
-      ["both", "Medizinische Abklärung und Versorgungsanpassung", "Eine weitere medizinische Abklärung und eine Anpassung der bisherigen Versorgung sind erforderlich.", "Abklärungsbedarf; Versorgung anpassen."],
+      ["adjust", "Versorgung anpassen", "Ihre Versorgung muss angepasst werden.", "Versorgung anpassen."],
+      ["both", "Medizinische Abklärung und Versorgungsanpassung", "Eine weitere medizinische Abklärung und eine Anpassung Ihrer Versorgung sind erforderlich.", "Abklärungsbedarf; Versorgung anpassen."],
       ["unknown", "Nicht beurteilbar", "Der aktuelle Handlungsbedarf war nicht beurteilbar.", "Handlungsbedarf nicht beurteilbar."],
     ]),
   ] },
   { key: "continuation", title: "Weitere Versorgung und Rezeptanfragen", section: 3, entries: [
     select("gc_continuation", "Was wurde zur bisherigen Versorgung vereinbart?", [
-      ["unchanged", "Unverändert fortführen", "Die bisherige Versorgung kann unverändert fortgeführt werden.", "Versorgung unverändert fortführen."],
-      ["adjusted", "Mit Anpassungen fortführen", "Die bisherige Versorgung wird mit Anpassungen fortgeführt.", "Versorgung mit Anpassungen fortführen."],
+      ["unchanged", "Unverändert fortführen", "Die bisherige Versorgung kann unverändert weiterlaufen.", "Versorgung unverändert fortführen."],
+      ["adjusted", "Mit Anpassungen fortführen", "Die Versorgung wird mit Anpassungen fortgeführt.", "Versorgung mit Anpassungen fortführen."],
       ["open", "Nicht festgelegt", "Zur Fortführung der bisherigen Versorgung wurde keine Vereinbarung getroffen.", "Fortführung nicht festgelegt."],
     ]),
     multi("gc_prescriptions", "Welche Wege für Rezeptanfragen wurden ausdrücklich besprochen?", [
@@ -503,6 +503,266 @@ const blocks: Block[] = [
   ] },
 ];
 
+type LetterList = Extract<PracticeDocumentationSegmentInput, { kind: "conditionalFieldList" }>;
+type LetterListEntry = LetterList["entries"][number];
+
+// Das führende Leerzeichen trennt Sätze; der Renderer kürzt es am Rand, sodass keine Leerzeichen überstehen.
+const letterList = (
+  prefix: string,
+  entries: LetterListEntry[],
+  suffix = ".",
+  options: Pick<LetterList, "asParagraph" | "emptyFallback"> = {},
+): LetterList => ({ kind: "conditionalFieldList", prefix: prefix ? ` ${prefix}` : prefix, suffix, entries, ...options });
+const item = (
+  fieldId: string,
+  optionValue: string,
+  text: string,
+  details?: LetterListEntry["details"],
+  detailsMode?: LetterListEntry["detailsMode"],
+): LetterListEntry => ({ fieldId, optionValue, text, ...(details ? { details } : {}), ...(detailsMode ? { detailsMode } : {}) });
+
+// Kein Eintrag enthält "und": So entstehen in Aufzählungen keine doppelten Konjunktionen.
+function letterCheckLists(): PracticeDocumentationSegmentInput[] {
+  const painDetails = [
+    { fieldId: "gc_pain_impact", optionValue: "present", text: "mit Auswirkungen auf den Alltag", prefix: " " },
+    { fieldId: "gc_pain_impact", optionValue: "none", text: "ohne relevante Auswirkungen auf den Alltag", prefix: " " },
+    { fieldId: "gc_pain_impact", optionValue: "unknown", text: "(Auswirkungen auf den Alltag nicht beurteilbar)", prefix: " " },
+  ];
+  const cognitionDetails = [
+    { fieldId: "gc_cognition_detail", optionValue: "memory", text: "Gedächtnisprobleme" },
+    { fieldId: "gc_cognition_detail", optionValue: "orientation", text: "Orientierungsprobleme" },
+    { fieldId: "gc_cognition_detail", optionValue: "decisions", text: "Schwierigkeiten bei Entscheidungen im Alltag" },
+  ];
+  const moodDetails = [
+    { fieldId: "gc_mood_detail", optionValue: "depressed", text: "gedrückte Stimmung" },
+    { fieldId: "gc_mood_detail", optionValue: "drive", text: "verminderter Antrieb" },
+  ];
+  const foodDetails = [
+    { fieldId: "gc_food_detail", optionValue: "food", text: "verminderte Nahrungsaufnahme" },
+    { fieldId: "gc_food_detail", optionValue: "drink", text: "verminderte Trinkmenge" },
+    { fieldId: "gc_food_detail", optionValue: "weight", text: "unbeabsichtigter Gewichtsverlust" },
+  ];
+  const worseAreas = [
+    ["gc_mobility", "Einschränkungen der Beweglichkeit"], ["gc_gait", "Gangunsicherheit"], ["gc_dizziness", "Schwindel"],
+    ["gc_cognition", "Probleme mit Gedächtnis und Orientierung"], ["gc_mood", "Stimmung/Antrieb"],
+    ["gc_food", "Probleme beim Essen und Trinken"], ["gc_swallow", "Schluckbeschwerden"],
+    ["gc_continence", "Probleme mit der Blasen- oder Darmkontrolle"], ["gc_pain", "Schmerzen"],
+    ["gc_vision", "Probleme beim Sehen"], ["gc_hearing", "Probleme beim Hören"],
+  ] as const;
+  const improvedAreas = [
+    ["gc_mobility", "Beweglichkeit"], ["gc_gait", "Gangsicherheit"], ["gc_dizziness", "Schwindelbeschwerden"],
+    ["gc_cognition", "Gedächtnis und Orientierung"], ["gc_mood", "Stimmung/Antrieb"], ["gc_food", "Essen und Trinken"],
+    ["gc_swallow", "Schluckbeschwerden"], ["gc_continence", "Blasen- oder Darmkontrolle"], ["gc_pain", "Schmerzen"],
+    ["gc_vision", "Sehvermögen"], ["gc_hearing", "Hörvermögen"],
+  ] as const;
+  const normalAreas = [
+    ["gc_mobility", "Beweglichkeit"], ["gc_gait", "Gehen"], ["gc_dizziness", "Schwindel"],
+    ["gc_cognition", "Gedächtnis und Orientierung"], ["gc_mood", "Stimmung/Antrieb"], ["gc_food", "Essen und Trinken"],
+    ["gc_swallow", "Schlucken"], ["gc_continence", "Blasen- oder Darmkontrolle"], ["gc_pain", "Schmerzen"],
+    ["gc_vision", "Sehvermögen"], ["gc_hearing", "Hörvermögen"],
+  ] as const;
+  const detailsFor = (id: string) => id === "gc_cognition" ? cognitionDetails
+    : id === "gc_mood" ? moodDetails
+      : id === "gc_food" ? foodDetails
+        : id === "gc_pain" ? painDetails : undefined;
+  const findings = (optionValue: string, areas: ReadonlyArray<readonly [string, string]>) => areas.map(([id, name]) => {
+    const details = detailsFor(id);
+    const detailsMode = ["gc_cognition", "gc_mood", "gc_food"].includes(id) ? "replace" as const : undefined;
+    return item(id, optionValue, name, details, detailsMode);
+  });
+  return [
+    when("gc_check", "worse", [letterList("Neue oder zunehmende Auffälligkeiten: ", findings("worse", worseAreas), ".", {
+      asParagraph: true,
+      emptyFallback: "Es zeigten sich neue oder zunehmende Auffälligkeiten.",
+    })]),
+    letterList("Bekannt und unverändert: ", findings("stable", worseAreas), ".", { asParagraph: true }),
+    letterList("Gebessert: ", findings("improved", improvedAreas), ".", { asParagraph: true }),
+    letterList("Keine relevanten Auffälligkeiten: ", findings("normal", normalAreas), ".", { asParagraph: true }),
+  ];
+}
+
+const letterMeasureSubjects: Record<string, string> = {
+  apply: "Pflegegrad beantragen",
+  upgrade: "Höheren Pflegegrad beantragen",
+  aids: "Hilfsmittelversorgung anpassen",
+  home: "Häusliche Unterstützung anpassen",
+  continue: "Pflegerische Maßnahmen fortführen",
+  geriatrics: "Weitere geriatrische Abklärung",
+  function: "Weitere funktionelle Abklärung",
+  meds: "Medikamente überprüfen oder anpassen",
+  therapy: "Einsatz von Heilmitteln",
+  specialist: "Weitere fachärztliche Einschätzung",
+};
+
+function letterMeasure(subject: PracticeDocumentationSegmentInput[]): PracticeDocumentationSegmentInput[] {
+  const status: Record<string, string> = {
+    discussed: " – besprochen", recommended: " – empfohlen", agreed: " – vereinbart",
+    deferred: " – zurückgestellt", declined: " – derzeit nicht gewünscht",
+  };
+  return [
+    ...subject,
+    ...timeLabels.map((label, index) => when("gc_measure_time", `time_${index}`, ` ${lowerFirst(label)}`)),
+    when("gc_measure_time", "other", [ { kind: "text", text: " (" }, ref("gc_measure_time_other"), { kind: "text", text: ")" } ]),
+    ...Object.entries(status).map(([value, text]) => when("gc_measure_status", value, text)),
+    { kind: "text", text: "." },
+  ];
+}
+
+function compactLetter(block: Block): PracticeDocumentationOutputVariantInput {
+  const output = variant(block.entries, false, block.repeatable, block.intro);
+  const fieldTexts = output.fieldTexts ?? {};
+  const omit = (...ids: string[]) => ids.forEach((id) => { fieldTexts[id] = none; });
+  const omitOptions = (...ids: string[]) => ids.forEach((id) => {
+    const options = output.optionTexts?.[id];
+    if (options) for (const value of Object.keys(options)) options[value] = none;
+  });
+  const choices = (id: string, texts: Record<string, Segs>) => {
+    fieldTexts[id] = { documentationSegments: Object.entries(texts).map(([value, text]) => when(id, value, text)) };
+  };
+  if (block.key === "situation") {
+    output.introductionText = "Wir haben heute Ihre gesundheitliche Situation und Ihre Versorgung im Alltag überprüft. Die wichtigsten Ergebnisse und das weitere Vorgehen fassen wir hier für Sie zusammen.";
+    choices("gc_independence", { independent: "Sie versorgen sich selbstständig.", difficult: "Sie versorgen sich selbstständig, allerdings mit Schwierigkeiten.", partial: "Im Alltag benötigen Sie teilweise Hilfe bei der Selbstversorgung.", dependent: "Bei der Selbstversorgung benötigen Sie umfassende Hilfe." });
+    fieldTexts.gc_home_other = asOutput(answer("Sie leben in ", "gc_home_other"));
+    choices("gc_support", { insufficient: "Die bisherige Unterstützung reicht nicht aus.", missing: "Sie benötigen Unterstützung, erhalten diese aber bisher nicht." });
+    fieldTexts.gc_support_people = { documentationSegments: [
+      when("gc_support", "present", [{
+        kind: "selectedOptionList", fieldId: "gc_support_people", prefix: "Sie erhalten Unterstützung durch ", suffix: ".",
+        emptyFallback: "Sie erhalten Unterstützung.",
+      }]),
+      when("gc_support", "insufficient", [
+        { kind: "selectedOptionList", fieldId: "gc_support_people", prefix: "Bisher helfen Ihnen ", suffix: "." },
+      ]),
+    ] };
+    if (output.optionTexts?.gc_support_people) {
+      const supportOutput = (present: string, insufficient: string) => ({ documentationSegments: [
+        when("gc_support", "present", present),
+        when("gc_support", "insufficient", insufficient),
+      ] });
+      output.optionTexts.gc_support_people.family = supportOutput("Angehörige", "Angehörige");
+      output.optionTexts.gc_support_people.nursing = supportOutput("einen Pflegedienst", "Mitarbeitende des Pflegedienstes");
+      output.optionTexts.gc_support_people.household = supportOutput("eine Haushaltshilfe", "Haushaltshilfen");
+      output.optionTexts.gc_support_people.facility = supportOutput("eine Pflegeeinrichtung", "Mitarbeitende der Pflegeeinrichtung");
+      output.optionTexts.gc_support_people.other = { documentationSegments: [ref("gc_support_other")] };
+    }
+    fieldTexts.gc_support_other = none;
+    fieldTexts.gc_support = { documentationSegments: [
+      when("gc_support", "insufficient", "Die bisherige Unterstützung reicht nicht aus."),
+      when("gc_support", "missing", "Sie benötigen Unterstützung, erhalten diese aber bisher nicht."),
+    ] };
+    choices("gc_contacts", { few: "Sie haben kaum oder keine sozialen Kontakte." });
+    omit("gc_contact_people");
+    omitOptions("gc_contact_people");
+    choices("gc_grade_process", { apply: "Ein Pflegegrad wurde beantragt.", upgrade: "Ein höherer Pflegegrad wurde beantragt." });
+    choices("gc_grade", Object.fromEntries([1, 2, 3, 4, 5].map((grade) => [String(grade), `Sie haben Pflegegrad ${grade}.`])));
+  } else if (block.key === "representation") {
+    omit(...block.entries.map(({ field }) => field.id));
+    omitOptions(...Object.keys(output.optionTexts ?? {}));
+    return { ...output, outputMode: "none" };
+  } else if (block.key === "check") {
+    output.documentationSegments = [
+      when("gc_check", "stable", "Es zeigten sich keine relevanten neuen oder zunehmenden Auffälligkeiten."),
+      when("gc_check", "unknown", "Eine Gesamtbeurteilung war heute nicht möglich."),
+      ...letterCheckLists(),
+    ];
+    omit("gc_check", "gc_aid_status");
+    choices("gc_falls", { one: fallChoices[1][2]!, several: fallChoices[2][2]! });
+    choices("gc_fall_risk", { high: "Ihre Sturzgefahr ist erhöht." });
+    fieldTexts.gc_aids = { documentationSegments: [{ kind: "text", text: "Zur Fortbewegung nutzen Sie " }, { kind: "selectedOptionList", fieldId: "gc_aids" }, { kind: "text", text: "." }] };
+    fieldTexts.gc_aid_other = asOutput(answer("Als weitere Mobilitätshilfe nutzen Sie ", "gc_aid_other"));
+    fieldTexts.gc_check_note = { documentationSegments: [{ kind: "text", text: "Ergänzend: " }, ref("gc_check_note"), { kind: "text", text: "." }] };
+    omit("gc_cognition_detail", "gc_mood_detail", "gc_food_detail");
+    omitOptions("gc_cognition_detail", "gc_mood_detail", "gc_food_detail");
+  } else if (block.key === "coverage") {
+    const areas = [["gc_meds", "Medikamenteneinnahme"], ["gc_hygiene", "Körperpflege"], ["gc_food_care", "Essen und Trinken"], ["gc_nursing_care", "notwendige Pflege"]] as const;
+    output.documentationSegments = [
+      letterList("Nicht ausreichend sichergestellt: ", areas.map(([id, text]) => item(id, "gap", text))),
+      letterList("Durch Unterstützung sichergestellt: ", areas.map(([id, text]) => item(id, "supported", text))),
+      letterList("Selbstständig sichergestellt: ", areas.filter(([id]) => id !== "gc_nursing_care").map(([id, text]) => item(id, "independent", text))),
+    ];
+    choices("gc_coverage", {
+      independent: "Sie sorgen selbstständig für Ihre Medikamenteneinnahme, Körperpflege sowie für Essen und Trinken. Eine pflegerische Versorgung ist nicht erforderlich.",
+      supported: "Medikamenteneinnahme, Körperpflege, Essen und Trinken sowie die notwendige Pflege sind durch Unterstützung gesichert.",
+    });
+    fieldTexts.gc_coverage_note = { documentationSegments: [{ kind: "text", text: "Ergänzend zur Versorgung: " }, ref("gc_coverage_note"), { kind: "text", text: "." }] };
+  } else if (block.key === "communication") {
+    const channels = (value: string) => [["gc_in_person", "persönlich"], ["gc_phone", "telefonisch"], ["gc_digital", "digital"]].map(([id, text]) => item(id, value, text));
+    output.documentationSegments = [
+      letterList("", [item("gc_language", "present", "Bei der Verständigung bestehen sprachliche Schwierigkeiten")]),
+      letterList("Die Verständigung ist mit Unterstützung ", channels("support"), " möglich."),
+      letterList("Die Verständigung ist derzeit ", channels("unavailable"), " nicht möglich."),
+    ];
+    omit("gc_language", "gc_in_person", "gc_phone", "gc_digital");
+    choices("gc_adherence", { helpful: "Hilfe bei der Umsetzung der Empfehlungen ist sinnvoll.", needed: "Bei der Umsetzung der Empfehlungen benötigen Sie Hilfe." });
+    fieldTexts.gc_interpretation = { documentationSegments: [
+      { kind: "text", text: "Bei der Verständigung hilft Ihnen " },
+      { kind: "selectedOptionList", fieldId: "gc_interpretation" },
+      { kind: "text", text: "." },
+    ] };
+    fieldTexts.gc_adherence_support = { documentationSegments: [
+      { kind: "text", text: "Dabei können Sie unterstützt werden durch " },
+      { kind: "selectedOptionList", fieldId: "gc_adherence_support" },
+      { kind: "text", text: "." },
+    ] };
+  } else if (block.key === "tests") {
+    output.introductionText = "Durchgeführte Tests:";
+    const group = output.repeatableGroups!.__primary;
+    group.fieldTexts!.gc_test_name = { documentationSegments: [{
+        kind: "conditionalFieldList",
+        suffix: ".",
+        entries: testLabels.map((label, index) => ({
+          fieldId: "gc_test_name", optionValue: `test_${index}`, text: label,
+          details: [
+            { fieldId: "gc_test_result", prefix: ": " },
+            { fieldId: "gc_test_date", prefix: " (", suffix: ")" },
+          ],
+        })),
+      }] };
+  } else if (block.key === "measures") {
+    output.introductionText = "Besprochene Maßnahmen:";
+    const group = output.repeatableGroups!.__primary;
+    for (const [value, subject] of Object.entries(letterMeasureSubjects)) {
+      const additions: PracticeDocumentationSegmentInput[] = value === "aids"
+        ? [{ kind: "text", text: " (Hilfsmittel: " }, { kind: "selectedOptionList", fieldId: "gc_measure_aids" }, { kind: "text", text: ")" }]
+        : value === "home"
+          ? [{ kind: "text", text: " (Unterstützung durch " }, { kind: "selectedOptionList", fieldId: "gc_measure_home" }, { kind: "text", text: ")" }]
+          : [];
+      group.optionTexts!.gc_measure_type[value] = { documentationSegments: letterMeasure([{ kind: "text", text: subject }, ...additions]) };
+    }
+    group.optionTexts!.gc_measure_type.other = { documentationSegments: letterMeasure([ref("gc_measure_other")]) };
+    // Die Zustimmung entfällt, wo der Status sie schon ausdrückt („vereinbart“).
+    const unlessAgreed = (text: string) => ["discussed", "recommended", "deferred", "declined"].map((status) => when("gc_measure_status", status, text));
+    group.optionTexts!.gc_measure_decision = {
+      agree: { documentationSegments: unlessAgreed("Sie sind damit einverstanden.") },
+      partial: { documentationText: "Sie sind damit teilweise einverstanden." },
+      undecided: { documentationText: "Sie haben sich noch nicht entschieden." },
+      time: { documentationText: "Sie möchten sich Bedenkzeit nehmen." },
+      declined: { documentationText: "Sie lehnen diese Maßnahme ab." },
+    };
+    group.optionTexts!.gc_measure_time = Object.fromEntries(
+      Object.keys(group.optionTexts!.gc_measure_time ?? {}).map((value) => [value, none]),
+    );
+    group.fieldTexts!.gc_measure_other = none;
+    group.fieldTexts!.gc_measure_time_other = none;
+    group.fieldTexts!.gc_measure_aids = none;
+    group.fieldTexts!.gc_measure_home = none;
+    if (group.optionTexts!.gc_measure_aids) {
+      group.optionTexts!.gc_measure_aids = Object.fromEntries(aidFragments.map(([value, label]) => [value, { documentationText: label }]));
+      group.optionTexts!.gc_measure_aids.other = { documentationSegments: [ref("gc_measure_aids_other")] };
+    }
+    group.fieldTexts!.gc_measure_agreement = { documentationSegments: [{ kind: "text", text: "Zusätzlich vereinbart: " }, ref("gc_measure_agreement"), { kind: "text", text: "." }] };
+  } else if (block.key === "control") {
+    choices("gc_control", {
+      "1": "Nächste persönliche hausärztliche Kontrolle: in einem Monat.",
+      "3": "Nächste persönliche hausärztliche Kontrolle: in drei Monaten.",
+      "6": "Nächste persönliche hausärztliche Kontrolle: in sechs Monaten.",
+      "12": "Nächste persönliche hausärztliche Kontrolle: in zwölf Monaten.",
+      need: "Persönliche hausärztliche Kontrolle bei Bedarf.",
+    });
+    fieldTexts.gc_control_other = { documentationSegments: [{ kind: "text", text: "Nächste persönliche hausärztliche Kontrolle: " }, ref("gc_control_other"), { kind: "text", text: "." }] };
+  }
+  return output;
+}
+
 export const geriatricCheckTemplateId = (practiceId: string) => `standard_${GERIATRIC_CHECK_KEY}_${practiceId}`;
 const blockId = (practiceId: string, key: string) => `${geriatricCheckTemplateId(practiceId)}_${key}`;
 
@@ -511,13 +771,14 @@ export function geriatricCheckPlacements(practiceId: string): InternalBlockPlace
 }
 
 export function buildGeriatricCheckDefinitions(practiceId: string) {
-  return blocks.map(({ key, title, entries, repeatable, intro }) => {
+  return blocks.map((block) => {
+    const { key, title, entries, repeatable } = block;
     const input: PracticeDocumentationBlockInput = {
       title,
       blockType: repeatable ? "repeatable" : "text",
       additionalFields: entries.map(({ field }) => field),
       outputVariants: {
-        patientenbrief: variant(entries, false, repeatable, intro),
+        patientenbrief: compactLetter(block),
         krankenblatt: variant(entries, true, repeatable),
       },
     };

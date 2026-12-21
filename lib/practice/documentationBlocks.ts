@@ -12,6 +12,7 @@ import type { Condition, ConditionGroup, ConditionalRule, ConditionOperator } fr
 import { buildFrozenBlocks, type FrozenBlock } from "@/lib/questionnaire/frozenBlocks";
 import { getQuestionOptionValue } from "@/lib/questionnaire/questionOptions";
 import { getInternalTemplatePlacements } from "@/lib/questionnaire/internalBlockLayout";
+import { mapConditionalFieldList, type ConditionalFieldList, type SelectedOptionListOutput } from "@/lib/questionnaire/selectedOptionList";
 import {
   configurationDeleteConflict,
   type ConfigurationDeleteResult,
@@ -82,6 +83,7 @@ function hasOutputVariantSegments(raw: unknown): boolean {
     (segment.kind === "text" && typeof segment.text === "string" && Boolean(segment.text.trim())) ||
     segment.kind === "answerRef" ||
     segment.kind === "selectedOptionList" ||
+    segment.kind === "conditionalFieldList" ||
     (segment.kind === "conditional" && hasOutputVariantSegments(segment.segments))
   ));
 }
@@ -215,9 +217,10 @@ export type PracticeDocumentationOptionInput = {
 };
 
 export type PracticeDocumentationSegmentInput =
+  | ConditionalFieldList
   | { kind: "text"; text: string }
   | { kind: "answerRef"; fieldId: string }
-  | { kind: "selectedOptionList"; fieldId: string; conjunction?: "and" | "or" }
+  | ({ kind: "selectedOptionList"; fieldId: string; conjunction?: "and" | "or" } & SelectedOptionListOutput)
   | { kind: "conditional"; fieldId: string; optionValue: string; segments: PracticeDocumentationSegmentInput[] };
 
 export type PracticeDocumentationFieldOptionInput = {
@@ -272,7 +275,10 @@ function segmentReferencesOption(
   fieldId: string,
   optionValue: string,
 ): boolean {
-  return segments?.some((segment) => segment.kind === "selectedOptionList"
+  return segments?.some((segment) => segment.kind === "conditionalFieldList"
+    ? segment.entries.some((entry) => (entry.fieldId === fieldId && entry.optionValue === optionValue) ||
+      entry.details?.some((detail) => detail.fieldId === fieldId && (detail.optionValue === undefined || detail.optionValue === optionValue)))
+    : segment.kind === "selectedOptionList"
     ? segment.fieldId === fieldId
     : segment.kind === "conditional" && (
       (segment.fieldId === fieldId && segment.optionValue === optionValue) ||
@@ -284,7 +290,9 @@ function segmentReferencesField(
   segments: PracticeDocumentationSegmentInput[] | undefined,
   fieldId: string,
 ): boolean {
-  return segments?.some((segment) => segment.kind === "answerRef" || segment.kind === "selectedOptionList"
+  return segments?.some((segment) => segment.kind === "conditionalFieldList"
+    ? segment.entries.some((entry) => entry.fieldId === fieldId || entry.details?.some((detail) => detail.fieldId === fieldId))
+    : segment.kind === "answerRef" || segment.kind === "selectedOptionList"
     ? segment.fieldId === fieldId
     : segment.kind === "conditional" && (
       segment.fieldId === fieldId || segmentReferencesField(segment.segments, fieldId)
@@ -309,6 +317,8 @@ function remapSegmentField(
 ): PracticeDocumentationSegmentInput[] | undefined {
   return segments?.map((segment) => segment.kind === "text"
     ? segment
+    : segment.kind === "conditionalFieldList"
+      ? mapConditionalFieldList(segment, (id) => id === oldFieldId ? newFieldId : id)
     : segment.kind === "answerRef" || segment.kind === "selectedOptionList"
       ? { ...segment, fieldId: segment.fieldId === oldFieldId ? newFieldId : segment.fieldId }
       : {
@@ -797,8 +807,56 @@ function normalizeSegments(raw: unknown, context = "Ausgabetext"): PracticeDocum
   }
   return raw.map((item, index) => {
     const segmentContext = `${context}, Segment ${index + 1}`;
-    if (!isRecord(item) || (item.kind !== "text" && item.kind !== "answerRef" && item.kind !== "selectedOptionList" && item.kind !== "conditional")) {
+    if (!isRecord(item) || (item.kind !== "text" && item.kind !== "answerRef" && item.kind !== "selectedOptionList" && item.kind !== "conditional" && item.kind !== "conditionalFieldList")) {
       throw new Error(`${segmentContext}: unbekannter Segmenttyp.`);
+    }
+    if (item.kind === "conditionalFieldList") {
+      const affixes = (part: Record<string, unknown>) => {
+        for (const key of ["prefix", "suffix"] as const) {
+          const value = part[key];
+          if (value !== undefined && (typeof value !== "string" || value.length > 500 || /[\u0000-\u001F\u007F]/.test(value))) {
+            throw new Error(`${segmentContext}: ungültiger Zusatztext.`);
+          }
+        }
+        return { ...(typeof part.prefix === "string" && part.prefix ? { prefix: part.prefix } : {}),
+          ...(typeof part.suffix === "string" && part.suffix ? { suffix: part.suffix } : {}) };
+      };
+      if (!Array.isArray(item.entries) || !item.entries.length || item.entries.length > 32 ||
+        (item.conjunction !== undefined && item.conjunction !== "and" && item.conjunction !== "or") ||
+        (item.asParagraph !== undefined && typeof item.asParagraph !== "boolean")) {
+        throw new Error(`${segmentContext}: bedingte Aufzählung benötigt 1 bis 32 gültige Einträge.`);
+      }
+      return { kind: "conditionalFieldList", ...affixes(item), ...(item.conjunction ? { conjunction: item.conjunction } : {}),
+        ...(item.asParagraph ? { asParagraph: true } : {}),
+        ...(normalizeOptionalText(item.emptyFallback, `${segmentContext}: Ersatztext bei leerer Aufzählung`, PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH)
+          ? { emptyFallback: normalizeOptionalText(item.emptyFallback, `${segmentContext}: Ersatztext bei leerer Aufzählung`, PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH) }
+          : {}),
+        entries: item.entries.map((entry, entryIndex) => {
+          const entryContext = `${segmentContext}, Eintrag ${entryIndex + 1}`;
+          if (!isRecord(entry) || (entry.details !== undefined && (!Array.isArray(entry.details) || entry.details.length > 12))) {
+            throw new Error(`${entryContext}: ungültiger Eintrag oder zu viele Zusätze.`);
+          }
+          if (entry.fallback !== undefined && typeof entry.fallback !== "boolean") throw new Error(`${entryContext}: ungültige Ersatzregel.`);
+          if (entry.detailsMode !== undefined && entry.detailsMode !== "append" && entry.detailsMode !== "replace") {
+            throw new Error(`${entryContext}: ungültiger Umgang mit Zusatzangaben.`);
+          }
+          return {
+            fieldId: normalizeText(entry.fieldId, `${entryContext}: Frage`, 160),
+            optionValue: normalizeText(entry.optionValue, `${entryContext}: Antwortwert`, 240),
+            text: normalizeText(entry.text, `${entryContext}: Textfragment`, 500),
+            ...(entry.fallback ? { fallback: true } : {}),
+            ...(entry.detailsMode ? { detailsMode: entry.detailsMode } : {}),
+            ...(Array.isArray(entry.details) && entry.details.length ? { details: entry.details.map((detail) => {
+              if (!isRecord(detail)) throw new Error(`${entryContext}: ungültiger Zusatz.`);
+              return { fieldId: normalizeText(detail.fieldId, `${entryContext}: Zusatzfeld`, 160), ...affixes(detail),
+                ...(detail.optionValue !== undefined ? {
+                  optionValue: normalizeText(detail.optionValue, `${entryContext}: Antwortwert für Zusatz`, 240),
+                  text: normalizeText(detail.text, `${entryContext}: Zusatzfragment`, 500),
+                } : {}) };
+            }) } : {}),
+          };
+        }),
+      };
     }
     if (item.kind === "text") {
       if (typeof item.text !== "string") throw new Error(`${segmentContext}: Festtext muss eine Zeichenkette sein.`);
@@ -821,10 +879,24 @@ function normalizeSegments(raw: unknown, context = "Ausgabetext"): PracticeDocum
       if (item.conjunction !== undefined && item.conjunction !== "and" && item.conjunction !== "or") {
         throw new Error(`${segmentContext}: ungültige Verknüpfung für Mehrfachauswahl.`);
       }
+      const listAffix = (key: "prefix" | "suffix") => {
+        const affix = item[key];
+        if (affix === undefined) return undefined;
+        if (typeof affix !== "string" || affix.length > 500 || /[\u0000-\u001F\u007F]/.test(affix)) {
+          throw new Error(`${segmentContext}: ungültiger Text vor oder nach der Aufzählung.`);
+        }
+        return affix || undefined;
+      };
+      const prefix = listAffix("prefix");
+      const suffix = listAffix("suffix");
+      const emptyFallback = normalizeOptionalText(item.emptyFallback, `${segmentContext}: Ersatztext bei leerer Aufzählung`, PRACTICE_DOCUMENTATION_BLOCK_TEXT_MAX_LENGTH);
       return {
         kind: "selectedOptionList",
         fieldId: normalizeText(item.fieldId, `${segmentContext}: Mehrfachauswahlfeld`, 160),
         ...(item.conjunction ? { conjunction: item.conjunction } : {}),
+        ...(prefix ? { prefix } : {}),
+        ...(suffix ? { suffix } : {}),
+        ...(emptyFallback ? { emptyFallback } : {}),
       };
     }
     return { kind: "answerRef", fieldId: normalizeText(item.fieldId, `${segmentContext}: Antwortreferenz`, 160) };
@@ -947,6 +1019,21 @@ export function validatePracticeDocumentationBlock(input: unknown, maxAdditional
       const field = additionalFields.find((candidate) => candidate.id === questionId);
       return new Set(field?.options?.map((option) => option.value) ?? []);
     };
+    const validateList = (segment: ConditionalFieldList, hasField: (id: string) => boolean, optionsFor: (id: string) => Set<string>) => {
+      const pairs = new Set<string>();
+      for (const entry of segment.entries) {
+        const key = JSON.stringify([entry.fieldId, entry.optionValue]);
+        if (!optionsFor(entry.fieldId).has(entry.optionValue) || pairs.has(key)) {
+          throw new Error("Die bedingte Aufzählung enthält einen unbekannten oder doppelten Antwortwert.");
+        }
+        pairs.add(key);
+        for (const detail of entry.details ?? []) {
+          if (!hasField(detail.fieldId) || (detail.optionValue !== undefined && !optionsFor(detail.fieldId).has(detail.optionValue))) {
+            throw new Error("Die bedingte Aufzählung verweist auf ein unbekanntes Zusatzfeld oder einen unbekannten Zusatzwert.");
+          }
+        }
+      }
+    };
     const assertPreviousQuestion = (questionId: string, currentIndex: number) => {
       if (!questionIds.has(questionId)) throw new Error("Eine Zusatzangabe verweist auf eine unbekannte Bedingungsfrage.");
       if (questionId !== "__primary" && (fieldIndex.get(questionId) ?? Number.MAX_SAFE_INTEGER) >= currentIndex) {
@@ -978,8 +1065,14 @@ export function validatePracticeDocumentationBlock(input: unknown, maxAdditional
       const validateRepeatableSegments = (
         segments: PracticeDocumentationSegmentInput[],
         group?: PracticeDocumentationRepeatableVariantInput,
+        allowConditionalList = false,
       ): void => {
         for (const segment of segments) {
+          if (segment.kind === "conditionalFieldList") {
+            if (!allowConditionalList) throw new Error("Bedingte Aufzählungen benötigen einen Feldausgabetext der Wiederholungsvariante.");
+            validateList(segment, (id) => repeatableFieldIds.has(id), (id) => repeatableOptions.get(id) ?? new Set());
+            continue;
+          }
           if (segment.kind === "answerRef" && !repeatableFieldIds.has(segment.fieldId)) {
             throw new Error("Der Ausgabetext verweist auf ein unbekanntes Wiederholungsfeld.");
           }
@@ -1026,10 +1119,10 @@ export function validatePracticeDocumentationBlock(input: unknown, maxAdditional
               throw new Error("Die Ausgabevariante verweist auf eine unbekannte Wiederholungsoption.");
             }
           }
-          for (const output of [
-            ...Object.values(group.fieldTexts ?? {}),
-            ...Object.values(group.optionTexts ?? {}).flatMap((options) => Object.values(options)),
-          ]) validateRepeatableSegments(output.documentationSegments ?? [], group);
+          for (const output of Object.values(group.fieldTexts ?? {})) validateRepeatableSegments(output.documentationSegments ?? [], group, true);
+          for (const output of Object.values(group.optionTexts ?? {}).flatMap((options) => Object.values(options))) {
+            validateRepeatableSegments(output.documentationSegments ?? [], group);
+          }
         }
       }
     } else if (Object.values(value.outputVariants ?? {}).some((variant) => variant.repeatableGroups)) {
@@ -1042,8 +1135,17 @@ export function validatePracticeDocumentationBlock(input: unknown, maxAdditional
       segments: PracticeDocumentationSegmentInput[],
       currentIndex: number,
       optionTexts?: Record<string, Record<string, PracticeDocumentationVariantOutputTextInput>>,
+      allowConditionalList = false,
     ): void => {
       for (const segment of segments) {
+        if (segment.kind === "conditionalFieldList") {
+          if (!allowConditionalList) throw new Error("Bedingte Aufzählungen benötigen den gemeinsamen Text einer Ausgabevariante.");
+          validateList(segment, (id) => questionIds.has(id) && (id !== "__primary" || normalizedType !== "repeatable"), (id) => {
+            const type = additionalFields.find((field) => field.id === id)?.type;
+            return type === "yes_no" ? new Set(["ja", "nein"]) : type === "checkbox" ? new Set(["ja"]) : optionValuesFor(id);
+          });
+          continue;
+        }
         if (segment.kind === "answerRef") {
           if (segment.fieldId !== "__primary" && !fieldIds.has(segment.fieldId)) throw new Error("Der Ausgabetext verweist auf eine unbekannte Zusatzangabe.");
           continue;
@@ -1074,7 +1176,7 @@ export function validatePracticeDocumentationBlock(input: unknown, maxAdditional
           if (!optionValuesFor(segment.fieldId).has(segment.optionValue)) {
             throw new Error("Die bedingte Ausgabe verweist auf einen unbekannten Auswahlwert.");
           }
-          validateSegments(segment.segments, currentIndex + 1, optionTexts);
+          validateSegments(segment.segments, currentIndex + 1, optionTexts, allowConditionalList);
         }
       }
     };
@@ -1082,7 +1184,7 @@ export function validatePracticeDocumentationBlock(input: unknown, maxAdditional
     if (value.documentationSegments) validateSegments(value.documentationSegments, additionalFields.length);
     const validFieldIds = new Set(["__primary", ...fieldIds]);
     for (const variant of Object.values(value.outputVariants ?? {})) {
-      if (variant.documentationSegments) validateSegments(variant.documentationSegments, additionalFields.length, variant.optionTexts);
+      if (variant.documentationSegments) validateSegments(variant.documentationSegments, additionalFields.length, variant.optionTexts, normalizedType !== "repeatable");
       for (const [fieldId, output] of Object.entries(variant.fieldTexts ?? {})) {
         if (!validFieldIds.has(fieldId)) throw new Error("Eine Ausgabevariante verweist auf ein unbekanntes Feld.");
         if (output.documentationSegments) validateSegments(output.documentationSegments, additionalFields.length, variant.optionTexts);
@@ -1267,12 +1369,16 @@ export function buildPracticeDocumentationBlockDefinition(
     const groupSchema: RepeatableGroupFieldDef[] = (input.additionalFields ?? []).map((field, index) => {
       const fieldId = field.id ?? `field_${index}`;
       const mapSegment = (segment: PracticeDocumentationSegmentInput): RepeatableDocumentationSegment => {
+        if (segment.kind === "conditionalFieldList") return segment;
         if (segment.kind === "text") return segment;
         if (segment.kind === "answerRef") return { kind: "fieldRef", fieldKey: segment.fieldId };
         if (segment.kind === "selectedOptionList") return {
           kind: "selectedOptionList",
           fieldKey: segment.fieldId,
           ...(segment.conjunction ? { conjunction: segment.conjunction } : {}),
+          ...(segment.prefix ? { prefix: segment.prefix } : {}),
+          ...(segment.suffix ? { suffix: segment.suffix } : {}),
+          ...(segment.emptyFallback ? { emptyFallback: segment.emptyFallback } : {}),
         };
         return {
           kind: "conditional",
@@ -1347,12 +1453,16 @@ export function buildPracticeDocumentationBlockDefinition(
     if (typeof option === "string") return option;
     const inputOption = (input.options ?? []).find((candidate) => candidate.label === option.label || candidate.value === option.value);
     const mapSegment = (segment: PracticeDocumentationSegmentInput): DocumentationSegment => {
+      if (segment.kind === "conditionalFieldList") return segment;
       if (segment.kind === "text") return segment;
       if (segment.kind === "answerRef") return { kind: "answerRef", questionId: fieldQuestionIds.get(segment.fieldId) ?? "" };
       if (segment.kind === "selectedOptionList") return {
         kind: "selectedOptionList",
         questionId: segment.fieldId === "__primary" ? primaryQuestion.id : fieldQuestionIds.get(segment.fieldId) ?? "",
         ...(segment.conjunction ? { conjunction: segment.conjunction } : {}),
+        ...(segment.prefix ? { prefix: segment.prefix } : {}),
+        ...(segment.suffix ? { suffix: segment.suffix } : {}),
+        ...(segment.emptyFallback ? { emptyFallback: segment.emptyFallback } : {}),
       };
       const sourceField = segment.fieldId === "__primary"
         ? undefined
@@ -1371,10 +1481,11 @@ export function buildPracticeDocumentationBlockDefinition(
     const segments: DocumentationSegment[] | undefined = inputOption?.documentationSegments?.map(mapSegment);
     return {
       ...option,
-      ...(segments?.every((segment) => segment.kind === "text" || segment.questionId) ? { documentationSegments: segments } : {}),
+      ...(segments?.every((segment) => segment.kind === "text" || segment.kind === "conditionalFieldList" || segment.questionId) ? { documentationSegments: segments } : {}),
     };
   });
   const mapPrimarySegment = (segment: PracticeDocumentationSegmentInput): DocumentationSegment => {
+    if (segment.kind === "conditionalFieldList") return segment;
     if (segment.kind === "text") return segment;
     if (segment.kind === "answerRef") {
       return { kind: "answerRef", questionId: segment.fieldId === "__primary" ? primaryQuestion.id : fieldQuestionIds.get(segment.fieldId) ?? "" };
@@ -1384,6 +1495,9 @@ export function buildPracticeDocumentationBlockDefinition(
         kind: "selectedOptionList",
         questionId: segment.fieldId === "__primary" ? primaryQuestion.id : fieldQuestionIds.get(segment.fieldId) ?? "",
         ...(segment.conjunction ? { conjunction: segment.conjunction } : {}),
+        ...(segment.prefix ? { prefix: segment.prefix } : {}),
+        ...(segment.suffix ? { suffix: segment.suffix } : {}),
+        ...(segment.emptyFallback ? { emptyFallback: segment.emptyFallback } : {}),
       };
     }
     const sourceField = segment.fieldId === "__primary"
@@ -1516,6 +1630,7 @@ export function clonePracticeDocumentationBlockDefinition(raw: unknown): Practic
   const mapQuestionSegments = (
     segments: DocumentationSegment[] | undefined,
   ): DocumentationSegment[] | undefined => segments?.map((segment) => {
+    if (segment.kind === "conditionalFieldList") return mapConditionalFieldList(segment, questionId);
     if (segment.kind === "text") return segment;
     if (segment.kind === "conditional") {
       return {
@@ -1529,6 +1644,7 @@ export function clonePracticeDocumentationBlockDefinition(raw: unknown): Practic
   const mapRepeatableSegments = (
     segments: RepeatableDocumentationSegment[] | undefined,
   ): RepeatableDocumentationSegment[] | undefined => segments?.map((segment) => {
+    if (segment.kind === "conditionalFieldList") return mapConditionalFieldList(segment, fieldId);
     if (segment.kind === "text") return segment;
     if (segment.kind === "conditional") {
       return {
@@ -1542,6 +1658,7 @@ export function clonePracticeDocumentationBlockDefinition(raw: unknown): Practic
   const mapOutputSegments = (
     segments: PracticeDocumentationSegmentInput[] | undefined,
   ): PracticeDocumentationSegmentInput[] | undefined => segments?.map((segment) => {
+    if (segment.kind === "conditionalFieldList") return mapConditionalFieldList(segment, fieldId);
     if (segment.kind === "text") return segment;
     if (segment.kind === "conditional") {
       return {
@@ -1676,6 +1793,7 @@ function freezeDocumentationOutputVariants(
   };
   const mapSegments = (segments: PracticeDocumentationSegmentInput[]): DocumentationSegment[] =>
     segments.map((segment) => {
+      if (segment.kind === "conditionalFieldList") return mapConditionalFieldList(segment, questionIdForField, optionValueForField);
       if (segment.kind === "text") return segment;
       if (segment.kind === "answerRef") {
         return { kind: "answerRef", questionId: questionIdForField(segment.fieldId) };
@@ -1685,6 +1803,9 @@ function freezeDocumentationOutputVariants(
           kind: "selectedOptionList",
           questionId: questionIdForField(segment.fieldId),
           ...(segment.conjunction ? { conjunction: segment.conjunction } : {}),
+          ...(segment.prefix ? { prefix: segment.prefix } : {}),
+          ...(segment.suffix ? { suffix: segment.suffix } : {}),
+          ...(segment.emptyFallback ? { emptyFallback: segment.emptyFallback } : {}),
         };
       }
       return {
@@ -1705,6 +1826,7 @@ function freezeDocumentationOutputVariants(
     segments: PracticeDocumentationSegmentInput[],
     groupSchema: RepeatableGroupFieldDef[],
   ): RepeatableDocumentationSegment[] => segments.map((segment) => {
+    if (segment.kind === "conditionalFieldList") return segment;
     if (segment.kind === "text") return segment;
     const newFieldMatch = /^__new_(\d+)$/.exec(segment.fieldId);
     const field = newFieldMatch
@@ -1716,6 +1838,9 @@ function freezeDocumentationOutputVariants(
       kind: "selectedOptionList",
       fieldKey,
       ...(segment.conjunction ? { conjunction: segment.conjunction } : {}),
+      ...(segment.prefix ? { prefix: segment.prefix } : {}),
+      ...(segment.suffix ? { suffix: segment.suffix } : {}),
+      ...(segment.emptyFallback ? { emptyFallback: segment.emptyFallback } : {}),
     };
     const option = field?.options?.find((candidate) => (
       getQuestionOptionValue(candidate) === segment.optionValue ||

@@ -677,6 +677,7 @@ describe("Dokumentationsbibliothek Inline-Bearbeitung", () => {
     );
     const setSelectValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
     const setTextareaValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    const setInputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     await act(async () => root.render(renderLibrary(definition)));
     await clickEdit(container, "Bearbeiten");
 
@@ -708,6 +709,17 @@ describe("Dokumentationsbibliothek Inline-Bearbeitung", () => {
       setSelectValue?.call(listKind, "selectedOptionList");
       listKind.dispatchEvent(new Event("change", { bubbles: true }));
     });
+    const setListText = async (label: string, value: string) => {
+      const input = Array.from(patientVariant.querySelectorAll<HTMLLabelElement>("label"))
+        .find((candidate) => candidate.textContent?.startsWith(label))?.querySelector<HTMLInputElement>("input")!;
+      await act(async () => {
+        setInputValue?.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    await setListText("Text vor der Aufzählung", "Themen: ");
+    await setListText("Text nach der Aufzählung", ".");
+    await setListText("Ersatztext, wenn keine gültigen Fragmente vorliegen", "Keine Themen erfasst.");
     expect(patientVariant.textContent).toContain("Für 2 ausgewählte Optionen fehlen noch Varianten-Ausgabetexte");
 
     for (const [label, text] of [["Schlaf", "Schlafberatung"], ["Aktivität", "Bewegungsaufbau"]]) {
@@ -729,7 +741,7 @@ describe("Dokumentationsbibliothek Inline-Bearbeitung", () => {
 
     const savedInput = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(savedInput.outputVariants.patientenbrief).toMatchObject({
-      documentationSegments: [{ kind: "selectedOptionList", fieldId: "__primary" }],
+      documentationSegments: [{ kind: "selectedOptionList", fieldId: "__primary", prefix: "Themen: ", suffix: ".", emptyFallback: "Keine Themen erfasst." }],
       optionTexts: { __primary: {
         sleep: { outputMode: "text", documentationText: "Schlafberatung" },
         activity: { outputMode: "text", documentationText: "Bewegungsaufbau" },
@@ -749,11 +761,72 @@ describe("Dokumentationsbibliothek Inline-Bearbeitung", () => {
     expect(reopenedSection.querySelector<HTMLSelectElement>(
       'select[aria-label="Ausgabetext des Bausteins Segmentart 1"]',
     )?.value).toBe("selectedOptionList");
+    const reopenedListText = (label: string) => Array.from(reopenedSection.querySelectorAll<HTMLLabelElement>("label"))
+      .find((candidate) => candidate.textContent?.startsWith(label))?.querySelector<HTMLInputElement>("input")?.value;
+    expect(reopenedListText("Text vor der Aufzählung")).toBe("Themen: ");
+    expect(reopenedListText("Text nach der Aufzählung")).toBe(".");
+    expect(reopenedListText("Ersatztext, wenn keine gültigen Fragmente vorliegen")).toBe("Keine Themen erfasst.");
     expect(reopenedSection.textContent).toContain("Vorschau: Schlafberatung und Bewegungsaufbau");
     expect(reopenedSection.textContent).not.toContain("ausgewählte Optionen fehlen");
 
     global.fetch = originalFetch;
     await act(async () => root.unmount());
+  });
+
+  it("bearbeitet und speichert bedingte Aufzählungen mit optionalem Zusatz erneut", async () => {
+    const originalFetch = global.fetch;
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+    global.fetch = fetchMock as jest.Mock;
+    const container = createContainer();
+    const root = createRoot(container);
+    const input = {
+      title: "Beobachtung", blockType: "selection" as const,
+      options: [{ value: "yes", label: "Ja", documentationText: "Ja" }],
+      additionalFields: [{ id: "note", type: "text" as const, label: "Ergänzung", showForOptionValues: ["yes"] }],
+      outputVariants: { patientenbrief: { documentationSegments: [{
+        kind: "conditionalFieldList" as const, asParagraph: true, emptyFallback: "Keine Beobachtung.", entries: [
+        { fieldId: "__primary", optionValue: "yes", text: "Beobachtung", detailsMode: "replace" as const, details: [{ fieldId: "note", prefix: " (", suffix: ")" }] },
+      ] }] } },
+    };
+    const renderLibrary = async (definition: PracticeDocumentationBlockDefinition) => {
+      await act(async () => root.render(<DocumentationLibraryClient initialBlocks={[{
+        id: definition.block.id, title: definition.block.label, definition, isActive: true,
+      }]} />));
+      await clickEdit(container, "Bearbeiten");
+    };
+    try {
+      await renderLibrary(buildPracticeDocumentationBlockDefinition(input));
+      const variant = () => container.querySelector<HTMLElement>('[data-output-variant="patientenbrief"]')!;
+      const field = (label: string) => Array.from(variant().querySelectorAll<HTMLLabelElement>("label"))
+        .find((candidate) => candidate.firstChild?.textContent === label)?.querySelector<HTMLInputElement | HTMLSelectElement>("input,select");
+      expect(field("Quellfeld")?.value).toBe("__primary");
+      expect(field("Zusatzfeld")?.value).toBe("note");
+      expect(field("Umgang mit Zusätzen")?.value).toBe("replace");
+      expect(field("Ersatztext, wenn kein Listeneintrag passt")?.value).toBe("Keine Beobachtung.");
+      expect(Array.from(variant().querySelectorAll<HTMLLabelElement>("label"))
+        .find((candidate) => candidate.textContent?.includes("Als eigenen Absatz ausgeben"))
+        ?.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true);
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      await act(async () => {
+        setValue?.call(field("Textfragment"), "Überarbeitete Beobachtung");
+        field("Textfragment")?.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(variant().textContent).toContain("Vorschau der Grundtexte: Überarbeitete Beobachtung");
+      await clickEdit(container, "Speichern");
+      const saved = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(saved.outputVariants.patientenbrief.documentationSegments).toEqual([{ kind: "conditionalFieldList", asParagraph: true,
+        emptyFallback: "Keine Beobachtung.", entries: [
+        { fieldId: "__primary", optionValue: "yes", text: "Überarbeitete Beobachtung", detailsMode: "replace", details: [{ fieldId: "note", prefix: " (", suffix: ")" }] },
+      ] }]);
+      await renderLibrary(buildPracticeDocumentationBlockDefinition(saved));
+      expect(field("Textfragment")?.value).toBe("Überarbeitete Beobachtung");
+      expect(field("Zusatzfeld")?.value).toBe("note");
+      expect(field("Umgang mit Zusätzen")?.value).toBe("replace");
+      expect(field("Ersatztext, wenn kein Listeneintrag passt")?.value).toBe("Keine Beobachtung.");
+    } finally {
+      global.fetch = originalFetch;
+      await act(async () => root.unmount());
+    }
   });
 
   it("speichert und lädt Aufklappbereiche und unabhängige Ausgabegruppierung", async () => {

@@ -34,6 +34,184 @@ describe("Aufzählung im Fließtext formatieren", () => {
   });
 });
 
+describe("Bedingte feldübergreifende Aufzählungen", () => {
+  const input = {
+    title: "Beobachtungen",
+    blockType: "selection",
+    options: [{ value: "yes", label: "Ja", documentationText: "Ja" }, { value: "no", label: "Nein", documentationText: "Nein" }],
+    additionalFields: [
+      { id: "second", type: "select", label: "Zweites Feld", showForOptionValues: ["yes"], options: [{ value: "new", label: "Neu" }] },
+      { id: "detail", type: "text", label: "Ergänzung", showForFieldId: "second", showForOptionValues: ["new"] },
+    ],
+    outputVariants: { patientenbrief: {
+      fieldTexts: { second: { documentationText: "Nicht doppelt: zweiter Befund." }, detail: { documentationText: "Nicht doppelt: Zusatz." } },
+      optionTexts: { __primary: { yes: { documentationText: "Nicht doppelt: erster Befund." } } },
+      documentationSegments: [{ kind: "conditionalFieldList", prefix: "Befunde: ", suffix: ".", conjunction: "or", entries: [
+        { fieldId: "__primary", optionValue: "yes", text: "erster Befund" },
+        { fieldId: "second", optionValue: "new", text: "zweiter Befund", details: [{ fieldId: "detail", prefix: " (", suffix: ")" }] },
+      ] }],
+    } },
+  };
+
+  it("erhält Reihenfolge, optionale Details und Unterdrückung doppelter Texte beim Klonen und Einfrieren", () => {
+    const validation = validatePracticeDocumentationBlock(input);
+    if (!validation.ok) throw new Error(validation.error);
+    const definition = clonePracticeDocumentationBlockDefinition(buildPracticeDocumentationBlockDefinition(validation.value));
+    const clone = clonePracticeDocumentationBlockDefinition(JSON.parse(JSON.stringify(definition)));
+    expect(clone.questions.map(({ id }) => id)).not.toEqual(definition.questions.map(({ id }) => id));
+    for (const candidate of [definition, clone]) {
+      const placements = [{ blockId: candidate.block.id, section: 1 as const, order: 0 }];
+      const frozen = resolvePracticeDocumentationBlocks([{ definition: candidate }], placements);
+      const frozenBlocks = parseFrozenBlocks(JSON.parse(JSON.stringify(frozen)))!;
+      const [primary, second, detail] = frozenBlocks[0].questions;
+      const project = (answers: Record<string, string>) => buildPracticeOutputProjection({ frozenBlocks, answers, outputVariantId: "patientenbrief" }).compactText;
+      expect(project({ [primary.id]: "yes" })).toBe("Befunde: erster Befund.");
+      expect(project({ [detail.id]: "Sichtbarer Zusatz", [second.id]: "new", [primary.id]: "yes" })).toBe("Befunde: erster Befund oder zweiter Befund (Sichtbarer Zusatz).");
+      expect(project({ [primary.id]: "yes", [second.id]: "new", [detail.id]: " " })).toBe("Befunde: erster Befund oder zweiter Befund.");
+      expect(project({ [primary.id]: "no", [detail.id]: "Ausgeblendeter Zusatz" })).toBe("");
+    }
+    expect(removePracticeDocumentationAdditionalField({ ...validation.value, additionalFields: validation.value.additionalFields ?? [] }, "detail").ok).toBe(false);
+  });
+
+  it("weist verwaiste Quellen, ungültige Werte und doppelte Einträge zurück", () => {
+    for (const patch of [{ fieldId: "anderer_baustein" }, { optionValue: "frei_erfunden" }, { text: " " }]) {
+      const candidate = structuredClone(input);
+      Object.assign(candidate.outputVariants.patientenbrief.documentationSegments[0].entries[0], patch);
+      expect(validatePracticeDocumentationBlock(candidate).ok).toBe(false);
+    }
+    const candidate = structuredClone(input);
+    const entries = candidate.outputVariants.patientenbrief.documentationSegments[0].entries;
+    entries.push(entries[0]);
+    expect(validatePracticeDocumentationBlock(candidate).ok).toBe(false);
+  });
+
+  it("behält die Einzeltexte nicht übernommener Mehrfachoptionen bei", () => {
+    const validation = validatePracticeDocumentationBlock({
+      title: "Auswahl", blockType: "list", options: input.options,
+      outputVariants: { patientenbrief: {
+        documentationSegments: [{ kind: "conditionalFieldList", prefix: "Zusammenfassung: ", suffix: ".", entries: [
+          { fieldId: "__primary", optionValue: "yes", text: "Ja" },
+        ] }],
+        optionTexts: { __primary: { yes: { documentationText: "Doppelte Auswahl." }, no: { documentationText: "Weitere Auswahl." } } },
+      } },
+    });
+    if (!validation.ok) throw new Error(validation.error);
+    const definition = clonePracticeDocumentationBlockDefinition(buildPracticeDocumentationBlockDefinition(validation.value));
+    const frozenBlocks = resolvePracticeDocumentationBlocks([{ definition }], [{ blockId: definition.block.id, section: 1, order: 0 }]);
+    const [question] = frozenBlocks[0].questions;
+    const text = buildPracticeOutputProjection({ frozenBlocks, outputVariantId: "patientenbrief", answers: { [question.id]: "no, yes" } }).compactText;
+    expect(text).toContain("Zusammenfassung: Ja.");
+    expect(text).toContain("Weitere Auswahl.");
+    expect(text).not.toContain("Doppelte Auswahl.");
+  });
+
+  it("wertet Wiederholungszeilen getrennt aus und gibt Zusatztexte nicht nochmals aus", () => {
+    const validation = validatePracticeDocumentationBlock({
+      title: "Verlauf", blockType: "repeatable",
+      additionalFields: [
+        { id: "status", type: "select", label: "Status", options: [{ value: "new", label: "Neu" }, { value: "stable", label: "Unverändert" }] },
+        { id: "note", type: "text", label: "Notiz" },
+      ],
+      outputVariants: { patientenbrief: { repeatableGroups: { __primary: { fieldTexts: {
+        status: { documentationSegments: [{ kind: "conditionalFieldList", prefix: "Befund: ", suffix: ".", entries: [
+          { fieldId: "status", optionValue: "new", text: "neu", details: [{ fieldId: "note", prefix: " (", suffix: ")" }] },
+          { fieldId: "status", optionValue: "stable", text: "unverändert", details: [{ fieldId: "note", prefix: " (", suffix: ")" }] },
+        ] }] },
+        note: { documentationText: "Doppelte Notiz" },
+      } } } } },
+    });
+    if (!validation.ok) throw new Error(validation.error);
+    const definition = clonePracticeDocumentationBlockDefinition(buildPracticeDocumentationBlockDefinition(validation.value));
+    const frozenBlocks = resolvePracticeDocumentationBlocks([{ definition }], [{ blockId: definition.block.id, section: 1, order: 0 }]);
+    const [group] = frozenBlocks[0].questions;
+    const [status, note] = group.groupSchema!;
+    const text = buildPracticeOutputProjection({ frozenBlocks, outputVariantId: "patientenbrief", answers: {
+      [group.id]: JSON.stringify([{ [status.key]: "new", [note.key]: "A" }, { [status.key]: "stable" }]),
+    } }).compactText;
+    expect(text).toBe("Befund: neu (A).\nBefund: unverändert.");
+  });
+
+  it("erhält Absatzgrenzen im XML und ersetzt den Grundtext nur bei vorhandenem Zusatz", () => {
+    const validation = validatePracticeDocumentationBlock({
+      title: "Befunde", blockType: "selection",
+      options: [{ value: "yes", label: "Ja", documentationText: "Ja" }, { value: "no", label: "Nein", documentationText: "Nein" }],
+      additionalFields: [{
+        id: "note", type: "multi_select", label: "Zusatz", showForOptionValues: ["yes"],
+        options: [{ value: "memory", label: "Gedächtnis" }, { value: "orientation", label: "Orientierung" }],
+      }],
+      outputVariants: { patientenbrief: { optionTexts: { __primary: { yes: { outputMode: "none" }, no: { outputMode: "none" } } }, documentationSegments: [
+        { kind: "text", text: "Vorher." },
+        { kind: "conditionalFieldList", asParagraph: true, prefix: "Befund: ", suffix: ".", entries: [
+          { fieldId: "__primary", optionValue: "yes", text: "Grundtext", detailsMode: "replace", details: [
+            { fieldId: "note", optionValue: "memory", text: "Gedächtnis", prefix: "Hinweis: (", suffix: ")" },
+            { fieldId: "note", optionValue: "orientation", text: "Orientierung", prefix: "Hinweis: (", suffix: ")" },
+          ] },
+        ] },
+        { kind: "text", text: "Danach." },
+      ] } },
+    });
+    if (!validation.ok) throw new Error(validation.error);
+    const definition = clonePracticeDocumentationBlockDefinition(buildPracticeDocumentationBlockDefinition(validation.value));
+    const frozenBlocks = parseFrozenBlocks(JSON.parse(JSON.stringify(resolvePracticeDocumentationBlocks(
+      [{ definition }], [{ blockId: definition.block.id, section: 1, order: 0 }],
+    ))))!;
+    const [primary, note] = frozenBlocks[0].questions;
+    const project = (detail: string) => buildPracticeOutputProjection({ frozenBlocks, outputVariantId: "patientenbrief", answers: {
+      [primary.id]: "yes", [note.id]: detail,
+    } });
+    const withDetail = project("memory,orientation");
+    expect(withDetail.compactText).toBe("Vorher.\nBefund: Hinweis: (Gedächtnis und Orientierung).\nDanach.");
+    expect(withDetail.semanticDocument.sections[0].items.filter(({ type }) => type === "bodyText").map(({ text }) => text))
+      .toEqual(["Vorher.", "Befund: Hinweis: (Gedächtnis und Orientierung).", "Danach."]);
+    const xml = buildStructuredAppXml(withDetail.semanticDocument);
+    expect(xml.match(/<item type="bodyText">/g)).toHaveLength(3);
+    expect(xml).toContain("<item type=\"bodyText\">Befund: Hinweis: (Gedächtnis und Orientierung).</item>");
+    expect(xml).not.toContain("\u001e");
+    expect(project(" ").compactText).toBe("Vorher.\nBefund: Grundtext.\nDanach.");
+    expect(project("unbekannt").compactText).toBe("Vorher.\nBefund: Grundtext.\nDanach.");
+    expect(buildPracticeOutputProjection({ frozenBlocks, outputVariantId: "patientenbrief", answers: {
+      [primary.id]: "no", [note.id]: "memory,orientation",
+    } }).compactText).toBe("Vorher.Danach.");
+  });
+
+  it("gibt vollständige Leerfalltexte nur in der sichtbaren Elternbedingung aus", () => {
+    const validation = validatePracticeDocumentationBlock({
+      title: "Verlauf", blockType: "selection",
+      options: [{ value: "yes", label: "Ja", documentationText: "Ja" }, { value: "no", label: "Nein", documentationText: "Nein" }],
+      additionalFields: [
+        { id: "parent", type: "select", label: "Elternbedingung", options: [{ value: "active", label: "Aktiv" }], showForOptionValues: ["yes"] },
+        { id: "status", type: "select", label: "Status", options: [{ value: "active", label: "Aktiv" }, { value: "inactive", label: "Inaktiv" }], showForOptionValues: ["yes", "no"] },
+        { id: "items", type: "multi_select", label: "Einträge", options: [{ value: "a", label: "A" }], showForOptionValues: ["yes", "no"] },
+      ],
+      outputVariants: { patientenbrief: { optionTexts: {
+        __primary: { yes: { outputMode: "none" }, no: { outputMode: "none" } },
+        items: { a: { outputMode: "none" } },
+      }, documentationSegments: [{
+        kind: "conditional", fieldId: "parent", optionValue: "active", segments: [
+          { kind: "conditionalFieldList", emptyFallback: "Kein passender Status.", entries: [
+            { fieldId: "status", optionValue: "active", text: "Aktiver Status" },
+          ] },
+          { kind: "text", text: " und " },
+          { kind: "selectedOptionList", fieldId: "items", emptyFallback: "Keine Einträge." },
+        ],
+      }] } },
+    });
+    if (!validation.ok) throw new Error(validation.error);
+    const definition = buildPracticeDocumentationBlockDefinition(validation.value);
+    const frozenBlocks = parseFrozenBlocks(JSON.parse(JSON.stringify(resolvePracticeDocumentationBlocks(
+      [{ definition }], [{ blockId: definition.block.id, section: 1, order: 0 }],
+    ))))!;
+    const [primary, parent, status, items] = frozenBlocks[0].questions;
+    const project = (answers: Record<string, string>) => buildPracticeOutputProjection({ frozenBlocks, outputVariantId: "patientenbrief", answers }).compactText;
+    expect(project({ [primary.id]: "yes", [parent.id]: "active", [status.id]: "inactive", [items.id]: "" }))
+      .toBe("Kein passender Status. und Keine Einträge.");
+    expect(project({ [primary.id]: "yes", [parent.id]: "active", [status.id]: "inactive", [items.id]: "unbekannt" }))
+      .toBe("Kein passender Status. und Keine Einträge.");
+    expect(project({ [primary.id]: "yes", [parent.id]: "", [status.id]: "inactive", [items.id]: "" })).toBe("");
+    expect(project({ [primary.id]: "no", [parent.id]: "active", [status.id]: "inactive", [items.id]: "unbekannt" })).toBe("");
+  });
+});
+
 async function extractPdfText(bytes: Uint8Array): Promise<string> {
   await PDFDocument.load(bytes);
   const raw = Buffer.from(bytes).toString("latin1");

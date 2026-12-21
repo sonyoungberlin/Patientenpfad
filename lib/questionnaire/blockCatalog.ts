@@ -43,6 +43,7 @@
 
 import { type ConditionalRule } from "./conditionalLogic";
 import { IMPFBERATUNG_COUNTRY_OPTIONS } from "./countryOptions";
+import type { ConditionalFieldList, SelectedOptionListOutput } from "./selectedOptionList";
 
 export type QuestionType =
   | "text"
@@ -67,15 +68,17 @@ export type QuestionOption = {
 export type QuestionOptionDefinition = string | QuestionOption;
 
 export type DocumentationSegment =
+  | ConditionalFieldList
   | { kind: "text"; text: string }
   | { kind: "answerRef"; questionId: string }
-  | { kind: "selectedOptionList"; questionId: string; conjunction?: "and" | "or" }
+  | ({ kind: "selectedOptionList"; questionId: string; conjunction?: "and" | "or" } & SelectedOptionListOutput)
   | { kind: "conditional"; questionId: string; optionValue: string; segments: DocumentationSegment[] };
 
 export type RepeatableDocumentationSegment =
+  | ConditionalFieldList
   | { kind: "text"; text: string }
   | { kind: "fieldRef"; fieldKey: string }
-  | { kind: "selectedOptionList"; fieldKey: string; conjunction?: "and" | "or" }
+  | ({ kind: "selectedOptionList"; fieldKey: string; conjunction?: "and" | "or" } & SelectedOptionListOutput)
   | { kind: "conditional"; fieldKey: string; optionValue: string; segments: RepeatableDocumentationSegment[] };
 
 /** Ein Unterfeld innerhalb eines repeatable_group-Eintrags. */

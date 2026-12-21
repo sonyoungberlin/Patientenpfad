@@ -16,9 +16,9 @@ import {
 } from "./formatAnswer";
 import type { FrozenBlock } from "./frozenBlocks";
 import { buildOptionsByQuestionId, parseMultiSelectValue } from "./multiSelect";
-import { getQuestionOptionValue, getQuestionOptionValues } from "./questionOptions";
+import { getQuestionOptionLabel, getQuestionOptionValue, getQuestionOptionValues } from "./questionOptions";
 import { sortFrozenBlocksByLayout } from "./internalBlockLayout";
-import { formatSelectedOptionList } from "./selectedOptionList";
+import { formatSelectedOptionList, resolveConditionalFieldList } from "./selectedOptionList";
 
 type VariantOutputText = {
   outputMode?: "text" | "none";
@@ -36,6 +36,14 @@ type VariantBlockOutput = VariantOutputText & {
 };
 
 type VariantOptionTextMap = Record<string, Record<string, VariantOutputText>>;
+
+function hasConfiguredListFallback(
+  segments: readonly (DocumentationSegment | RepeatableDocumentationSegment)[] | undefined,
+): boolean {
+  return segments?.some((segment) => segment.kind === "conditionalFieldList" || segment.kind === "selectedOptionList"
+    ? Boolean(segment.emptyFallback)
+    : segment.kind === "conditional" && hasConfiguredListFallback(segment.segments)) ?? false;
+}
 
 type RepeatableVariantOutputText = {
   outputMode?: "text" | "none";
@@ -66,41 +74,73 @@ function outputText(
   consumedOptionOutputs?: Set<string>,
   activeOptionListSources = new Set<string>(),
   visibleQuestionIds?: ReadonlySet<string>,
+  consumedListFields?: Set<string>,
 ): string | null {
   if (output.outputMode === "none") return null;
   if (output.documentationSegments) {
     let hasMissingAnswer = false;
     const locallyConsumedOptionOutputs = new Set<string>();
-    const resolve = (segments: DocumentationSegment[]): string => segments.map((segment) => {
+    const locallyConsumedListFields = new Set<string>();
+    const resolve = (segments: DocumentationSegment[], hasActiveCondition = false): string => segments.map((segment) => {
       if (segment.kind === "text") return segment.text;
+      if (segment.kind === "conditionalFieldList") {
+        const source = (fieldId: string) => !visibleQuestionIds || visibleQuestionIds.has(fieldId) ? questionsById.get(fieldId) : undefined;
+        const hasVisibleSource = segment.entries.some((entry) => source(entry.fieldId));
+        const result = resolveConditionalFieldList(segment, (fieldId) => {
+          const question = source(fieldId);
+          return question ? selectedValues(question, (answers[fieldId] ?? "").trim()) : [];
+        }, (fieldId) => {
+          const question = source(fieldId);
+          const raw = answers[fieldId]?.trim();
+          if (!question || !raw) return undefined;
+          if (question.type !== "multi_select" && question.type !== "select") return formatDocumentationSegmentAnswer(question, raw);
+          const options = new Map((question.options ?? []).map((option) => [getQuestionOptionValue(option), getQuestionOptionLabel(option)]));
+          return formatSelectedOptionList(selectedValues(question, raw).flatMap((value) => options.get(value) ?? []));
+        }, Boolean(segment.emptyFallback && hasVisibleSource && hasActiveCondition));
+        result.fields.forEach((fieldId) => locallyConsumedListFields.add(fieldId));
+        result.optionKeys.forEach((key) => locallyConsumedOptionOutputs.add(key));
+        return segment.asParagraph && result.text ? `${PARAGRAPH_BOUNDARY}${result.text}${PARAGRAPH_BOUNDARY}` : result.text;
+      }
       if (segment.kind === "conditional") {
+        if (visibleQuestionIds && !visibleQuestionIds.has(segment.questionId)) return "";
         const controllingQuestion = questionsById.get(segment.questionId);
         const raw = answers[segment.questionId] ?? "";
         const matches = controllingQuestion?.type === "multi_select"
           ? parseMultiSelectValue(raw, getQuestionOptionValues(controllingQuestion)).includes(segment.optionValue)
           : raw === segment.optionValue;
-        return matches ? resolve(segment.segments) : "";
+        return matches ? resolve(segment.segments, true) : "";
       }
       if (segment.kind === "selectedOptionList") {
         const question = questionsById.get(segment.questionId);
         const raw = (answers[segment.questionId] ?? "").trim();
-        if (!question || question.type !== "multi_select" || !raw ||
+        if (!question || question.type !== "multi_select" ||
           (visibleQuestionIds && !visibleQuestionIds.has(segment.questionId)) ||
           activeOptionListSources.has(segment.questionId)) {
           hasMissingAnswer = true;
           return "";
         }
-        const selected = selectedValues(question, raw);
+        const selected = raw ? selectedValues(question, raw) : [];
+        if (!selected.length) {
+          if (segment.emptyFallback && hasActiveCondition) return segment.emptyFallback;
+          hasMissingAnswer = true;
+          return "";
+        }
         const fragments: string[] = [];
         const selectedOptionKeys: string[] = [];
         const nestedConsumed = new Set<string>();
         const nestedActiveSources = new Set(activeOptionListSources).add(segment.questionId);
+        let hasInvalidFragment = false;
+        const emptyFallback = () => {
+          selected.forEach((value) => locallyConsumedOptionOutputs.add(JSON.stringify([segment.questionId, value])));
+          nestedConsumed.forEach((key) => locallyConsumedOptionOutputs.add(key));
+          return hasActiveCondition ? segment.emptyFallback ?? "" : "";
+        };
         for (const optionValue of selected) {
           const optionOutput = optionTexts[segment.questionId]?.[optionValue];
           if (optionOutput?.outputMode === "none") continue;
           if (!optionOutput) {
-            hasMissingAnswer = true;
-            return "";
+            hasInvalidFragment = true;
+            continue;
           }
           const fragment = outputText(
             optionOutput,
@@ -112,20 +152,25 @@ function outputText(
             visibleQuestionIds,
           );
           if (!fragment?.trim()) {
-            hasMissingAnswer = true;
-            return "";
+            hasInvalidFragment = true;
+            continue;
           }
           fragments.push(fragment.trim());
           selectedOptionKeys.push(JSON.stringify([segment.questionId, optionValue]));
         }
         const list = formatSelectedOptionList(fragments, segment.conjunction);
         if (!list) {
+          if (segment.emptyFallback) return emptyFallback();
+          hasMissingAnswer = true;
+          return "";
+        }
+        if (hasInvalidFragment) {
           hasMissingAnswer = true;
           return "";
         }
         nestedConsumed.forEach((key) => locallyConsumedOptionOutputs.add(key));
         selectedOptionKeys.forEach((key) => locallyConsumedOptionOutputs.add(key));
-        return list;
+        return `${segment.prefix ?? ""}${list}${segment.suffix ?? ""}`;
       }
       const question = questionsById.get(segment.questionId);
       const raw = (answers[segment.questionId] ?? "").trim();
@@ -138,7 +183,8 @@ function outputText(
     const resolved = resolve(output.documentationSegments);
     if (hasMissingAnswer || !resolved.trim()) return null;
     locallyConsumedOptionOutputs.forEach((key) => consumedOptionOutputs?.add(key));
-    return resolved;
+    locallyConsumedListFields.forEach((key) => consumedListFields?.add(key));
+    return locallyConsumedListFields.size ? resolved.trim() : resolved;
   }
   const text = output.documentationText?.trim();
   return text || null;
@@ -196,6 +242,15 @@ function mergeAdjacentSameTypeItems(items: SemanticDocumentItem[]): SemanticDocu
   return merged;
 }
 
+const PARAGRAPH_BOUNDARY = "\u001e";
+
+function splitParagraphItems(items: SemanticDocumentItem[]): SemanticDocumentItem[] {
+  return items.flatMap((item) => item.text.split(PARAGRAPH_BOUNDARY)
+    .map((text) => text.trim())
+    .filter(Boolean)
+    .map((text) => ({ ...item, text })));
+}
+
 function repeatableEntryText(
   texts: string[],
   outputFormat: VariantBlockOutput["outputFormat"],
@@ -222,14 +277,35 @@ function repeatableOutputText(
   optionTexts: Record<string, Record<string, RepeatableVariantOutputText>> = {},
   consumedOptionOutputs?: Set<string>,
   activeOptionListSources = new Set<string>(),
+  consumedListFields?: Set<string>,
 ): string | null {
   if (output.outputMode === "none") return null;
   if (output.documentationSegments) {
     let hasMissingAnswer = false;
     const locallyConsumedOptionOutputs = new Set<string>();
+    const locallyConsumedListFields = new Set<string>();
     const fieldsByKey = new Map(fields.map((field) => [field.key, field]));
-    const resolve = (segments: RepeatableDocumentationSegment[]): string => segments.map((segment) => {
+    const resolve = (segments: RepeatableDocumentationSegment[], hasActiveCondition = false): string => segments.map((segment) => {
       if (segment.kind === "text") return segment.text;
+      if (segment.kind === "conditionalFieldList") {
+        const source = (fieldId: string) => isRepeatableGroupFieldVisible(fieldId, entry, fields) ? fieldsByKey.get(fieldId) : undefined;
+        const hasVisibleSource = segment.entries.some((item) => source(item.fieldId));
+        const result = resolveConditionalFieldList(segment, (fieldId) => {
+          const field = source(fieldId);
+          const raw = entry[fieldId];
+          return field && typeof raw === "string" ? selectedRepeatableValues(field, raw.trim()) : [];
+        }, (fieldId) => {
+          const field = source(fieldId);
+          const raw = entry[fieldId];
+          if (!field || typeof raw !== "string") return undefined;
+          if (field.type !== "multi_select" && field.type !== "select") return formatRepeatableGroupFieldValue(field, raw);
+          const options = new Map((field.options ?? []).map((option) => [getQuestionOptionValue(option), getQuestionOptionLabel(option)]));
+          return formatSelectedOptionList(selectedRepeatableValues(field, raw.trim()).flatMap((value) => options.get(value) ?? []));
+        }, Boolean(segment.emptyFallback && hasVisibleSource && hasActiveCondition));
+        result.fields.forEach((fieldId) => locallyConsumedListFields.add(fieldId));
+        result.optionKeys.forEach((key) => locallyConsumedOptionOutputs.add(key));
+        return result.text;
+      }
       const field = fieldsByKey.get(segment.fieldKey);
       if (!field) {
         if (segment.kind === "selectedOptionList") hasMissingAnswer = true;
@@ -238,21 +314,36 @@ function repeatableOutputText(
       const raw = entry[segment.fieldKey];
       if (segment.kind === "selectedOptionList") {
         if (field.type !== "multi_select" || !isRepeatableGroupFieldVisible(segment.fieldKey, entry, fields) ||
-          typeof raw !== "string" || !raw.trim() || activeOptionListSources.has(segment.fieldKey)) {
+          activeOptionListSources.has(segment.fieldKey)) {
           hasMissingAnswer = true;
           return "";
         }
-        const selected = selectedRepeatableValues(field, raw);
+        const selected = typeof raw === "string" ? selectedRepeatableValues(field, raw) : [];
+        if (!selected.length) {
+          if (segment.emptyFallback && hasActiveCondition) {
+            references.add(segment.fieldKey);
+            return hasActiveCondition ? segment.emptyFallback : "";
+          }
+          hasMissingAnswer = true;
+          return "";
+        }
         const fragments: string[] = [];
         const selectedOptionKeys: string[] = [];
         const nestedConsumed = new Set<string>();
         const nestedActiveSources = new Set(activeOptionListSources).add(segment.fieldKey);
+        let hasInvalidFragment = false;
+        const emptyFallback = () => {
+          selected.forEach((value) => locallyConsumedOptionOutputs.add(JSON.stringify([segment.fieldKey, value])));
+          nestedConsumed.forEach((key) => locallyConsumedOptionOutputs.add(key));
+          references.add(segment.fieldKey);
+          return segment.emptyFallback ?? "";
+        };
         for (const optionValue of selected) {
           const optionOutput = optionTexts[segment.fieldKey]?.[optionValue];
           if (optionOutput?.outputMode === "none") continue;
           if (!optionOutput) {
-            hasMissingAnswer = true;
-            return "";
+            hasInvalidFragment = true;
+            continue;
           }
           const fragment = repeatableOutputText(
             optionOutput,
@@ -264,27 +355,32 @@ function repeatableOutputText(
             nestedActiveSources,
           );
           if (!fragment?.trim()) {
-            hasMissingAnswer = true;
-            return "";
+            hasInvalidFragment = true;
+            continue;
           }
           fragments.push(fragment.trim());
           selectedOptionKeys.push(JSON.stringify([segment.fieldKey, optionValue]));
         }
         const list = formatSelectedOptionList(fragments, segment.conjunction);
         if (!list) {
+          if (segment.emptyFallback) return emptyFallback();
+          hasMissingAnswer = true;
+          return "";
+        }
+        if (hasInvalidFragment) {
           hasMissingAnswer = true;
           return "";
         }
         nestedConsumed.forEach((key) => locallyConsumedOptionOutputs.add(key));
         selectedOptionKeys.forEach((key) => locallyConsumedOptionOutputs.add(key));
         references.add(segment.fieldKey);
-        return list;
+        return `${segment.prefix ?? ""}${list}${segment.suffix ?? ""}`;
       }
       if (!isRepeatableGroupFieldVisible(segment.fieldKey, entry, fields)) return "";
       if (segment.kind === "conditional") {
         if (typeof raw !== "string" || !raw.trim()) return "";
         return selectedRepeatableValues(field, raw).includes(segment.optionValue)
-          ? resolve(segment.segments)
+          ? resolve(segment.segments, true)
           : "";
       }
       const value = formatRepeatableGroupFieldValue(field, raw);
@@ -298,6 +394,7 @@ function repeatableOutputText(
     const text = resolve(output.documentationSegments);
     if (hasMissingAnswer || !text.trim()) return null;
     locallyConsumedOptionOutputs.forEach((key) => consumedOptionOutputs?.add(key));
+    locallyConsumedListFields.forEach((key) => consumedListFields?.add(key));
     return text;
   }
   const text = output.documentationText?.trim();
@@ -364,6 +461,7 @@ function groupableFieldOutput(
 ): boolean {
   const localSegments = (segments: RepeatableDocumentationSegment[]): boolean => segments.every((segment) => {
     if (segment.kind === "text") return true;
+    if (segment.kind === "conditionalFieldList") return false;
     if (segment.fieldKey !== fieldKey) return false;
     if (segment.kind === "conditional") return localSegments(segment.segments);
     if (segment.kind === "selectedOptionList") {
@@ -487,6 +585,12 @@ export function buildPracticeOutputProjection(input: {
     const references = new Set<string>();
     const optionTexts = variant.optionTexts ?? {};
     const consumedOptionOutputs = new Set<string>();
+    const consumedListFields = new Set<string>();
+    const consumedListOptions = new Set<string>();
+    const hasConditionalList = variant.documentationSegments?.some((segment) => segment.kind === "conditionalFieldList");
+    const conditionalRootOutput = hasConditionalList
+      ? outputText(variant, questionsById, answers, optionTexts, consumedListOptions, new Set(), visibleQuestionIds, consumedListFields)
+      : null;
 
     const optionOutputs = new Map<string, Array<{ optionValue: string; output: VariantOutputText; text: string }>>();
     for (const question of block.questions) {
@@ -495,6 +599,7 @@ export function buildPracticeOutputProjection(input: {
       const raw = (answers[questionId] ?? "").trim();
       if (!questionOptionTexts || !visibleQuestionIds.has(questionId) || !raw) continue;
       for (const optionValue of selectedValues(question, raw)) {
+        if (consumedListOptions.has(JSON.stringify([questionId, optionValue]))) continue;
         const output = questionOptionTexts[optionValue];
         if (!output) {
           if (!rootConfigured) sawUnconfigured = true;
@@ -521,8 +626,10 @@ export function buildPracticeOutputProjection(input: {
 
     const fieldOutputs = new Map<string, { output: VariantOutputText; text: string }>();
     for (const { id: questionId } of block.questions) {
+      if (consumedListFields.has(questionId)) continue;
       const output = variant.fieldTexts?.[questionId];
-      if (!output || !visibleQuestionIds.has(questionId) || !(answers[questionId] ?? "").trim()) continue;
+      if (!output || !visibleQuestionIds.has(questionId) ||
+        (!(answers[questionId] ?? "").trim() && !hasConfiguredListFallback(output.documentationSegments))) continue;
       if (output.outputMode === "none") {
         sawNone = true;
         continue;
@@ -567,17 +674,22 @@ export function buildPracticeOutputProjection(input: {
         const rowReferences = new Set<string>();
         const rowOptionTexts = group?.optionTexts ?? {};
         const consumedOptionOutputs = new Set<string>();
+        const consumedListFields = new Set<string>();
+        const listOwners = new Set<string>();
         const fieldOutputs = new Map<string, RepeatableVariantOutputText | undefined>();
         const configuredOptions = new Map<string, Set<string>>();
 
         for (const field of fields) {
           if (!isRepeatableGroupFieldVisible(field.key, entry, fields)) continue;
           const value = typeof entry[field.key] === "string" ? (entry[field.key] as string).trim() : "";
-          if (!value) continue;
-          const references = new Set<string>();
           const fieldOutput = group?.fieldTexts?.[field.key];
+          if (!value && !hasConfiguredListFallback(fieldOutput?.documentationSegments)) continue;
+          const references = new Set<string>();
           if (fieldOutput && fieldOutput.outputMode !== "none") {
-            repeatableOutputText(fieldOutput, entry, fields, references, rowOptionTexts, consumedOptionOutputs);
+            const listFields = new Set<string>();
+            repeatableOutputText(fieldOutput, entry, fields, references, rowOptionTexts, consumedOptionOutputs, new Set(), listFields);
+            if (listFields.size) listOwners.add(field.key);
+            listFields.forEach((key) => consumedListFields.add(key));
           }
           for (const optionValue of selectedRepeatableValues(field, value)) {
             const optionOutput = rowOptionTexts[field.key]?.[optionValue];
@@ -591,11 +703,11 @@ export function buildPracticeOutputProjection(input: {
           const fieldItems = new Map<string, RepeatableFragment[]>();
 
           for (const field of fields) {
+            const consumedByList = consumedListFields.has(field.key) && !listOwners.has(field.key);
             if (!isRepeatableGroupFieldVisible(field.key, entry, fields)) continue;
             const value = typeof entry[field.key] === "string" ? (entry[field.key] as string).trim() : "";
-            if (!value) continue;
-
-            const fieldOutput = group.fieldTexts?.[field.key];
+            const fieldOutput = consumedByList ? undefined : group.fieldTexts?.[field.key];
+            if (!value && !hasConfiguredListFallback(fieldOutput?.documentationSegments)) continue;
             if (hasRepeatableOutputConfiguration(fieldOutput)) {
               const references = new Set<string>();
               const text = fieldOutput?.outputMode === "none"
@@ -626,7 +738,7 @@ export function buildPracticeOutputProjection(input: {
                 if (text) items.push({ fieldKey: field.key, text, references, output: optionOutput, optionValue });
                 else sawEmpty = true;
               }
-              if (fallbackOptions.length > 0) {
+              if (!consumedByList && fallbackOptions.length > 0) {
                 const fallbackValue = field.type === "multi_select"
                   ? fallbackOptions.join(", ")
                   : fallbackOptions[0]!;
@@ -640,6 +752,7 @@ export function buildPracticeOutputProjection(input: {
               continue;
             }
 
+            if (consumedByList) continue;
             const references = new Set<string>();
             const text = repeatableInstanceFieldText(field, entry, fields, references);
             fieldItems.set(field.key, text ? [{ fieldKey: field.key, text, references }] : []);
@@ -662,11 +775,12 @@ export function buildPracticeOutputProjection(input: {
         }
 
         for (const field of fields) {
+          const consumedByList = consumedListFields.has(field.key) && !listOwners.has(field.key);
           if (!isRepeatableGroupFieldVisible(field.key, entry, fields)) continue;
           const value = typeof entry[field.key] === "string" ? (entry[field.key] as string).trim() : "";
           if (!value) continue;
 
-          const fieldOutput = group?.fieldTexts?.[field.key];
+          const fieldOutput = consumedByList ? undefined : group?.fieldTexts?.[field.key];
           fieldOutputs.set(field.key, fieldOutput);
           if (fieldOutput?.outputMode === "none") {
             sawNone = true;
@@ -720,6 +834,7 @@ export function buildPracticeOutputProjection(input: {
         }
 
         for (const field of fields) {
+          if (consumedListFields.has(field.key) && !listOwners.has(field.key)) continue;
           if (!isRepeatableGroupFieldVisible(field.key, entry, fields)) continue;
           const value = typeof entry[field.key] === "string" ? (entry[field.key] as string).trim() : "";
           if (!value || rowReferences.has(field.key)) continue;
@@ -759,9 +874,10 @@ export function buildPracticeOutputProjection(input: {
     const items: SemanticDocumentItem[] = [];
     if (variant.outputMode === "none") sawNone = true;
     else if (variant.outputMode === "text" || variant.documentationText?.trim() || variant.documentationSegments?.length) {
-      if (!outputText(variant, questionsById, answers)) sawEmpty = true;
+      if (!(hasConditionalList ? conditionalRootOutput : outputText(variant, questionsById, answers))) sawEmpty = true;
     }
-    const rootOutput = outputText(variant, questionsById, answers, optionTexts, consumedOptionOutputs, new Set(), visibleQuestionIds);
+    const rootOutput = hasConditionalList ? conditionalRootOutput :
+      outputText(variant, questionsById, answers, optionTexts, consumedOptionOutputs, new Set(), visibleQuestionIds);
     if (rootOutput) {
       items.push({ type: itemType, text: rootOutput });
       collectReferences(variant.documentationSegments, answers, questionsById, references);
@@ -788,7 +904,7 @@ export function buildPracticeOutputProjection(input: {
     const blockItems = variant.outputFormat === "prose"
       ? mergeAdjacentSameTypeItems(items)
       : items;
-    const outputItems = [...blockItems, ...repeatableItems];
+    const outputItems = splitParagraphItems([...blockItems, ...repeatableItems]);
     if (outputItems.length === 0) {
       if (block.id === firstBlockId && variant.introductionText?.trim()) {
         deferredFirstBlockIntroduction = variant.introductionText.trim();

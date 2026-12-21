@@ -21,7 +21,7 @@ import type {
 } from "@/lib/practice/documentationBlocks";
 import type { DocumentationSegment, RepeatableDocumentationSegment } from "@/lib/questionnaire/blockCatalog";
 import { PRACTICE_DOCUMENTATION_PROFILE_BLOCKS } from "@/lib/practice/documentationProfileBlocks";
-import { formatSelectedOptionList } from "@/lib/questionnaire/selectedOptionList";
+import { formatSelectedOptionList, mapConditionalFieldList, type ConditionalFieldList } from "@/lib/questionnaire/selectedOptionList";
 
 type BlockRow = {
   id: string;
@@ -61,6 +61,74 @@ type SegmentSource = {
   options: Array<{ value: string; label: string }>;
 };
 
+function ConditionalFieldListEditor({ list, sources, disabled, onChange }: {
+  list: ConditionalFieldList;
+  sources: SegmentSource[];
+  disabled: boolean;
+  onChange: (list: ConditionalFieldList) => void;
+}) {
+  const selectable = sources.filter((source) => source.options.length);
+  const updateEntries = (entries: ConditionalFieldList["entries"]) => onChange({ ...list, entries });
+  const preview = formatSelectedOptionList(list.entries.map((entry) => entry.text), list.conjunction);
+  return <fieldset disabled={disabled}>
+    <legend>Bedingte Aufzählung im Fließtext</legend>
+    <label>Text vor der Aufzählung<input value={list.prefix ?? ""} onChange={(event) => onChange({ ...list, prefix: event.target.value })} /></label>
+    <label><input type="checkbox" checked={list.asParagraph ?? false} onChange={(event) => onChange({ ...list, asParagraph: event.target.checked || undefined })} />Als eigenen Absatz ausgeben</label>
+    <label>Ersatztext, wenn kein Listeneintrag passt<input value={list.emptyFallback ?? ""} onChange={(event) => onChange({ ...list, emptyFallback: event.target.value || undefined })} /></label>
+    <label>Verknüpfung<select value={list.conjunction ?? "and"} onChange={(event) => onChange({ ...list, conjunction: event.target.value === "or" ? "or" : "and" })}>
+      <option value="and">und</option><option value="or">oder</option>
+    </select></label>
+    <label>Text nach der Aufzählung<input value={list.suffix ?? ""} onChange={(event) => onChange({ ...list, suffix: event.target.value })} /></label>
+    {list.entries.map((entry, index) => {
+      const source = selectable.find(({ id }) => id === entry.fieldId);
+      const update = (next: typeof entry) => updateEntries(list.entries.map((current, position) => position === index ? next : current));
+      const move = (offset: number) => {
+        const entries = [...list.entries];
+        [entries[index], entries[index + offset]] = [entries[index + offset], entries[index]];
+        updateEntries(entries);
+      };
+      return <fieldset key={index}>
+        <legend>Eintrag {index + 1}</legend>
+        <label>Quellfeld<select value={entry.fieldId} onChange={(event) => {
+          const next = selectable.find(({ id }) => id === event.target.value);
+          update({ ...entry, fieldId: event.target.value, optionValue: next?.options[0]?.value ?? "" });
+        }}><option value="">Feld wählen</option>{selectable.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</select></label>
+        <label>Antwortwert<select value={entry.optionValue} onChange={(event) => update({ ...entry, optionValue: event.target.value })}>
+          <option value="">Antwort wählen</option>{source?.options.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+        </select></label>
+        <label>Textfragment<input value={entry.text} onChange={(event) => update({ ...entry, text: event.target.value })} /></label>
+        <label><input type="checkbox" checked={entry.fallback ?? false} onChange={(event) => update({ ...entry, fallback: event.target.checked })} />Nur wenn kein regulärer Eintrag passt</label>
+        {Boolean(entry.details?.length) && <label>Umgang mit Zusätzen<select value={entry.detailsMode ?? "append"} onChange={(event) => update({ ...entry, detailsMode: event.target.value as "append" | "replace" })}>
+          <option value="append">An den Grundtext anhängen</option><option value="replace">Grundtext durch Zusätze ersetzen</option>
+        </select></label>}
+        {entry.details?.map((detail, detailIndex) => {
+          const updateDetail = (next: typeof detail) => update({ ...entry, details: entry.details?.map((current, position) => position === detailIndex ? next : current) });
+          const detailSource = sources.find(({ id }) => id === detail.fieldId);
+          return <fieldset key={detailIndex}>
+            <legend>Optionaler Zusatz {detailIndex + 1}</legend>
+            <label>Zusatzfeld<select value={detail.fieldId} onChange={(event) => updateDetail({ ...detail, fieldId: event.target.value, optionValue: undefined, text: undefined })}>
+              <option value="">Feld wählen</option>{sources.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+            </select></label>
+            <label>Zusatz bei<select value={detail.optionValue ?? ""} onChange={(event) => updateDetail({ ...detail, optionValue: event.target.value || undefined })}>
+              <option value="">Jeder ausgefüllten Antwort (Antworttext)</option>{detailSource?.options.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            </select></label>
+            {detail.optionValue !== undefined && <label>Zusatzfragment<input value={detail.text ?? ""} onChange={(event) => updateDetail({ ...detail, text: event.target.value })} /></label>}
+            <label>Text vor dem Zusatz<input value={detail.prefix ?? ""} onChange={(event) => updateDetail({ ...detail, prefix: event.target.value })} /></label>
+            <label>Text nach dem Zusatz<input value={detail.suffix ?? ""} onChange={(event) => updateDetail({ ...detail, suffix: event.target.value })} /></label>
+            <button type="button" onClick={() => update({ ...entry, details: entry.details?.filter((_, position) => position !== detailIndex) })}>Zusatz entfernen</button>
+          </fieldset>;
+        })}
+        <button type="button" disabled={(entry.details?.length ?? 0) >= 12} onClick={() => update({ ...entry, details: [...(entry.details ?? []), { fieldId: "", prefix: " (", suffix: ")" }] })}>Zusatz hinzufügen</button>
+        <button type="button" disabled={index === 0} onClick={() => move(-1)}>Nach oben</button>
+        <button type="button" disabled={index === list.entries.length - 1} onClick={() => move(1)}>Nach unten</button>
+        <button type="button" onClick={() => updateEntries(list.entries.filter((_, position) => position !== index))}>Eintrag entfernen</button>
+      </fieldset>;
+    })}
+    <button type="button" disabled={!selectable.length || list.entries.length >= 32} onClick={() => updateEntries([...list.entries, { fieldId: "", optionValue: "", text: "" }])}>Eintrag hinzufügen</button>
+    {preview && <p>Vorschau der Grundtexte: {list.prefix}{preview}{list.suffix}</p>}
+  </fieldset>;
+}
+
 function DocumentationVariantOutputEditor({
   label,
   value,
@@ -68,6 +136,7 @@ function DocumentationVariantOutputEditor({
   optionTexts = {},
   disabled,
   useInstanceDefault = false,
+  allowConditionalFieldList = false,
   onChange,
 }: {
   label: string;
@@ -76,6 +145,7 @@ function DocumentationVariantOutputEditor({
   optionTexts?: Record<string, Record<string, PracticeDocumentationVariantOutputTextInput>>;
   disabled: boolean;
   useInstanceDefault?: boolean;
+  allowConditionalFieldList?: boolean;
   onChange: (value: PracticeDocumentationVariantOutputTextInput) => void;
 }) {
   const segments = value.documentationSegments ?? [];
@@ -162,7 +232,7 @@ function DocumentationVariantOutputEditor({
                 ? "…"
                 : part.kind === "selectedOptionList"
                   ? listPreview || "…"
-                  : part.segments.map((nested) => nested.kind === "text" ? nested.text : "…").join("")
+                  : part.kind === "conditional" ? part.segments.map((nested) => nested.kind === "text" ? nested.text : "…").join("") : "…"
             ).join("").trim();
             return <div key={index} style={{ display: "grid", gap: "0.35rem", borderBottom: "1px solid #ddd", paddingBottom: "0.4rem" }}>
               <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
@@ -177,7 +247,9 @@ function DocumentationVariantOutputEditor({
                       const source = sources.find((candidate) => candidate.isMultiSelect);
                       updateSegment(index, { kind: "selectedOptionList", fieldId: source?.id ?? "" });
                     }
-                    else {
+                    else if (kind === "conditionalFieldList") {
+                      updateSegment(index, { kind: "conditionalFieldList", entries: [{ fieldId: "", optionValue: "", text: "" }] });
+                    } else {
                       const source = sources.find((candidate) => candidate.options.length > 0);
                       updateSegment(index, {
                         kind: "conditional",
@@ -194,7 +266,9 @@ function DocumentationVariantOutputEditor({
                   <option value="answerRef">Antwortreferenz</option>
                   {sources.some((source) => source.isMultiSelect) && <option value="selectedOptionList">Aufzählung im Fließtext</option>}
                   {sources.some((source) => source.options.length > 0) && <option value="conditional">Bedingung</option>}
+                  {allowConditionalFieldList && sources.some((source) => source.options.length > 0) && <option value="conditionalFieldList">Bedingte Aufzählung im Fließtext</option>}
                 </select>
+                {segment.kind === "conditionalFieldList" && <ConditionalFieldListEditor list={segment} sources={sources} disabled={disabled} onChange={(list) => updateSegment(index, list)} />}
                 {segment.kind === "text" && <input
                   aria-label={`${label} Textsegment ${index + 1}`}
                   value={segment.text}
@@ -214,6 +288,21 @@ function DocumentationVariantOutputEditor({
                     onChange={(event) => updateSegment(index, { fieldId: event.target.value })}
                     disabled={disabled}
                   >{sources.filter((source) => source.isMultiSelect).map((source) => <option key={source.id} value={source.id}>{source.label}</option>)}</select>
+                    <label>Text vor der Aufzählung<input
+                      value={segment.prefix ?? ""}
+                      onChange={(event) => updateSegment(index, { ...segment, prefix: event.target.value || undefined })}
+                      disabled={disabled}
+                    /></label>
+                    <label>Text nach der Aufzählung<input
+                      value={segment.suffix ?? ""}
+                      onChange={(event) => updateSegment(index, { ...segment, suffix: event.target.value || undefined })}
+                      disabled={disabled}
+                    /></label>
+                  <label>Ersatztext, wenn keine gültigen Fragmente vorliegen<input
+                    value={segment.emptyFallback ?? ""}
+                    onChange={(event) => updateSegment(index, { ...segment, emptyFallback: event.target.value || undefined })}
+                    disabled={disabled}
+                  /></label>
                   {missingListOptions.length > 0 && <p role="alert" className="text-error text-small" style={{ margin: 0 }}>
                     Für {missingListOptions.length} ausgewählte Option{missingListOptions.length === 1 ? " fehlt" : "en fehlen"} noch Varianten-Ausgabetexte oder eine ausdrückliche Ausschlussmarkierung.
                   </p>}
@@ -409,6 +498,7 @@ export default function DocumentationLibraryClient({
     const rules = row.definition.block.conditionalRules ?? [];
     const fieldIdForQuestion = new Map(row.definition.questions.slice(1).map((candidate) => [candidate.id, candidate.id]));
     const mapDocumentationSegment = (segment: DocumentationSegment): PracticeDocumentationSegmentInput => {
+      if (segment.kind === "conditionalFieldList") return mapConditionalFieldList(segment, (id) => id === question.id ? "__primary" : fieldIdForQuestion.get(id) ?? id);
       if (segment.kind === "text") return segment;
       if (segment.kind === "answerRef") return {
         kind: "answerRef",
@@ -417,6 +507,10 @@ export default function DocumentationLibraryClient({
       if (segment.kind === "selectedOptionList") return {
         kind: "selectedOptionList",
         fieldId: segment.questionId === question.id ? "__primary" : fieldIdForQuestion.get(segment.questionId) ?? segment.questionId,
+        ...(segment.conjunction ? { conjunction: segment.conjunction } : {}),
+        ...(segment.prefix ? { prefix: segment.prefix } : {}),
+        ...(segment.suffix ? { suffix: segment.suffix } : {}),
+        ...(segment.emptyFallback ? { emptyFallback: segment.emptyFallback } : {}),
       };
       return {
         kind: "conditional",
@@ -426,9 +520,17 @@ export default function DocumentationLibraryClient({
       };
     };
     const mapRepeatableDocumentationSegment = (segment: RepeatableDocumentationSegment): PracticeDocumentationSegmentInput => {
+      if (segment.kind === "conditionalFieldList") return segment;
       if (segment.kind === "text") return segment;
       if (segment.kind === "fieldRef") return { kind: "answerRef", fieldId: segment.fieldKey };
-      if (segment.kind === "selectedOptionList") return { kind: "selectedOptionList", fieldId: segment.fieldKey };
+      if (segment.kind === "selectedOptionList") return {
+        kind: "selectedOptionList",
+        fieldId: segment.fieldKey,
+        ...(segment.conjunction ? { conjunction: segment.conjunction } : {}),
+        ...(segment.prefix ? { prefix: segment.prefix } : {}),
+        ...(segment.suffix ? { suffix: segment.suffix } : {}),
+        ...(segment.emptyFallback ? { emptyFallback: segment.emptyFallback } : {}),
+      };
       return {
         kind: "conditional",
         fieldId: segment.fieldKey,
@@ -1350,6 +1452,7 @@ export default function DocumentationLibraryClient({
                   /></label>
                   <DocumentationVariantOutputEditor
                     label="Ausgabetext des Bausteins"
+                    allowConditionalFieldList={draft.blockType !== "repeatable"}
                     value={{ outputMode: variant.outputMode, documentationText: variant.documentationText, documentationSegments: variant.documentationSegments }}
                     sources={variantSegmentSources}
                     optionTexts={variant.optionTexts}
@@ -1445,6 +1548,7 @@ export default function DocumentationLibraryClient({
                       return <div key={fieldId} style={{ display: "grid", gap: "0.5rem", borderBottom: "1px solid #ddd", paddingBottom: "0.75rem" }}>
                         <DocumentationVariantOutputEditor
                           label={`Ausgabe für Detailfeld: ${field.label || `Feld ${index + 1}`}`}
+                          allowConditionalFieldList
                           value={repeatableGroup?.fieldTexts?.[fieldId] ?? {}}
                           sources={repeatableVariantSegmentSources}
                           optionTexts={repeatableGroup?.optionTexts}

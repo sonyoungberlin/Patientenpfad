@@ -218,6 +218,7 @@ export function resolveStructuredQuestionDocumentation(
     let hasMissingReference = false;
     const text = segments.map((segment) => {
     if (segment.kind === "text") return segment.text;
+    if (segment.kind === "conditionalFieldList") return "";
     if (segment.kind === "conditional") {
       if (answers[segment.questionId] !== segment.optionValue) return "";
       const resolved = resolveSegments(segment.segments);
@@ -279,6 +280,7 @@ export function resolveRepeatableFieldDocumentation(
   const resolvedFieldKeys = new Set<string>();
   const resolve = (segments: NonNullable<typeof field.documentationSegments>): string => segments.map((segment) => {
     if (segment.kind === "text") return segment.text;
+    if (segment.kind === "conditionalFieldList") return "";
     if (segment.kind === "conditional") {
       if (!isRepeatableGroupFieldVisible(segment.fieldKey, entry, fields)) return "";
       return entry[segment.fieldKey] === segment.optionValue ? resolve(segment.segments) : "";

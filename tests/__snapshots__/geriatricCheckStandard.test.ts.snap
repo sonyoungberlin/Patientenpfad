@@ -11,15 +11,19 @@ Persönliche HA-Kontrolle in 3 Mon."
 exports[`generates full patient and chart outputs: Gebesserte Mobilität mit verbleibendem Unterstützungsbedarf: Patientenbrief 1`] = `
 "Bericht
 
+Wir haben heute Ihre gesundheitliche Situation und Ihre Versorgung im Alltag überprüft. Die wichtigsten Ergebnisse und das weitere Vorgehen fassen wir hier für Sie zusammen.
+
 Sie leben mit Ihrer Partnerin oder Ihrem Partner zusammen.
 
-Ihre Mobilität hat sich gebessert. Sie nutzen Hilfsmittel zur Fortbewegung. Dabei handelt es sich um einen Gehstock.
+Gebessert: Beweglichkeit.
 
-Ihre gesundheitliche Situation hat sich gebessert. Ihre bestehenden Einschränkungen sind teilweise ausgeglichen. Die bisherige Versorgung muss angepasst werden.
+Zur Fortbewegung nutzen Sie einen Gehstock.
+
+Ihre gesundheitliche Situation hat sich verbessert. Ihre Einschränkungen sind nur teilweise ausgeglichen. Ihre Versorgung muss angepasst werden.
 
 Wie besprochen können Sie Rezeptanfragen selbst, über Ihre Angehörigen oder über Ihren Pflegedienst stellen.
 
-Die nächste persönliche hausärztliche Kontrolle ist in drei Monaten vorgesehen."
+Nächste persönliche hausärztliche Kontrolle: in drei Monaten."
 `;
 
 exports[`generates full patient and chart outputs: Gemischte Versorgung und durchgeführter Test: Krankenblatt 1`] = `
@@ -34,16 +38,18 @@ Persönliche HA-Kontrolle: Dienstag, 19. Januar."
 exports[`generates full patient and chart outputs: Gemischte Versorgung und durchgeführter Test: Patientenbrief 1`] = `
 "Bericht
 
-Sie leben mit Ihrer Familie zusammen. Die bestehende Unterstützung reicht derzeit nicht aus. Diese erfolgt bisher durch Angehörige.
+Wir haben heute Ihre gesundheitliche Situation und Ihre Versorgung im Alltag überprüft. Die wichtigsten Ergebnisse und das weitere Vorgehen fassen wir hier für Sie zusammen.
 
-Bei der Ernährung und Flüssigkeitsaufnahme bestehen neue oder zunehmende Auffälligkeiten. Konkret betrifft dies eine verminderte Trinkmenge.
+Sie leben mit Ihrer Familie zusammen. Die bisherige Unterstützung reicht nicht aus. Bisher helfen Ihnen Angehörige.
 
-Folgende Tests wurden durchgeführt:
+Bei der Ernährung und Flüssigkeitsaufnahme bestehen neue oder zunehmende Auffälligkeiten.
+
+Durchgeführte Tests:
     – Timed Up and Go: 14 Sekunden.
 
-Ihre Medikamenteneinnahme ist durch Unterstützung sichergestellt. Ihre Körperpflege ist eigenständig sichergestellt. Ihre Versorgung mit Nahrung und Flüssigkeit ist derzeit nicht ausreichend sichergestellt. Ob die notwendige pflegerische Versorgung sichergestellt ist, war nicht beurteilbar. Ergänzend zur Versorgung: Beim Trinken fehlt zeitweise Unterstützung.
+Nicht ausreichend sichergestellt: Essen und Trinken. Durch Unterstützung sichergestellt: Medikamenteneinnahme. Selbstständig sichergestellt: Körperpflege. Ob die notwendige pflegerische Versorgung sichergestellt ist, war nicht beurteilbar. Ergänzend zur Versorgung: Beim Trinken fehlt zeitweise Unterstützung.
 
-Die festgestellten Veränderungen sollen weiter beobachtet werden. Die bisherige Versorgung muss angepasst werden.
+Wir möchten die Veränderungen weiter beobachten. Ihre Versorgung muss angepasst werden.
 
 Nächste persönliche hausärztliche Kontrolle: Dienstag, 19. Januar."
 `;
@@ -66,29 +72,62 @@ Persönliche HA-Kontrolle: 20. Januar 2027."
 exports[`generates full patient and chart outputs: Komplexer Musterfall: Patientenbrief 1`] = `
 "Bericht
 
-Sie leben in folgender Wohnform: einer Wohngemeinschaft. Bei der Selbstversorgung benötigen Sie teilweise Hilfe. Es besteht Pflegegrad 2. Eine Höherstufung des Pflegegrads wurde beantragt. Die bestehende Unterstützung reicht derzeit nicht aus. Diese erfolgt bisher durch Angehörige und einen Pflegedienst. Weitere Unterstützung besteht durch eine Nachbarin. Sie haben soziale Kontakte. Diese bestehen über Ihre Familie, Nachbarn und soziale Aktivitäten.
+Wir haben heute Ihre gesundheitliche Situation und Ihre Versorgung im Alltag überprüft. Die wichtigsten Ergebnisse und das weitere Vorgehen fassen wir hier für Sie zusammen.
 
-Als rechtliche Vertretung ist dokumentiert: eine Vorsorgevollmacht und eine rechtliche Betreuung. Bevollmächtigte Person: Anna Muster. Name der Betreuungsperson: Ben Beispiel. Der Grad der Behinderung beträgt 70. Dokumentierte Merkzeichen: G und B.
+Sie leben in einer Wohngemeinschaft. Im Alltag benötigen Sie teilweise Hilfe bei der Selbstversorgung. Sie haben Pflegegrad 2. Ein höherer Pflegegrad wurde beantragt. Die bisherige Unterstützung reicht nicht aus. Bisher helfen Ihnen Angehörige, Mitarbeitende des Pflegedienstes und eine Nachbarin.
 
-Im heutigen Kurzcheck wurden relevante neue oder zunehmende Auffälligkeiten festgestellt. Ihre bekannten Mobilitätseinschränkungen sind unverändert. Sie nutzen Hilfsmittel zur Fortbewegung. Dabei handelt es sich um einen Gehstock und einen Rollator. Sie sind in den vergangenen zwölf Monaten mehrfach gestürzt und haben sich dabei verletzt. Ihre aktuelle Sturzgefahr ist erhöht. Ihr Gang ist neu oder zunehmend unsicher. Ihr bekannter Schwindel ist unverändert. Bei Gedächtnis und Orientierung bestehen neue oder zunehmende Auffälligkeiten. Konkret betrifft dies Gedächtnis und Orientierung. Bei Stimmung und Antrieb bestehen neue oder zunehmende Auffälligkeiten. Konkret betrifft dies einen verminderten Antrieb. Bei der Ernährung und Flüssigkeitsaufnahme bestehen neue oder zunehmende Auffälligkeiten. Konkret betrifft dies eine verminderte Trinkmenge und einen unbeabsichtigten Gewichtsverlust. Beim Schlucken bestehen bekannte, unveränderte Einschränkungen. Bei der Kontinenz bestehen bekannte, unveränderte Einschränkungen. Es bestehen neue oder zunehmende Schmerzen – sie wirken sich relevant auf den Alltag aus. Beim Sehen bestehen bekannte, unveränderte Einschränkungen. Beim Hören haben sich die bekannten Einschränkungen gebessert. Ergänzend: Hörgerät zum Gespräch mitgebracht.
+Neue oder zunehmende Auffälligkeiten: Gangunsicherheit, Gedächtnisprobleme und Orientierungsprobleme, verminderter Antrieb, verminderte Trinkmenge und unbeabsichtigter Gewichtsverlust und Schmerzen mit Auswirkungen auf den Alltag.
 
-Folgende Tests wurden durchgeführt:
-    – Timed Up and Go: 18 Sekunden. Durchgeführt am 20.12.2026.
+Bekannt und unverändert: Einschränkungen der Beweglichkeit, Schwindel, Schluckbeschwerden, Probleme mit der Blasen- oder Darmkontrolle und Probleme beim Sehen.
+
+Gebessert: Hörvermögen.
+
+Zur Fortbewegung nutzen Sie einen Gehstock und einen Rollator. Sie sind in den vergangenen zwölf Monaten mehrfach gestürzt und haben sich dabei verletzt. Ihre Sturzgefahr ist erhöht. Ergänzend: Hörgerät zum Gespräch mitgebracht.
+
+Durchgeführte Tests:
+    – Timed Up and Go: 18 Sekunden (20.12.2026).
     – Chair-Rise-Test: 5 Wiederholungen in 19 Sekunden.
 
-Ihre Medikamenteneinnahme ist durch Unterstützung sichergestellt. Ihre Körperpflege ist durch Unterstützung sichergestellt. Ihre Versorgung mit Nahrung und Flüssigkeit ist derzeit nicht ausreichend sichergestellt. Die notwendige pflegerische Versorgung ist durch Unterstützung sichergestellt. Ergänzend zur Versorgung: Am Nachmittag fehlt Unterstützung beim Trinken.
+Nicht ausreichend sichergestellt: Essen und Trinken. Durch Unterstützung sichergestellt: Medikamenteneinnahme, Körperpflege und notwendige Pflege. Ergänzend zur Versorgung: Am Nachmittag fehlt Unterstützung beim Trinken.
 
-Bei der Verständigung besteht eine Sprachbarriere. Zur Verständigung erfolgt Unterstützung durch eine Bezugsperson. Die persönliche Verständigung ist mit Unterstützung möglich. Die telefonische Verständigung ist mit Unterstützung möglich. Die digitale Kommunikation ist derzeit nicht möglich. Bei der Umsetzung medizinischer Empfehlungen benötigen Sie Unterstützung. Die Unterstützung kann durch Angehörige und den Pflegedienst erfolgen.
+Bei der Verständigung bestehen sprachliche Schwierigkeiten. Die Verständigung ist mit Unterstützung persönlich und telefonisch möglich. Die Verständigung ist derzeit digital nicht möglich. Bei der Verständigung hilft Ihnen eine Bezugsperson. Bei der Umsetzung der Empfehlungen benötigen Sie Hilfe. Dabei können Sie unterstützt werden durch Angehörige und den Pflegedienst.
 
-Die festgestellten Veränderungen sollen weiter beobachtet werden. Ihre bestehenden Einschränkungen sind teilweise ausgeglichen. Eine weitere medizinische Abklärung und eine Anpassung der bisherigen Versorgung sind erforderlich.
+Wir möchten die Veränderungen weiter beobachten. Ihre Einschränkungen sind nur teilweise ausgeglichen. Eine weitere medizinische Abklärung und eine Anpassung Ihrer Versorgung sind erforderlich.
 
-Die bisherige Versorgung wird mit Anpassungen fortgeführt. Wie besprochen können Sie Rezeptanfragen selbst, über Ihre Angehörigen oder über Ihren Pflegedienst stellen.
+Die Versorgung wird mit Anpassungen fortgeführt. Wie besprochen können Sie Rezeptanfragen selbst, über Ihre Angehörigen oder über Ihren Pflegedienst stellen.
 
-Zum weiteren Vorgehen haben wir Folgendes besprochen:
-    – Anpassung der häuslichen Unterstützung innerhalb einer Woche – vereinbart. Dies betrifft die Unterstützung durch den Pflegedienst und die Haushaltshilfe. Unsere Praxis stimmt die häusliche Hilfe ab. Sie sind mit dieser Maßnahme einverstanden. Besonders vereinbart: Die Tochter nimmt am nächsten Gespräch teil.
-    – Anpassung der Hilfsmittelversorgung – empfohlen. Dies betrifft einen Gehstock und einen Rollator. Ihre Angehörigen stimmen die Hilfsmittelversorgung ab.
+Besprochene Maßnahmen:
+    – Häusliche Unterstützung anpassen (Unterstützung durch den Pflegedienst und die Haushaltshilfe) innerhalb einer Woche – vereinbart. Unsere Praxis stimmt die häusliche Hilfe ab. Zusätzlich vereinbart: Die Tochter nimmt am nächsten Gespräch teil.
+    – Hilfsmittelversorgung anpassen (Hilfsmittel: Gehstock und Rollator) – empfohlen. Ihre Angehörigen stimmen die Hilfsmittelversorgung ab.
 
 Nächste persönliche hausärztliche Kontrolle: 20. Januar 2027."
+`;
+
+exports[`generates full patient and chart outputs: Neue Auffälligkeiten mit unauffälligen Bereichen: Krankenblatt 1`] = `
+"Lebt mit Partner/in.
+Kurzcheck: relevante neue/zunehmende Auffälligkeiten. Mobilität nicht relevant eingeschränkt. Gang sicher. Kein relevanter Schwindel. Gedächtnis/Orientierung: neu/zunehmend auffällig. Betrifft: Gedächtnis. Stimmung/Antrieb ohne relevante Auffälligkeit. Ernährung/Flüssigkeit: neu/zunehmend auffällig. Betrifft: verminderte Trinkmenge. Schlucken bekannt, unverändert. Sehen ohne relevante Auffälligkeit. Hören gebessert.
+Medizinischer Abklärungsbedarf.
+Persönliche HA-Kontrolle in 3 Mon."
+`;
+
+exports[`generates full patient and chart outputs: Neue Auffälligkeiten mit unauffälligen Bereichen: Patientenbrief 1`] = `
+"Bericht
+
+Wir haben heute Ihre gesundheitliche Situation und Ihre Versorgung im Alltag überprüft. Die wichtigsten Ergebnisse und das weitere Vorgehen fassen wir hier für Sie zusammen.
+
+Sie leben mit Ihrer Partnerin oder Ihrem Partner zusammen.
+
+Neue oder zunehmende Auffälligkeiten: Gedächtnisprobleme und verminderte Trinkmenge.
+
+Bekannt und unverändert: Schluckbeschwerden.
+
+Gebessert: Hörvermögen.
+
+Keine relevanten Auffälligkeiten: Beweglichkeit, Gehen, Schwindel, Stimmung/Antrieb und Sehvermögen.
+
+Eine weitere medizinische Abklärung ist erforderlich.
+
+Nächste persönliche hausärztliche Kontrolle: in drei Monaten."
 `;
 
 exports[`generates full patient and chart outputs: Selbstständige Routinekontrolle: Krankenblatt 1`] = `
@@ -102,15 +141,17 @@ Persönliche HA-Kontrolle in 12 Mon."
 exports[`generates full patient and chart outputs: Selbstständige Routinekontrolle: Patientenbrief 1`] = `
 "Bericht
 
-Sie leben allein. Ihre Selbstversorgung gelingt selbstständig.
+Wir haben heute Ihre gesundheitliche Situation und Ihre Versorgung im Alltag überprüft. Die wichtigsten Ergebnisse und das weitere Vorgehen fassen wir hier für Sie zusammen.
 
-In den heute beurteilten Bereichen wurden keine relevanten neuen oder zunehmenden Auffälligkeiten festgestellt.
+Sie leben allein. Sie versorgen sich selbstständig.
 
-Ihre Medikamenteneinnahme, Körperpflege sowie Ernährung und Flüssigkeitsversorgung sind eigenständig sichergestellt. Eine pflegerische Versorgung ist nicht erforderlich.
+Es zeigten sich keine relevanten neuen oder zunehmenden Auffälligkeiten.
+
+Sie sorgen selbstständig für Ihre Medikamenteneinnahme, Körperpflege sowie für Essen und Trinken. Eine pflegerische Versorgung ist nicht erforderlich.
 
 Ihre gesundheitliche Situation ist stabil. Aktuell besteht kein zusätzlicher Handlungsbedarf.
 
-Die nächste persönliche hausärztliche Kontrolle ist in zwölf Monaten vorgesehen."
+Nächste persönliche hausärztliche Kontrolle: in zwölf Monaten."
 `;
 
 exports[`generates full patient and chart outputs: Stabil trotz Pflegegrad, Rollator und Pflegedienst: Krankenblatt 1`] = `
@@ -125,17 +166,23 @@ Persönliche HA-Kontrolle in 6 Mon."
 exports[`generates full patient and chart outputs: Stabil trotz Pflegegrad, Rollator und Pflegedienst: Patientenbrief 1`] = `
 "Bericht
 
-Sie leben allein. Es besteht Pflegegrad 2. Sie erhalten Unterstützung. Diese erfolgt durch Angehörige und einen Pflegedienst.
+Wir haben heute Ihre gesundheitliche Situation und Ihre Versorgung im Alltag überprüft. Die wichtigsten Ergebnisse und das weitere Vorgehen fassen wir hier für Sie zusammen.
 
-In den heute beurteilten Bereichen wurden keine relevanten neuen oder zunehmenden Auffälligkeiten festgestellt. Ihre bekannten Mobilitätseinschränkungen sind unverändert. Sie nutzen Hilfsmittel zur Fortbewegung. Dabei handelt es sich um einen Rollator. Sie sind in den vergangenen zwölf Monaten einmal gestürzt, ohne sich dabei zu verletzen. Ihre aktuelle Sturzgefahr ist erhöht.
+Sie leben allein. Sie haben Pflegegrad 2. Sie erhalten Unterstützung durch Angehörige und einen Pflegedienst.
 
-Ihre Medikamenteneinnahme, Körperpflege, Ernährung und Flüssigkeitsversorgung sowie die notwendige pflegerische Versorgung sind durch die bestehende Unterstützung sichergestellt.
+Es zeigten sich keine relevanten neuen oder zunehmenden Auffälligkeiten.
 
-Ihre gesundheitliche Situation ist stabil. Ihre bestehenden Einschränkungen sind ausreichend ausgeglichen. Aktuell besteht kein zusätzlicher Handlungsbedarf.
+Bekannt und unverändert: Einschränkungen der Beweglichkeit.
 
-Die bisherige Versorgung kann unverändert fortgeführt werden. Wie besprochen können Sie Rezeptanfragen über Ihren Pflegedienst stellen.
+Zur Fortbewegung nutzen Sie einen Rollator. Sie sind in den vergangenen zwölf Monaten einmal gestürzt, ohne sich dabei zu verletzen. Ihre Sturzgefahr ist erhöht.
 
-Die nächste persönliche hausärztliche Kontrolle ist in sechs Monaten vorgesehen."
+Medikamenteneinnahme, Körperpflege, Essen und Trinken sowie die notwendige Pflege sind durch Unterstützung gesichert.
+
+Ihre gesundheitliche Situation ist stabil. Ihre Einschränkungen sind ausreichend ausgeglichen. Aktuell besteht kein zusätzlicher Handlungsbedarf.
+
+Die bisherige Versorgung kann unverändert weiterlaufen. Wie besprochen können Sie Rezeptanfragen über Ihren Pflegedienst stellen.
+
+Nächste persönliche hausärztliche Kontrolle: in sechs Monaten."
 `;
 
 exports[`generates full patient and chart outputs: Zunehmende Einschränkungen und Anpassungsbedarf: Krankenblatt 1`] = `
@@ -151,19 +198,23 @@ Persönliche HA-Kontrolle in 1 Mon."
 exports[`generates full patient and chart outputs: Zunehmende Einschränkungen und Anpassungsbedarf: Patientenbrief 1`] = `
 "Bericht
 
-Sie leben allein. Es besteht Pflegegrad 2. Die bestehende Unterstützung reicht derzeit nicht aus. Diese erfolgt bisher durch einen Pflegedienst.
+Wir haben heute Ihre gesundheitliche Situation und Ihre Versorgung im Alltag überprüft. Die wichtigsten Ergebnisse und das weitere Vorgehen fassen wir hier für Sie zusammen.
 
-Im heutigen Kurzcheck wurden relevante neue oder zunehmende Auffälligkeiten festgestellt. Sie sind in den vergangenen zwölf Monaten mehrfach gestürzt. Ihre aktuelle Sturzgefahr ist erhöht. Ihr Gang ist neu oder zunehmend unsicher.
+Sie leben allein. Sie haben Pflegegrad 2. Die bisherige Unterstützung reicht nicht aus. Bisher helfen Ihnen Mitarbeitende des Pflegedienstes.
 
-Ihre Medikamenteneinnahme ist derzeit nicht ausreichend sichergestellt.
+Neue oder zunehmende Auffälligkeiten: Gangunsicherheit.
 
-Die festgestellten Veränderungen sollen weiter beobachtet werden. Eine weitere medizinische Abklärung und eine Anpassung der bisherigen Versorgung sind erforderlich.
+Sie sind in den vergangenen zwölf Monaten mehrfach gestürzt. Ihre Sturzgefahr ist erhöht.
 
-Zum weiteren Vorgehen haben wir Folgendes besprochen:
-    – Anpassung der häuslichen Unterstützung innerhalb einer Woche – vereinbart. Dies betrifft die Unterstützung durch den Pflegedienst. Unsere Praxis stimmt die häusliche Hilfe ab.
+Nicht ausreichend sichergestellt: Medikamenteneinnahme.
+
+Wir möchten die Veränderungen weiter beobachten. Eine weitere medizinische Abklärung und eine Anpassung Ihrer Versorgung sind erforderlich.
+
+Besprochene Maßnahmen:
+    – Häusliche Unterstützung anpassen (Unterstützung durch den Pflegedienst) innerhalb einer Woche – vereinbart. Unsere Praxis stimmt die häusliche Hilfe ab.
     – Weitere geriatrische Abklärung – empfohlen.
 
-Die nächste persönliche hausärztliche Kontrolle ist in einem Monat vorgesehen."
+Nächste persönliche hausärztliche Kontrolle: in einem Monat."
 `;
 
 exports[`produces clean German output for every answer option in both variants: Antworten ohne eigene Ausgabe 1`] = `
