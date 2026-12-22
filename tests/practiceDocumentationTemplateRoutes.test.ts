@@ -203,7 +203,17 @@ describe("Dokumentationsvorlagen-Routen", () => {
         outputVariantIds: [],
         patientSignatureRequired: false,
       }],
-      blocks: [{ id: "practice_block_1", title: "Anamnese", blockType: "text", allowedTemplateCategories: ["documentation"] }],
+      blocks: [{
+        id: "practice_block_1",
+        title: "Anamnese",
+        blockType: "text",
+        allowedTemplateCategories: ["documentation"],
+        outputVariantStatuses: {
+          facharztbrief: "missing",
+          patientenbrief: "missing",
+          krankenblatt: "missing",
+        },
+      }],
     });
   });
 

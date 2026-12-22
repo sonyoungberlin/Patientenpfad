@@ -54,6 +54,17 @@ export function compactInternalBlockPlacements(
     });
 }
 
+export function mergeInternalBlockPlacements(
+  placements: readonly InternalBlockPlacement[],
+  additions: readonly InternalBlockPlacement[],
+): InternalBlockPlacement[] {
+  const existingIds = new Set(placements.map(({ blockId }) => blockId));
+  return compactInternalBlockPlacements([
+    ...placements,
+    ...additions.filter(({ blockId }) => !existingIds.has(blockId)),
+  ]);
+}
+
 export function appendInternalBlockPlacements(
   placements: readonly InternalBlockPlacement[],
   blockIds: readonly string[],

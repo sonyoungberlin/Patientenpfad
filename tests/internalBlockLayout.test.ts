@@ -1,6 +1,7 @@
 import { moveInternalBlockPlacement } from "@/components/InternalDocumentationBlockOrganizer";
 import {
   normalizeInternalBlockPlacements,
+  mergeInternalBlockPlacements,
   reconcileInternalBlockPlacements,
   sortFrozenBlocksByLayout,
   type InternalBlockPlacement,
@@ -53,6 +54,23 @@ describe("internal block layout", () => {
     expect(normalizeInternalBlockPlacements(["B", "A"])).toEqual([
       { blockId: "B", section: 1, order: 0 },
       { blockId: "A", section: 1, order: 1 },
+    ]);
+  });
+
+  it("ergänzt Template-Platzierungen, dedupliziert IDs und erhält bestehende manuelle Positionen", () => {
+    const current: InternalBlockPlacement[] = [
+      { blockId: "A", section: 3, order: 4 },
+      { blockId: "B", section: 1, order: 0 },
+    ];
+    const additions: InternalBlockPlacement[] = [
+      { blockId: "B", section: 2, order: 0 },
+      { blockId: "C", section: 2, order: 3 },
+    ];
+
+    expect(mergeInternalBlockPlacements(current, additions)).toEqual([
+      { blockId: "B", section: 1, order: 0 },
+      { blockId: "C", section: 2, order: 0 },
+      { blockId: "A", section: 3, order: 0 },
     ]);
   });
 

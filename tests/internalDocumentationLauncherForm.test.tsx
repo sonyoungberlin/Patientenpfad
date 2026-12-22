@@ -15,9 +15,10 @@ jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }))
 Object.defineProperty(globalThis, "fetch", { configurable: true, writable: true, value: mockFetch });
 
 const availableBlocks: PracticeDocumentationBlockSummary[] = [
-  { id: "practice_block_anamnese", title: "Anamnese", blockType: "text", allowedTemplateCategories: ["documentation"] },
-  { id: "practice_block_blutdruck", title: "Blutdruck", blockType: "measurement", allowedTemplateCategories: ["documentation", "profile"] },
+  { id: "practice_block_anamnese", title: "Anamnese", blockType: "text", allowedTemplateCategories: ["documentation"], outputVariantStatuses: { facharztbrief: "configured", patientenbrief: "missing" } },
+  { id: "practice_block_blutdruck", title: "Blutdruck", blockType: "measurement", allowedTemplateCategories: ["documentation", "profile"], outputVariantStatuses: { facharztbrief: "disabled", patientenbrief: "configured" } },
   { id: "practice_block_hinweis", title: "Hinweis", blockType: "hint", allowedTemplateCategories: ["profile"] },
+  { id: "practice_block_plan", title: "Behandlungsplan", blockType: "paragraph", allowedTemplateCategories: ["documentation"], outputVariantStatuses: { facharztbrief: "missing", patientenbrief: "disabled" } },
 ];
 const practiceTemplate: PracticeDocumentationTemplate = {
   id: "practice-template",
@@ -29,6 +30,18 @@ const practiceTemplate: PracticeDocumentationTemplate = {
   blockLayout: [
     { blockId: "practice_block_anamnese", section: 2, order: 0 },
     { blockId: "practice_block_blutdruck", section: 3, order: 0 },
+  ],
+};
+const addOnTemplate: PracticeDocumentationTemplate = {
+  id: "add-on-template",
+  name: "Zusatzvorlage",
+  category: "documentation",
+  outputFormat: "informell",
+  outputVariantIds: ["krankenblatt"],
+  documentTitleOption: "arztbrief",
+  blockLayout: [
+    { blockId: "practice_block_blutdruck", section: 1, order: 0 },
+    { blockId: "practice_block_plan", section: 2, order: 2 },
   ],
 };
 const profileTemplate: PracticeDocumentationTemplate = {
@@ -55,7 +68,7 @@ async function renderLauncher() {
     <InternalDocumentationLauncherForm
       endpoint="/api/internal-documentation"
       availableBlocks={availableBlocks}
-      practiceTemplates={[practiceTemplate, profileTemplate]}
+      practiceTemplates={[practiceTemplate, addOnTemplate, profileTemplate]}
     />,
   ));
   return { container, root };
@@ -102,6 +115,79 @@ describe("InternalDocumentationLauncherForm", () => {
     container.remove();
   });
 
+  it("sucht Vorlagen ohne Beachtung der Großschreibung und sortiert alphabetisch", async () => {
+    const { container, root } = await renderLauncher();
+    const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+    await act(async () => change(search, "ZUSATZ"));
+    const templateSelect = [...container.querySelectorAll<HTMLSelectElement>("select")]
+      .find((select) => [...select.options].some((option) => option.value === "add-on-template"))!;
+    expect([...templateSelect.options].map(({ text }) => text)).toEqual(["Keine Vorlage ausgewählt", "Zusatzvorlage"]);
+
+    await act(async () => change(search, ""));
+    expect([...templateSelect.options].map(({ text }) => text)).toEqual([
+      "Keine Vorlage ausgewählt",
+      "Praxisvorlage",
+      "Zusatzvorlage",
+    ]);
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it("ergänzt ausdrücklich gewählte Vorlagen dedupliziert mit Herkunft und Originalabschnitt", async () => {
+    const { container, root } = await renderLauncher();
+    await completeReference(container);
+    const templateSelect = [...container.querySelectorAll<HTMLSelectElement>("select")]
+      .find((select) => [...select.options].some((option) => option.value === "practice-template"))!;
+    await act(async () => change(templateSelect, "practice-template"));
+    await act(async () => {
+      [...container.querySelectorAll<HTMLButtonElement>('button[type="button"]')]
+        .find((button) => button.textContent === "Vorlage hinzufügen")!.click();
+    });
+    await act(async () => {
+      [...container.querySelectorAll<HTMLButtonElement>('button[type="button"]')]
+        .find((button) => button.textContent?.includes("Zusatzvorlage"))!.click();
+    });
+
+    expect(container.textContent).toContain("Bitte prüfen Sie die Abschnittszuordnung");
+    expect(container.textContent).toContain("Vorlagen: Praxisvorlage, Zusatzvorlage");
+    expect(container.textContent).toContain("Facharztbrief: Ausgabekonfiguration fehlt für Behandlungsplan");
+    expect(container.textContent).toContain("Facharztbrief: Ausgabe bewusst deaktiviert für Blutdruck");
+    expect(container.textContent).toContain("Patientenbrief: Ausgabe bewusst deaktiviert für Behandlungsplan");
+
+    await submit(container);
+    const body = JSON.parse(mockFetch.mock.calls[0][1].body);
+    expect(body).toEqual({
+      selectedBlockIds: ["practice_block_anamnese", "practice_block_plan", "practice_block_blutdruck"],
+      blockLayout: [
+        { blockId: "practice_block_anamnese", section: 2, order: 0 },
+        { blockId: "practice_block_plan", section: 2, order: 1 },
+        { blockId: "practice_block_blutdruck", section: 3, order: 0 },
+      ],
+      patientReference: "81426",
+      documentKind: "documentation",
+      outputFormat: "formell",
+      outputVariantIds: ["facharztbrief", "patientenbrief"],
+      documentTitleOption: "stellungnahme",
+    });
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it("sucht Bausteine nach Teilbegriff ohne Beachtung der Großschreibung", async () => {
+    const { container, root } = await renderLauncher();
+    await completeReference(container);
+    const titleSelect = container.querySelectorAll<HTMLSelectElement>("select")[1];
+    await act(async () => change(titleSelect, "arztbrief"));
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click());
+    const search = [...container.querySelectorAll<HTMLInputElement>('input[type="search"]')]
+      .find((input) => input !== container.querySelector('input[type="search"]'))!;
+    await act(async () => change(search, "HANdL"));
+    expect([...container.querySelectorAll<HTMLInputElement>("[data-available-internal-block]")]
+      .map((input) => input.dataset.availableInternalBlock)).toEqual(["practice_block_plan"]);
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
   it("ändert die kopierte Anordnung für einen Lauf, ohne die Vorlage zu verändern", async () => {
     const originalLayout = practiceTemplate.blockLayout.map((placement) => ({ ...placement }));
     const { container, root } = await renderLauncher();
@@ -138,7 +224,7 @@ describe("InternalDocumentationLauncherForm", () => {
     const body = JSON.parse(mockFetch.mock.calls[0][1].body);
     expect(body).toEqual(expect.objectContaining({
       selectedBlockIds: ["practice_block_blutdruck"],
-      blockLayout: [{ blockId: "practice_block_blutdruck", section: 1, order: 0 }],
+      blockLayout: [{ blockId: "practice_block_blutdruck", section: 3, order: 0 }],
       outputFormat: "informell",
       documentTitleOption: "arztbrief",
     }));
@@ -197,7 +283,7 @@ describe("InternalDocumentationLauncherForm", () => {
     const titleSelect = container.querySelectorAll<HTMLSelectElement>("select")[1];
     await act(async () => change(titleSelect, "arztbrief"));
     await act(async () => container.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click());
-    expect(available()).toEqual(["practice_block_anamnese", "practice_block_blutdruck"]);
+    expect(available()).toEqual(["practice_block_anamnese", "practice_block_plan", "practice_block_blutdruck"]);
 
     const profileButton = [...container.querySelectorAll<HTMLButtonElement>('button[type="button"]')]
       .find((button) => button.textContent === "Steckbriefe")!;

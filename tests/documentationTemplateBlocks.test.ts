@@ -5,6 +5,7 @@ import {
   buildPracticeDocumentationBlockDefinition,
   clonePracticeDocumentationBlockDefinition,
   getPracticeDocumentationConfiguredOutputVariantIds,
+  getPracticeDocumentationOutputVariantStatuses,
   parsePracticeDocumentationBlockDefinition,
   removePracticeDocumentationAdditionalField,
   renamePracticeDocumentationAdditionalField,
@@ -21,6 +22,8 @@ import { resolveRepeatableFieldDocumentation } from "@/lib/questionnaire/formatA
 import { buildQuestionnairePdfBytes } from "@/lib/questionnaire/pdfRenderer";
 import { buildOptionsByQuestionId } from "@/lib/questionnaire/multiSelect";
 import { validateFrozenAnswers } from "@/lib/questionnaire/validateFrozenAnswers";
+import { moveInternalBlockPlacement } from "@/components/InternalDocumentationBlockOrganizer";
+import { mergeInternalBlockPlacements } from "@/lib/questionnaire/internalBlockLayout";
 
 describe("Aufzählung im Fließtext formatieren", () => {
   it.each([
@@ -1351,6 +1354,11 @@ describe("Dokumentationsbausteine der Praxisbibliothek", () => {
     expect(reopened.outputVariants?.patientenbrief?.optionTexts?.__primary?.requested).toEqual({ outputMode: "none" });
     expect(reopened.outputVariants?.krankenblatt?.optionTexts?.__primary?.requested).toBeUndefined();
     expect(getPracticeDocumentationConfiguredOutputVariantIds(reopened)).toEqual(["facharztbrief", "patientenbrief"]);
+    expect(getPracticeDocumentationOutputVariantStatuses(reopened)).toEqual({
+      facharztbrief: "configured",
+      patientenbrief: "disabled",
+      krankenblatt: "missing",
+    });
   });
 
   it("wertet einzelne Nichtausgabe nicht als vollständige Optionsabdeckung", () => {
@@ -2428,6 +2436,55 @@ describe("Dokumentationsbausteine der Praxisbibliothek", () => {
 
     expect(frozen[0]).toEqual(expect.objectContaining({ section: 3, order: 0 }));
     expect(frozen[0].questions.map(({ text }) => text)).toEqual(["Gewicht", "Zusatznotiz"]);
+  });
+
+  it("gibt kombinierte Vorlagen nach manueller Umsortierung in den deduplizierten Abschnitten aus", () => {
+    const first = buildPracticeDocumentationBlockDefinition({
+      title: "Erster Baustein",
+      blockType: "hint",
+      text: "Text A",
+      outputVariants: { patientenbrief: { documentationText: "Text A" } },
+    });
+    const second = buildPracticeDocumentationBlockDefinition({
+      title: "Zweiter Baustein",
+      blockType: "hint",
+      text: "Text B",
+      outputVariants: { patientenbrief: { documentationText: "Text B" } },
+    });
+    const added = buildPracticeDocumentationBlockDefinition({
+      title: "Ergänzter Baustein",
+      blockType: "hint",
+      text: "Text C",
+      outputVariants: { patientenbrief: { documentationText: "Text C" } },
+    });
+    const firstTemplateLayout = [
+      { blockId: first.block.id, section: 2 as const, order: 0 },
+      { blockId: second.block.id, section: 2 as const, order: 1 },
+    ];
+    const manuallyReordered = moveInternalBlockPlacement(firstTemplateLayout, second.block.id, first.block.id);
+    const combinedLayout = mergeInternalBlockPlacements(manuallyReordered, [
+      { blockId: first.block.id, section: 1, order: 0 },
+      { blockId: added.block.id, section: 3, order: 0 },
+    ]);
+    const frozenBlocks = resolvePracticeDocumentationBlocks(
+      [{ definition: first }, { definition: second }, { definition: added }],
+      combinedLayout,
+    );
+    const projection = buildPracticeOutputProjection({
+      frozenBlocks,
+      answers: {},
+      outputVariantId: "patientenbrief",
+    });
+    const sectionTexts = projection.semanticDocument.sections.map((section) =>
+      section.items.map(({ text }) => text),
+    );
+
+    expect(sectionTexts).toEqual([
+      [],
+      ["Zweiter Baustein", "Text B", "Erster Baustein", "Text A"],
+      ["Ergänzter Baustein", "Text C"],
+    ]);
+    expect(projection.compactText.match(/Text A/g)).toHaveLength(1);
   });
 
   it("normalisiert, speichert und friert Ausgabeformat, Einleitung und Freitext-Eingabehinweise ein", () => {

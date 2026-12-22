@@ -71,11 +71,14 @@ export type PracticeDocumentationBlockDefinition = {
   questions: QuestionDefinition[];
 };
 
+export type PracticeDocumentationOutputVariantStatus = "missing" | "configured" | "disabled";
+
 export type PracticeDocumentationBlockSummary = {
   id: string;
   title: string;
   blockType: PracticeDocumentationBlockType;
   allowedTemplateCategories?: PracticeDocumentationTemplateCategory[];
+  outputVariantStatuses?: Record<string, PracticeDocumentationOutputVariantStatus>;
 };
 
 function hasOutputVariantSegments(raw: unknown): boolean {
@@ -189,6 +192,17 @@ export function getPracticeDocumentationConfiguredOutputVariantIds(
   });
 }
 
+export function getPracticeDocumentationOutputVariantStatuses(
+  definition: PracticeDocumentationBlockDefinition,
+): Record<string, PracticeDocumentationOutputVariantStatus> {
+  const configuredIds = new Set(getPracticeDocumentationConfiguredOutputVariantIds(definition));
+  const textIds = new Set(getPracticeDocumentationOutputVariantIdsWithText(definition));
+  return Object.fromEntries(PRACTICE_DOCUMENTATION_OUTPUT_VARIANTS.map(({ id }) => [
+    id,
+    !configuredIds.has(id) ? "missing" : textIds.has(id) ? "configured" : "disabled",
+  ]));
+}
+
 export function toPracticeDocumentationBlockSummary(block: {
   id: string;
   title: string;
@@ -201,11 +215,15 @@ export function toPracticeDocumentationBlockSummary(block: {
   const definition = block.definition === undefined
     ? { allowedTemplateCategories: ["documentation"] as PracticeDocumentationTemplateCategory[] }
     : parsePracticeDocumentationBlockDefinition(block.definition);
+  const outputVariantStatuses = block.definition === undefined
+    ? Object.fromEntries(PRACTICE_DOCUMENTATION_OUTPUT_VARIANTS.map(({ id }) => [id, "missing" as const]))
+    : getPracticeDocumentationOutputVariantStatuses(parsePracticeDocumentationBlockDefinition(block.definition));
   return {
     id: block.id,
     title: block.title,
     blockType: block.block_type as PracticeDocumentationBlockType,
     allowedTemplateCategories: definition.allowedTemplateCategories,
+    outputVariantStatuses,
   };
 }
 
