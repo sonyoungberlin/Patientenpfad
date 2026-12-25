@@ -933,6 +933,7 @@ model Practice {
   planning_person_groups             PracticePlanningPersonGroup[]
   organization_group_areas           PracticeOrganizationGroupArea[]
   organization_template_groups       PracticeOrganizationTemplateGroup[]
+  organization_plans                 PracticeOrganizationPlan[]
 }
 
 model GoogleCalendarConnection {
@@ -1181,6 +1182,28 @@ model PracticeOrganizationTemplateGroup {
 
   @@id([practice_id, template_id, group_id])
   @@index([practice_id, group_id])
+}
+
+model PracticeOrganizationPlan {
+  id String @id @default(cuid())
+
+  practice_id String
+  practice    Practice @relation(fields: [practice_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  title                String
+  start_date           DateTime @db.Date
+  end_date             DateTime @db.Date
+  time_zone            String   @default("Europe/Berlin")
+  note                 String?
+  source_template_id   String?
+  source_template_title String?
+  snapshot             Json
+  version              Int      @default(1)
+  created_at           DateTime @default(now())
+  updated_at           DateTime @updatedAt
+
+  @@unique([id, practice_id])
+  @@index([practice_id, start_date, end_date])
 }
 
 /// Wiederverwendbarer praxisbezogener Baustein für die interne Dokumentation.

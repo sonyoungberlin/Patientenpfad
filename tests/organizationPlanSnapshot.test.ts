@@ -1,0 +1,90 @@
+import {
+  ORGANIZATION_PLAN_SNAPSHOT_VERSION,
+  isOrganizationPlanSnapshot,
+  parseOrganizationPlanDraft,
+  validDateKey,
+} from "@/lib/office/planning/organizationPlanSnapshot";
+
+const draft = {
+  snapshotVersion: ORGANIZATION_PLAN_SNAPSHOT_VERSION,
+  groups: [{
+    id: "group-draft-1",
+    sourceGroupId: null,
+    date: "2026-12-28",
+    name: "Vormittag",
+    sortOrder: 0,
+    startMinuteOfDay: 480,
+    endMinuteOfDay: 720,
+    areaIds: ["area-1"],
+    personIds: ["person-1"],
+    note: "",
+    content: [{ kind: "block", id: "block-1" }],
+    functions: [{ id: "fn-1", title: "Empfang", sortOrder: 0, assignedPersonId: null, suggestedPersonId: "person-1", note: "", content: [] }],
+  }],
+  ungroupedFunctions: [{ id: "fn-2", title: "Telefon", sortOrder: 1, assignedPersonId: "person-1", suggestedPersonId: null, note: "", content: [] }],
+};
+
+const snapshot = {
+  snapshotVersion: ORGANIZATION_PLAN_SNAPSHOT_VERSION,
+  workloadBaseline: {
+    baselineVersion: 1,
+    completeness: "complete",
+    capturedAt: "2026-12-25T10:00:00.000Z",
+    source: { provider: "GOOGLE_CALENDAR", id: "source-1" },
+    period: { startDate: "2026-12-28", endDate: "2026-12-28", timeZone: "Europe/Berlin" },
+    intervals: [{ personId: "person-1", personName: "Alex Team", startAt: "2026-12-28T07:00:00.000Z", endAt: "2026-12-28T12:00:00.000Z", timeZone: "Europe/Berlin" }],
+  },
+  groups: [{
+    id: "group-draft-1", sourceGroupId: null, date: "2026-12-28", name: "Vormittag", sortOrder: 0,
+    startMinuteOfDay: 480, endMinuteOfDay: 720, areaIds: ["area-1"], areaNames: ["Empfang"],
+    people: [{ id: "person-1", name: "Alex Team", initials: "AT", color: "#246b8e" }], note: "",
+    content: [{ kind: "block", id: "block-1", title: "Kurzinfo", description: null, version: null, notices: [] }],
+    functions: [{ id: "fn-1", title: "Empfang", sortOrder: 0, assignedPerson: null,
+      suggestedPerson: { id: "person-1", name: "Alex Team", initials: "AT", color: "#246b8e" }, note: "", content: [] }],
+  }],
+  ungroupedFunctions: [{ id: "fn-2", title: "Telefon", sortOrder: 1,
+    assignedPerson: { id: "person-1", name: "Alex Team", initials: "AT", color: "#246b8e" }, suggestedPerson: null, note: "", content: [] }],
+};
+
+describe("Organisationsplan-Snapshots", () => {
+  it("akzeptiert einen vollständigen editierbaren Entwurf mit unbesetzten Funktionen", () => {
+    expect(parseOrganizationPlanDraft(draft)).toMatchObject(draft);
+    expect(draft).not.toHaveProperty("workloadBaseline");
+  });
+
+  it("weist doppelte Kennungen, doppelte Inhalte und ungültige Datumswerte ab", () => {
+    const duplicateId = structuredClone(draft);
+    duplicateId.ungroupedFunctions[0].id = "fn-1";
+    const duplicateContent = structuredClone(draft);
+    duplicateContent.groups[0].content.push({ kind: "block", id: "block-1" });
+    const invalidDate = structuredClone(draft);
+    invalidDate.groups[0].date = "2026-02-30";
+
+    expect(parseOrganizationPlanDraft(duplicateId)).toBeNull();
+    expect(parseOrganizationPlanDraft(duplicateContent)).toBeNull();
+    expect(parseOrganizationPlanDraft(invalidDate)).toBeNull();
+    expect(validDateKey("2024-02-29")).toBe(true);
+    expect(validDateKey("2025-02-29")).toBe(false);
+  });
+
+  it("prüft gespeicherte Snapshots rekursiv und begrenzt ihre Größe", () => {
+    expect(isOrganizationPlanSnapshot(snapshot)).toBe(true);
+    const malformed = structuredClone(snapshot);
+    malformed.groups[0].people[0].color = "red";
+    const oversized = { snapshotVersion: ORGANIZATION_PLAN_SNAPSHOT_VERSION, workloadBaseline: null, groups: [], ungroupedFunctions: [], padding: "x".repeat(800_000) };
+    expect(isOrganizationPlanSnapshot(malformed)).toBe(false);
+    expect(isOrganizationPlanSnapshot(oversized)).toBe(false);
+  });
+
+  it("lehnt nicht vergleichbare oder beschädigte Baseline-Intervalle ab", () => {
+    const unknownSource = structuredClone(snapshot);
+    unknownSource.workloadBaseline!.source.provider = "unknown";
+    const invalidInterval = structuredClone(snapshot);
+    invalidInterval.workloadBaseline!.intervals[0].endAt = invalidInterval.workloadBaseline!.intervals[0].startAt;
+    const incomplete = structuredClone(snapshot);
+    incomplete.workloadBaseline!.completeness = "incomplete";
+    expect(isOrganizationPlanSnapshot(unknownSource)).toBe(false);
+    expect(isOrganizationPlanSnapshot(invalidInterval)).toBe(false);
+    expect(isOrganizationPlanSnapshot(incomplete)).toBe(false);
+  });
+});

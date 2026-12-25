@@ -1,0 +1,260 @@
+import type { OrganizationContentRef } from "@/lib/practiceOrganization/validation";
+
+export const ORGANIZATION_PLAN_SNAPSHOT_VERSION = 2 as const;
+export type OrganizationPlanBaselineAction = "preserve" | "capture" | "clear";
+
+export type OrganizationPlanWorkloadBaseline = {
+  baselineVersion: 1;
+  completeness: "complete";
+  capturedAt: string;
+  source: { provider: "GOOGLE_CALENDAR"; id: string };
+  period: { startDate: string; endDate: string; timeZone: string };
+  intervals: { personId: string; personName: string; startAt: string; endAt: string; timeZone: string }[];
+};
+
+export type OrganizationPlanContentSnapshot = OrganizationContentRef & {
+  title: string;
+  description: string | null;
+  version: number | null;
+  notices: string[];
+  standards?: { title: string; decision?: string; criteria: string[]; implementation: string }[];
+  steps?: { id: string; processId: string; title: string; version: number; standards: { title: string; decision?: string; criteria: string[]; implementation: string }[] }[];
+};
+
+export type OrganizationPlanFunction = {
+  id: string;
+  title: string;
+  sortOrder: number;
+  assignedPerson: OrganizationPlanPersonSnapshot | null;
+  suggestedPerson: OrganizationPlanPersonSnapshot | null;
+  note: string;
+  content: OrganizationPlanContentSnapshot[];
+};
+
+export type OrganizationPlanPersonSnapshot = {
+  id: string;
+  name: string;
+  initials: string;
+  color: string;
+};
+
+export type OrganizationPlanGroupSnapshot = {
+  id: string;
+  sourceGroupId: string | null;
+  date: string;
+  name: string;
+  sortOrder: number;
+  startMinuteOfDay: number | null;
+  endMinuteOfDay: number | null;
+  areaIds: string[];
+  areaNames: string[];
+  people: OrganizationPlanPersonSnapshot[];
+  note: string;
+  content: OrganizationPlanContentSnapshot[];
+  functions: OrganizationPlanFunction[];
+};
+
+export type OrganizationPlanSnapshot = {
+  snapshotVersion: typeof ORGANIZATION_PLAN_SNAPSHOT_VERSION;
+  workloadBaseline: OrganizationPlanWorkloadBaseline | null;
+  groups: OrganizationPlanGroupSnapshot[];
+  ungroupedFunctions: OrganizationPlanFunction[];
+};
+
+export type OrganizationPlanDraftFunction = Omit<OrganizationPlanFunction, "content"> & { content: OrganizationContentRef[] };
+export type OrganizationPlanDraftFunctionInput = Omit<OrganizationPlanDraftFunction, "assignedPerson" | "suggestedPerson"> & {
+  assignedPersonId: string | null;
+  suggestedPersonId: string | null;
+};
+export type OrganizationPlanDraftGroup = Omit<OrganizationPlanGroupSnapshot, "areaNames" | "people" | "content" | "functions"> & {
+  areaIds: string[];
+  personIds: string[];
+  content: OrganizationContentRef[];
+  functions: OrganizationPlanDraftFunctionInput[];
+};
+export type OrganizationPlanDraft = {
+  snapshotVersion: typeof ORGANIZATION_PLAN_SNAPSHOT_VERSION;
+  groups: OrganizationPlanDraftGroup[];
+  ungroupedFunctions: OrganizationPlanDraftFunctionInput[];
+};
+
+export function parseOrganizationPlanDraft(value: unknown): OrganizationPlanDraft | null {
+  if (!withinSizeLimit(value) || !isRecord(value) || value.snapshotVersion !== ORGANIZATION_PLAN_SNAPSHOT_VERSION ||
+    !Array.isArray(value.groups) || value.groups.length > 100 ||
+    !Array.isArray(value.ungroupedFunctions) || value.ungroupedFunctions.length > 200) return null;
+  const ids = new Set<string>();
+  const groups: OrganizationPlanDraftGroup[] = [];
+  for (const raw of value.groups) {
+    if (!isRecord(raw) || !validId(raw.id) || ids.has(raw.id) || !validDateKey(raw.date) ||
+      !validNullableId(raw.sourceGroupId) || !validText(raw.name, 100, false) || !validOrder(raw.sortOrder) ||
+      !validMinute(raw.startMinuteOfDay) || !validMinute(raw.endMinuteOfDay) ||
+      ((raw.startMinuteOfDay === null) !== (raw.endMinuteOfDay === null)) ||
+      (raw.startMinuteOfDay !== null && raw.startMinuteOfDay === raw.endMinuteOfDay) ||
+      !validIdList(raw.areaIds, 100) || !validIdList(raw.personIds, 100) ||
+      !validContentRefs(raw.content) || !validText(raw.note, 1000, true) || !Array.isArray(raw.functions) || raw.functions.length > 100) return null;
+    ids.add(raw.id);
+    const functions = parseFunctions(raw.functions, ids);
+    if (!functions) return null;
+    groups.push({
+      id: raw.id, sourceGroupId: raw.sourceGroupId, date: raw.date, name: raw.name.trim(),
+      sortOrder: raw.sortOrder, startMinuteOfDay: raw.startMinuteOfDay, endMinuteOfDay: raw.endMinuteOfDay,
+      areaIds: raw.areaIds, personIds: raw.personIds, note: raw.note.trim(), content: raw.content, functions,
+    });
+  }
+  const ungroupedFunctions = parseFunctions(value.ungroupedFunctions, ids);
+  return ungroupedFunctions ? { snapshotVersion: ORGANIZATION_PLAN_SNAPSHOT_VERSION, groups, ungroupedFunctions } : null;
+}
+
+export function isOrganizationPlanSnapshot(value: unknown): value is OrganizationPlanSnapshot {
+  if (!withinSizeLimit(value) || !isRecord(value) || value.snapshotVersion !== ORGANIZATION_PLAN_SNAPSHOT_VERSION ||
+    !(value.workloadBaseline === null || isWorkloadBaseline(value.workloadBaseline)) ||
+    !Array.isArray(value.groups) || value.groups.length > 100 || !Array.isArray(value.ungroupedFunctions) ||
+    value.ungroupedFunctions.length > 200) return false;
+  const ids = new Set<string>();
+  for (const group of value.groups) {
+    if (!isRecord(group) || !validId(group.id) || ids.has(group.id) || !validNullableId(group.sourceGroupId) ||
+      !validDateKey(group.date) || !validText(group.name, 100, false) || !validOrder(group.sortOrder) ||
+      !validMinute(group.startMinuteOfDay) || !validMinute(group.endMinuteOfDay) ||
+      ((group.startMinuteOfDay === null) !== (group.endMinuteOfDay === null)) ||
+      (group.startMinuteOfDay !== null && group.startMinuteOfDay === group.endMinuteOfDay) ||
+      !validIdList(group.areaIds, 100) || !validStringList(group.areaNames, 100) || group.areaIds.length !== group.areaNames.length ||
+      !Array.isArray(group.people) || group.people.length > 100 || !group.people.every(isPersonSnapshot) ||
+      !validText(group.note, 1000, true) || !validContentSnapshots(group.content) ||
+      !Array.isArray(group.functions) || group.functions.length > 100) return false;
+    ids.add(group.id);
+    if (!group.functions.every((fn) => isFunctionSnapshot(fn, ids))) return false;
+  }
+  return value.ungroupedFunctions.every((fn) => isFunctionSnapshot(fn, ids));
+}
+
+function isFunctionSnapshot(value: unknown, ids: Set<string>): value is OrganizationPlanFunction {
+  if (!isRecord(value) || !validId(value.id) || ids.has(value.id) || !validText(value.title, 100, false) ||
+    !validOrder(value.sortOrder) || !(value.assignedPerson === null || isPersonSnapshot(value.assignedPerson)) ||
+    !(value.suggestedPerson === null || isPersonSnapshot(value.suggestedPerson)) || !validText(value.note, 1000, true) ||
+    !validContentSnapshots(value.content)) return false;
+  ids.add(value.id);
+  return true;
+}
+
+function isPersonSnapshot(value: unknown): value is OrganizationPlanPersonSnapshot {
+  return isRecord(value) && validId(value.id) && validText(value.name, 80, false) &&
+    validText(value.initials, 8, true) && typeof value.color === "string" && /^#[0-9a-fA-F]{6}$/.test(value.color);
+}
+
+function validContentSnapshots(value: unknown): value is OrganizationPlanContentSnapshot[] {
+  return Array.isArray(value) && value.length <= 100 && value.every((item) => isRecord(item) &&
+    (item.kind === "process" || item.kind === "chain" || item.kind === "block") && validId(item.id) &&
+    validText(item.title, 200, false) && (item.description === null || validText(item.description, 2000, true)) &&
+    (item.version === null || validOrder(item.version)) && validStringList(item.notices, 20) &&
+    (item.standards === undefined || validStandards(item.standards)) && (item.steps === undefined || validSteps(item.steps)));
+}
+
+function validStandards(value: unknown): boolean {
+  return Array.isArray(value) && value.length <= 100 && value.every((item) => isRecord(item) &&
+    validText(item.title, 200, false) && (item.decision === undefined || validText(item.decision, 200, true)) &&
+    validStringList(item.criteria, 100) && validText(item.implementation, 4000, true));
+}
+
+function validSteps(value: unknown): boolean {
+  return Array.isArray(value) && value.length <= 100 && value.every((step) => isRecord(step) && validId(step.id) &&
+    validId(step.processId) && validText(step.title, 200, false) && validOrder(step.version) && validStandards(step.standards));
+}
+
+function isWorkloadBaseline(value: unknown): value is OrganizationPlanWorkloadBaseline {
+  if (!isRecord(value) || value.baselineVersion !== 1 || value.completeness !== "complete" ||
+    !isCanonicalInstant(value.capturedAt) || !isRecord(value.source) || value.source.provider !== "GOOGLE_CALENDAR" ||
+    !validId(value.source.id) || !isRecord(value.period) || !validDateKey(value.period.startDate) ||
+    !validDateKey(value.period.endDate) || value.period.endDate < value.period.startDate ||
+    !validTimeZone(value.period.timeZone) || !Array.isArray(value.intervals) || value.intervals.length > 2000) return false;
+  const days = (Date.parse(`${value.period.endDate}T00:00:00Z`) - Date.parse(`${value.period.startDate}T00:00:00Z`)) / 86_400_000;
+  return days <= 6 && value.intervals.every((interval) => isRecord(interval) && validId(interval.personId) &&
+    validText(interval.personName, 80, false) && isCanonicalInstant(interval.startAt) && isCanonicalInstant(interval.endAt) &&
+    interval.endAt > interval.startAt && validTimeZone(interval.timeZone));
+}
+
+function isCanonicalInstant(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString() === value;
+}
+
+function validTimeZone(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > 100) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function parseFunctions(value: unknown[], ids: Set<string>): OrganizationPlanDraftFunctionInput[] | null {
+  const functions: OrganizationPlanDraftFunctionInput[] = [];
+  for (const raw of value) {
+    if (!isRecord(raw) || !validId(raw.id) || ids.has(raw.id) || !validText(raw.title, 100, false) ||
+      !validOrder(raw.sortOrder) || !validNullableId(raw.assignedPersonId) || !validNullableId(raw.suggestedPersonId) ||
+      !validText(raw.note, 1000, true) || !validContentRefs(raw.content)) return null;
+    ids.add(raw.id);
+    functions.push({ ...raw, title: raw.title.trim(), note: raw.note.trim() } as OrganizationPlanDraftFunctionInput);
+  }
+  return functions;
+}
+
+function validContentRefs(value: unknown): value is OrganizationContentRef[] {
+  if (!Array.isArray(value) || value.length > 100) return false;
+  const keys = new Set<string>();
+  for (const item of value) {
+    if (!isRecord(item) || (item.kind !== "process" && item.kind !== "chain" && item.kind !== "block") || !validId(item.id)) return false;
+    const key = `${item.kind}:${item.id}`;
+    if (keys.has(key)) return false;
+    keys.add(key);
+  }
+  return true;
+}
+
+function validIdList(value: unknown, maximum: number): value is string[] {
+  return Array.isArray(value) && value.length <= maximum && value.every(validId) && new Set(value).size === value.length;
+}
+
+function validStringList(value: unknown, maximum: number): value is string[] {
+  return Array.isArray(value) && value.length <= maximum && value.every((item) => typeof item === "string" && item.length <= 4000);
+}
+
+function validId(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0 && value.length <= 191;
+}
+
+function validNullableId(value: unknown): value is string | null {
+  return value === null || validId(value);
+}
+
+function validText(value: unknown, maximum: number, empty: boolean): value is string {
+  return typeof value === "string" && value.length <= maximum && (empty || value.trim().length > 0);
+}
+
+function validOrder(value: unknown): value is number {
+  return Number.isInteger(value) && typeof value === "number" && value >= 0 && value <= 100_000;
+}
+
+function validMinute(value: unknown): value is number | null {
+  return value === null || (Number.isInteger(value) && typeof value === "number" && value >= 0 && value < 1440);
+}
+
+export function validDateKey(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function withinSizeLimit(value: unknown): boolean {
+  try {
+    const serialized = JSON.stringify(value);
+    return typeof serialized === "string" && serialized.length <= 750_000;
+  } catch {
+    return false;
+  }
+}

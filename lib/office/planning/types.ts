@@ -33,6 +33,7 @@ export type PlanningDataStatus =
 export type PlanningDataResult = {
   status: PlanningDataStatus;
   provider: "GOOGLE_CALENDAR" | null;
+  sourceId?: string | null;
   people: PlanningPerson[];
   shifts: PlanningShift[];
   error?: string;

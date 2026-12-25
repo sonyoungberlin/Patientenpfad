@@ -16,6 +16,7 @@ import {
   layoutShiftLanes,
 } from "@/lib/office/planning/schedule";
 import type { PlanningDataResult, PlanningPerson, PlanningShift } from "@/lib/office/planning/types";
+import OrganizationPlansPanel from "@/components/office/OrganizationPlansPanel";
 
 type PlanningClientProps = {
   initialDate: string;
@@ -374,10 +375,7 @@ export default function PlanningClient({ initialDate, initialData }: PlanningCli
       </nav>
 
       {view === "plans" ? (
-        <section className="planning-placeholder">
-          <h2>Organisationspläne</h2>
-          <p>Dieser Bereich wird in einer späteren Phase ergänzt.</p>
-        </section>
+        <OrganizationPlansPanel />
       ) : (
         <section className="planning-schedule" aria-labelledby="planning-date-heading">
           <div className="planning-toolbar">

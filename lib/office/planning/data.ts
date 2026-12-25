@@ -13,6 +13,7 @@ export async function getPlanningDataForRange(
   endDate: string,
 ): Promise<PlanningDataResult> {
   let selectedProvider: PlanningDataResult["provider"] = null;
+  let selectedSourceId: string | null = null;
   let people: PlanningPerson[] = [];
   try {
     const source = await prisma.practicePlanningSource.findFirst({
@@ -26,11 +27,13 @@ export async function getPlanningDataForRange(
       return {
         status: "demo",
         provider: null,
+        sourceId: null,
         people: SAMPLE_PEOPLE,
         shifts: getSyntheticShiftsForRange(startDate, endDate),
       };
     }
     selectedProvider = source.provider;
+    selectedSourceId = source.id;
 
     const peopleRows = await prisma.practicePlanningPerson.findMany({
       where: { practice_id: practiceId },
@@ -39,15 +42,15 @@ export async function getPlanningDataForRange(
     });
     people = peopleRows.map((person) => ({ ...person, accountId: null }));
     if (source.connection_status === PlanningSourceConnectionStatus.REAUTH_REQUIRED) {
-      return unavailable("authorization_error", source.provider, people, "Die Autorisierung der Schichtplanquelle muss erneuert werden.");
+      return unavailable("authorization_error", source.provider, people, "Die Autorisierung der Schichtplanquelle muss erneuert werden.", source.id);
     }
     if (source.connection_status !== PlanningSourceConnectionStatus.CONNECTED) {
-      return unavailable("not_configured", source.provider, people, "Die Schichtplanquelle ist nicht verbunden.");
+      return unavailable("not_configured", source.provider, people, "Die Schichtplanquelle ist nicht verbunden.", source.id);
     }
 
     const provider = getPlanningProvider(source.provider);
     if (!provider) {
-      return unavailable("not_configured", source.provider, people, "Diese Schichtplanquelle ist in dieser Anwendung nicht verfügbar.");
+      return unavailable("not_configured", source.provider, people, "Diese Schichtplanquelle ist in dieser Anwendung nicht verfügbar.", source.id);
     }
     const resources = await prisma.practicePlanningResourceMapping.findMany({
       where: { practice_id: practiceId, source_id: source.id },
@@ -71,6 +74,7 @@ export async function getPlanningDataForRange(
     return {
       status: shifts.length === 0 ? "empty" : "complete",
       provider: source.provider,
+      sourceId: source.id,
       people,
       shifts: shifts.map(toPlanningViewShift),
     };
@@ -83,9 +87,9 @@ export async function getPlanningDataForRange(
           : error.kind === "incomplete"
             ? "incomplete"
             : "error";
-      return unavailable(status, selectedProvider, people, error.message);
+      return unavailable(status, selectedProvider, people, error.message, selectedSourceId);
     }
-    return unavailable("error", selectedProvider, people, "Schichtplandaten konnten nicht geladen werden.");
+    return unavailable("error", selectedProvider, people, "Schichtplandaten konnten nicht geladen werden.", selectedSourceId);
   }
 }
 
@@ -115,6 +119,7 @@ function unavailable(
   provider: PlanningDataResult["provider"],
   people: PlanningPerson[],
   error: string,
+  sourceId: string | null = null,
 ): PlanningDataResult {
-  return { status, provider, people, shifts: [], error };
+  return { status, provider, sourceId, people, shifts: [], error };
 }

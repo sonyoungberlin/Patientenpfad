@@ -1,0 +1,111 @@
+const mockState = { role: "OWNER" as string };
+const mockAccount = { id: "account-1", current_practice: { id: "practice-1" } };
+const mockPlanFindMany = jest.fn();
+const mockPlanDeleteMany = jest.fn();
+const mockPlanCreate = jest.fn();
+const mockCaptureBaseline = jest.fn();
+const mockPeopleFindMany = jest.fn();
+const mockAreasFindMany = jest.fn();
+const mockGroupsFindMany = jest.fn();
+const mockTemplatesFindMany = jest.fn();
+const mockBlocksFindMany = jest.fn();
+const mockReadLibrary = jest.fn();
+
+jest.mock("@/lib/prisma", () => ({ prisma: {
+  practiceOrganizationPlan: { findMany: mockPlanFindMany, deleteMany: mockPlanDeleteMany, create: mockPlanCreate },
+  practicePlanningPerson: { findMany: mockPeopleFindMany },
+  practicePlanningArea: { findMany: mockAreasFindMany },
+  practiceOrganizationGroup: { findMany: mockGroupsFindMany },
+  practiceOrganizationTemplate: { findMany: mockTemplatesFindMany },
+  practiceOrganizationBlock: { findMany: mockBlocksFindMany },
+} }));
+jest.mock("@/lib/office/planning/organizationPlanBaseline", () => ({ captureOrganizationPlanWorkloadBaseline: mockCaptureBaseline }));
+jest.mock("@/lib/practiceOrganization/library", () => ({ readOrganizationLibrary: mockReadLibrary }));
+jest.mock("@/lib/office/planning/organizationPlanAccess", () => ({
+  requireOrganizationPlanAccess: jest.fn(async () => ({ account: mockAccount, error: null })),
+}));
+jest.mock("@/lib/authz", () => ({ getCurrentPracticeRole: jest.fn(() => mockState.role) }));
+
+import { NextRequest } from "next/server";
+import { GET as listPlans, POST as createPlan } from "@/app/api/office/organization-plans/route";
+import { DELETE as deletePlan } from "@/app/api/office/organization-plans/[id]/route";
+
+function request(url: string, method = "GET", body?: unknown) {
+  return new NextRequest(url, {
+    method,
+    ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+  });
+}
+
+describe("Organisationsplan-Routen", () => {
+  beforeEach(() => {
+    mockState.role = "OWNER";
+    mockPlanFindMany.mockReset().mockResolvedValue([]);
+    mockPlanDeleteMany.mockReset().mockResolvedValue({ count: 1 });
+    mockPlanCreate.mockReset().mockImplementation(({ data }) => Promise.resolve({ id: "plan-new", ...data, version: 1, created_at: new Date(), updated_at: new Date() }));
+    mockCaptureBaseline.mockReset().mockResolvedValue({ baseline: null, warning: "Abruf nicht bestätigt." });
+    mockPeopleFindMany.mockReset().mockResolvedValue([]);
+    mockAreasFindMany.mockReset().mockResolvedValue([]);
+    mockGroupsFindMany.mockReset().mockResolvedValue([]);
+    mockTemplatesFindMany.mockReset().mockResolvedValue([]);
+    mockBlocksFindMany.mockReset().mockResolvedValue([]);
+    mockReadLibrary.mockReset().mockResolvedValue([]);
+  });
+
+  it("begrenzt Planlisten immer auf die Praxis aus der Session", async () => {
+    const response = await listPlans(request("https://patientenpfad.teamwork.contact/api/office/organization-plans?from=2026-12-01&until=2026-12-31"));
+    expect(response.status).toBe(200);
+    expect(mockPlanFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ practice_id: "practice-1" }),
+    }));
+  });
+
+  it("beschränkt das Löschen auf OWNER", async () => {
+    mockState.role = "USER";
+    const args = { params: Promise.resolve({ id: "plan-1" }) };
+    const denied = await deletePlan(request("https://patientenpfad.teamwork.contact/api/office/organization-plans/plan-1", "DELETE"), args);
+    expect(denied.status).toBe(403);
+    expect(mockPlanDeleteMany).not.toHaveBeenCalled();
+
+    mockState.role = "OWNER";
+    const allowed = await deletePlan(request("https://patientenpfad.teamwork.contact/api/office/organization-plans/plan-1", "DELETE"), args);
+    expect(allowed.status).toBe(200);
+    expect(mockPlanDeleteMany).toHaveBeenCalledWith({ where: { id: "plan-1", practice_id: "practice-1" } });
+  });
+
+  it("speichert manuelle Pläne auch ohne Baseline", async () => {
+    const response = await createPlan(request("https://patientenpfad.teamwork.contact/api/office/organization-plans", "POST", {
+      title: "Manueller Plan", startDate: "2026-12-28", endDate: "2026-12-28", note: "", sourceTemplateId: null,
+      workloadBaselineAction: "preserve", snapshot: { snapshotVersion: 2, groups: [], ungroupedFunctions: [] },
+    }));
+    expect(response.status).toBe(201);
+    expect(mockPlanCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ practice_id: "practice-1", snapshot: expect.objectContaining({ workloadBaseline: null }) }) }));
+    expect(mockCaptureBaseline).not.toHaveBeenCalled();
+  });
+
+  it("speichert den Plan trotz fehlgeschlagener ausdrücklicher Baseline-Erhebung", async () => {
+    const response = await createPlan(request("https://patientenpfad.teamwork.contact/api/office/organization-plans", "POST", {
+      title: "Manueller Plan", startDate: "2026-12-28", endDate: "2026-12-28", note: "", sourceTemplateId: null,
+      workloadBaselineAction: "capture", snapshot: { snapshotVersion: 2, groups: [], ungroupedFunctions: [] },
+    }));
+    const result = await response.json();
+    expect(response.status).toBe(201);
+    expect(result.plan.snapshot.workloadBaseline).toBeNull();
+    expect(result.baselineWarning).toContain("Abruf nicht bestätigt");
+    expect(mockCaptureBaseline).toHaveBeenCalledWith("practice-1", "2026-12-28", "2026-12-28");
+  });
+
+  it("lässt Vorlagen mit einzelnen archivierten Inhalten offen und kennzeichnet die manuelle Bereinigung", async () => {
+    mockGroupsFindMany.mockResolvedValue([{ id: "group-1", name: "Team", archived_at: null, content_refs: [], area_memberships: [], person_memberships: [] }]);
+    mockTemplatesFindMany.mockResolvedValue([{ id: "template-1", title: "Tagesstart", description: null, structure: {
+      version: 1, groups: [{ groupId: "group-1", sortOrder: 0, sharedBlockIds: ["archived-block"], functions: [] }], ungroupedFunctions: [],
+    } }]);
+    mockReadLibrary.mockResolvedValue([{ kind: "block", id: "archived-block", title: "Archivierter Hinweis", description: null,
+      selectable: false, availableForPlan: false, notices: ["Archiviert"] }]);
+    const response = await listPlans(request("https://patientenpfad.teamwork.contact/api/office/organization-plans?catalog=1"));
+    const result = await response.json();
+    expect(response.status).toBe(200);
+    expect(result.templates[0].selectable).toBe(true);
+    expect(result.templates[0].notices.join(" ")).toContain("manuell entfernen");
+  });
+});

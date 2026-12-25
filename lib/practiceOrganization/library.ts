@@ -15,6 +15,7 @@ export type OrganizationLibraryItem = OrganizationContentRef & {
   description: string | null;
   version?: number;
   selectable: boolean;
+  availableForPlan: boolean;
   notices: string[];
   standards?: Standard[];
   steps?: { id: string; processId: string; title: string; version: number; standards: Standard[] }[];
@@ -63,7 +64,7 @@ export async function readOrganizationLibrary(practiceId: string, refs: Organiza
   const requestedProcesses = new Set(processIds);
   const items: OrganizationLibraryItem[] = blocks.map((block) => ({
     kind: "block", id: block.id, title: block.title, description: block.description,
-    selectable: !block.archived_at, notices: block.archived_at ? ["Archiviert"] : [],
+    selectable: !block.archived_at, availableForPlan: !block.archived_at, notices: block.archived_at ? ["Archiviert"] : [],
   }));
 
   for (const entry of entries) {
@@ -75,7 +76,7 @@ export async function readOrganizationLibrary(practiceId: string, refs: Organiza
       ...(!entry.is_current_version ? ["Durch neuere Fassung ersetzt"] : []),
     ];
     items.push({ kind: "process", id: entry.id, title: entry.title, description: entry.description,
-      version: entry.version, selectable: notices.length === 0, notices, standards: projectStandards(snapshot) });
+      version: entry.version, selectable: notices.length === 0, availableForPlan: entry.is_catalog_active, notices, standards: projectStandards(snapshot) });
   }
 
   for (const chain of chains) {
@@ -96,9 +97,10 @@ export async function readOrganizationLibrary(practiceId: string, refs: Organiza
       ...(inactiveSteps ? ["Enthält deaktivierte Prozessfassungen"] : []),
     ];
     const selectable = chain.status === "READY" && notices.length === 0;
+    const availableForPlan = chain.status === "READY" && Boolean(complete) && !inactiveSteps;
     if (steps.some((step) => !entryById.get(step.processId)?.is_current_version)) notices.push("Enthält ältere Prozessfassungen");
     items.push({ kind: "chain", id: chain.id, title: chain.name, description: null,
-      version: chain.version, selectable, notices, steps: complete ? steps : undefined });
+      version: chain.version, selectable, availableForPlan, notices, steps: complete ? steps : undefined });
   }
 
   return items.sort((left, right) => left.title.localeCompare(right.title, "de"));

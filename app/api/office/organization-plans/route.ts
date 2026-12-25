@@ -1,0 +1,177 @@
+import { Prisma, PracticeRole } from "@prisma/client";
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { getCurrentPracticeRole } from "@/lib/authz";
+import { PLANNING_TIME_ZONE } from "@/lib/office/planning/dates";
+import { requireOrganizationPlanAccess } from "@/lib/office/planning/organizationPlanAccess";
+import { parseBaselineAction, parseNote, parseRange, parseTitle, readTemplate } from "@/lib/office/planning/organizationPlanApi";
+import { captureOrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanBaseline";
+import { buildOrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanBuilder";
+import { isOrganizationPlanSnapshot, parseOrganizationPlanDraft, validDateKey, type OrganizationPlanDraft } from "@/lib/office/planning/organizationPlanSnapshot";
+import { readOrganizationLibrary } from "@/lib/practiceOrganization/library";
+import { contentKey, parseContentRefs, resolveGroupContent, validateTemplateStructure, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
+
+export async function GET(request: NextRequest) {
+  const auth = await requireOrganizationPlanAccess(request);
+  if (auth.error) return auth.error;
+  const practiceId = auth.account.current_practice!.id;
+  try {
+    if (request.nextUrl.searchParams.get("catalog") === "1") {
+      const [people, areas, groups, templates, blocks] = await Promise.all([
+        prisma.practicePlanningPerson.findMany({ where: { practice_id: practiceId }, orderBy: [{ position: "asc" }, { name: "asc" }], select: { id: true, name: true, initials: true, color: true } }),
+        prisma.practicePlanningArea.findMany({ where: { practice_id: practiceId, archived_at: null }, orderBy: [{ sort_order: "asc" }, { name: "asc" }], select: { id: true, name: true, sort_order: true } }),
+        prisma.practiceOrganizationGroup.findMany({ where: { practice_id: practiceId }, orderBy: [{ sort_order: "asc" }, { name: "asc" }], include: { area_memberships: true, person_memberships: true } }),
+        prisma.practiceOrganizationTemplate.findMany({ where: { practice_id: practiceId, archived_at: null }, orderBy: [{ sort_order: "asc" }, { title: "asc" }] }),
+        prisma.practiceOrganizationBlock.findMany({ where: { practice_id: practiceId, archived_at: null }, orderBy: [{ sort_order: "asc" }, { title: "asc" }], select: { id: true, title: true, description: true } }),
+      ]);
+      const structures = templates.map((template) => ({ template, structure: validateTemplateStructure(template.structure) }));
+      const refs = [
+        ...groups.flatMap((group) => parseContentRefs(group.content_refs) ?? []),
+        ...structures.flatMap(({ structure }) => structure?.groups.flatMap((group) => [
+          ...(group.additionalContent ?? []), ...(group.omittedContent ?? []),
+          ...group.sharedBlockIds.map((id) => ({ kind: "block" as const, id })),
+          ...group.functions.flatMap((fn) => fn.blockIds.map((id) => ({ kind: "block" as const, id }))),
+        ]) ?? []),
+        ...structures.flatMap(({ structure }) => structure?.ungroupedFunctions.flatMap((fn) => fn.blockIds.map((id) => ({ kind: "block" as const, id }))) ?? []),
+      ];
+      const library = await readOrganizationLibrary(practiceId, refs, true);
+      const groupById = new Map(groups.map((group) => [group.id, group]));
+      const libraryByKey = new Map(library.map((item) => [contentKey(item), item]));
+      const templateOptions = structures.flatMap(({ template, structure }) => {
+        if (!structure) return [];
+        const notices = new Set<string>();
+        let missingGroup = false;
+        const selectedRefs: OrganizationContentRef[] = [];
+        for (const placement of structure.groups) {
+          const group = groupById.get(placement.groupId);
+          if (!group) {
+            missingGroup = true;
+            notices.add("Eine zugeordnete Gruppe wurde entfernt und kann nicht übernommen werden.");
+          } else {
+            if (group.archived_at) notices.add(`Gruppe „${group.name}“ ist archiviert; vor dem Speichern als freie Gruppe übernehmen oder entfernen.`);
+            selectedRefs.push(...resolveGroupContent(parseContentRefs(group.content_refs) ?? [], placement));
+          }
+          selectedRefs.push(...placement.functions.flatMap((fn) => fn.blockIds.map((id) => ({ kind: "block" as const, id }))));
+        }
+        selectedRefs.push(...structure.ungroupedFunctions.flatMap((fn) => fn.blockIds.map((id) => ({ kind: "block" as const, id }))));
+        for (const ref of selectedRefs) {
+          const item = libraryByKey.get(contentKey(ref));
+          if (!item) notices.add(`Inhalt „${ref.id}“ ist nicht mehr auflösbar; vor dem Speichern manuell entfernen.`);
+          else {
+            if (item.notices.length) notices.add(`${item.title}: ${item.notices.join("; ")}.`);
+            if (!item.availableForPlan) notices.add(`${item.title} ist archiviert oder deaktiviert; vor dem Speichern manuell entfernen.`);
+          }
+        }
+        return [{ id: template.id, title: template.title, description: template.description, structure, selectable: !missingGroup, notices: [...notices] }];
+      });
+      return NextResponse.json({
+        ok: true,
+        timeZone: PLANNING_TIME_ZONE,
+        canDelete: getCurrentPracticeRole(auth.account) === PracticeRole.OWNER,
+        people,
+        areas,
+        groups: groups.map((group) => ({ ...group, areaIds: group.area_memberships.map((item) => item.area_id), personIds: group.person_memberships.map((item) => item.person_id), area_memberships: undefined, person_memberships: undefined, content_refs: parseContentRefs(group.content_refs) ?? [] })),
+        templates: templateOptions,
+        unavailableTemplateCount: templates.length - templateOptions.filter((template) => template.selectable).length,
+        blocks,
+        library,
+      });
+    }
+
+    const from = request.nextUrl.searchParams.get("from");
+    const until = request.nextUrl.searchParams.get("until");
+    if ((from && !validDateKey(from)) || (until && !validDateKey(until)) || (from && until && until < from)) return invalidInput();
+    const plans = await prisma.practiceOrganizationPlan.findMany({
+      where: {
+        practice_id: practiceId,
+        ...(from ? { end_date: { gte: new Date(`${from}T00:00:00.000Z`) } } : {}),
+        ...(until ? { start_date: { lte: new Date(`${until}T00:00:00.000Z`) } } : {}),
+      },
+      orderBy: [{ start_date: "desc" }, { updated_at: "desc" }],
+      take: 100,
+    });
+    if (plans.some((plan) => !isOrganizationPlanSnapshot(plan.snapshot))) {
+      return NextResponse.json({ ok: false, error: "Ein gespeicherter Plan ist nicht lesbar. Bitte den Support kontaktieren." }, { status: 500 });
+    }
+    return NextResponse.json({ ok: true, plans });
+  } catch {
+    return unavailable();
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const auth = await requireOrganizationPlanAccess(request);
+  if (auth.error) return auth.error;
+  const practiceId = auth.account.current_practice!.id;
+  const body: unknown = await request.json().catch(() => null);
+  if (!isRecord(body)) return invalidInput();
+
+  try {
+    if (typeof body.copyFromId === "string") {
+      const source = await prisma.practiceOrganizationPlan.findFirst({ where: { id: body.copyFromId, practice_id: practiceId } });
+      if (!source || !isOrganizationPlanSnapshot(source.snapshot)) return notFound();
+      const title = parseTitle(body.title) ?? `${source.title} (Kopie)`;
+      const created = await prisma.practiceOrganizationPlan.create({ data: {
+        practice_id: practiceId,
+        title,
+        start_date: source.start_date,
+        end_date: source.end_date,
+        time_zone: source.time_zone,
+        note: source.note,
+        source_template_id: source.source_template_id,
+        source_template_title: source.source_template_title,
+        snapshot: source.snapshot as Prisma.InputJsonValue,
+      } });
+      return NextResponse.json({ ok: true, plan: created }, { status: 201 });
+    }
+
+    const title = parseTitle(body.title);
+    const dates = parseRange(body.startDate, body.endDate);
+    const note = parseNote(body.note);
+    const draft = parseOrganizationPlanDraft(body.snapshot);
+    const sourceTemplateId = parseNullableId(body.sourceTemplateId);
+    const baselineAction = parseBaselineAction(body.workloadBaselineAction);
+    if (!title || !dates || note === undefined || !draft || sourceTemplateId === undefined || !baselineAction) return invalidInput();
+    const template = await readTemplate(practiceId, sourceTemplateId);
+    if (sourceTemplateId && !template) return invalidReferences();
+    const baselineResult = baselineAction === "capture"
+      ? await captureOrganizationPlanWorkloadBaseline(practiceId, body.startDate as string, body.endDate as string)
+      : { baseline: null };
+    const snapshot = await buildOrganizationPlanSnapshot({
+      practiceId,
+      startDate: body.startDate as string,
+      endDate: body.endDate as string,
+      draft,
+      workloadBaseline: baselineResult.baseline,
+    });
+    if (!snapshot) return invalidReferences();
+    const plan = await prisma.practiceOrganizationPlan.create({ data: {
+      practice_id: practiceId,
+      title,
+      start_date: dates.start,
+      end_date: dates.end,
+      time_zone: PLANNING_TIME_ZONE,
+      note,
+      source_template_id: template?.id ?? null,
+      source_template_title: template?.title ?? null,
+      snapshot: snapshot as Prisma.InputJsonValue,
+    } });
+    return NextResponse.json({ ok: true, plan, ...(baselineResult.warning ? { baselineWarning: baselineResult.warning } : {}) }, { status: 201 });
+  } catch {
+    return unavailable();
+  }
+}
+
+function parseNullableId(value: unknown): string | null | undefined {
+  if (value === undefined || value === null || value === "") return null;
+  return typeof value === "string" && value.length <= 191 ? value : undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function invalidInput() { return NextResponse.json({ ok: false, error: "Eingaben sind ungültig oder unvollständig." }, { status: 422 }); }
+function invalidReferences() { return NextResponse.json({ ok: false, error: "Eine Zuordnung gehört nicht zu dieser Praxis oder ist nicht mehr verfügbar." }, { status: 422 }); }
+function notFound() { return NextResponse.json({ ok: false, error: "Der Plan wurde nicht gefunden." }, { status: 404 }); }
+function unavailable() { return NextResponse.json({ ok: false, error: "Organisationspläne konnten nicht geladen oder gespeichert werden." }, { status: 503 }); }
