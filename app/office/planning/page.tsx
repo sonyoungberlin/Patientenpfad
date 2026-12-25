@@ -20,7 +20,7 @@ export default async function OfficePlanningPage() {
   return (
     <>
       <AppShell account={toAppShellAccount(account)} />
-      <PlanningClient initialDate={today} initialData={initialData} />
+      <PlanningClient initialDate={today} initialData={initialData} organizationPlanningEnabled={account.current_practice!.organization_planning_enabled === true} />
     </>
   );
 }

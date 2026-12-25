@@ -25,6 +25,7 @@ export type SessionPractice = {
   patient_communication_enabled: boolean;
   website_forms_enabled: boolean;
   office_cases_enabled: boolean;
+  organization_planning_enabled?: boolean;
   arbeitsprozesse_enabled: boolean;
 };
 
@@ -91,6 +92,7 @@ type LoadedMembership = {
     patient_communication_enabled: boolean;
     website_forms_enabled: boolean;
     office_cases_enabled: boolean;
+    organization_planning_enabled: boolean;
     arbeitsprozesse_enabled: boolean;
   };
 };
@@ -149,6 +151,7 @@ async function resolveAccount(token: string | undefined): Promise<SessionAccount
                   patient_communication_enabled: true,
                   website_forms_enabled: true,
                   office_cases_enabled: true,
+                  organization_planning_enabled: true,
                   arbeitsprozesse_enabled: true,
                 },
               },
@@ -191,6 +194,7 @@ async function resolveAccount(token: string | undefined): Promise<SessionAccount
           picked.practice.patient_communication_enabled,
         website_forms_enabled: picked.practice.website_forms_enabled,
         office_cases_enabled: picked.practice.office_cases_enabled,
+        organization_planning_enabled: picked.practice.organization_planning_enabled,
         arbeitsprozesse_enabled: picked.practice.arbeitsprozesse_enabled,
       }
     : null;

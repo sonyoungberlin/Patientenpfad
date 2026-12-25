@@ -21,6 +21,7 @@ import OrganizationPlansPanel from "@/components/office/OrganizationPlansPanel";
 type PlanningClientProps = {
   initialDate: string;
   initialData?: PlanningDataResult;
+  organizationPlanningEnabled?: boolean;
 };
 
 type PlanningView = "day" | "week" | "plans";
@@ -274,7 +275,7 @@ function ColumnOrderControls({
   );
 }
 
-export default function PlanningClient({ initialDate, initialData }: PlanningClientProps) {
+export default function PlanningClient({ initialDate, initialData, organizationPlanningEnabled = false }: PlanningClientProps) {
   const [selectedDate, setSelectedDate] = useState(initialDate);
   const [view, setView] = useState<PlanningView>("day");
   const [planningData, setPlanningData] = useState<PlanningDataResult>(() => initialData ?? {
@@ -371,10 +372,10 @@ export default function PlanningClient({ initialDate, initialData }: PlanningCli
 
       <nav className="planning-tabs" aria-label="Planungsbereiche">
         <button type="button" aria-pressed={view === "day" || view === "week"} onClick={() => setView("day")}>Schichtübersicht</button>
-        <button type="button" aria-pressed={view === "plans"} onClick={() => setView("plans")}>Organisationspläne</button>
+        {organizationPlanningEnabled && <button type="button" aria-pressed={view === "plans"} onClick={() => setView("plans")}>Organisationspläne</button>}
       </nav>
 
-      {view === "plans" ? (
+      {view === "plans" && organizationPlanningEnabled ? (
         <OrganizationPlansPanel />
       ) : (
         <section className="planning-schedule" aria-labelledby="planning-date-heading">

@@ -39,6 +39,7 @@ const FLAG_WHITELIST = [
   "patient_communication_enabled",
   "website_forms_enabled",
   "office_cases_enabled",
+  "organization_planning_enabled",
   "arbeitsprozesse_enabled",
 ] as const;
 type Flag = (typeof FLAG_WHITELIST)[number];
@@ -193,6 +194,7 @@ export async function POST(
         patient_communication_enabled: true,
         website_forms_enabled: true,
         office_cases_enabled: true,
+        organization_planning_enabled: true,
       },
     });
 

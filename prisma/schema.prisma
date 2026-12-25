@@ -799,6 +799,8 @@ model Practice {
   website_forms_enabled         Boolean @default(false)
   /// Carry-Over aus `Account.office_cases_enabled`.
   office_cases_enabled          Boolean @default(false)
+  /// Pilotfreigabe für Organisationspläne; unabhängig vom bestehenden Officepfad.
+  organization_planning_enabled Boolean @default(false)
 
   /// Freigabe für das Arbeitsprozesse-Modul (Musterprozess-Dokumentation).
   arbeitsprozesse_enabled       Boolean @default(false)

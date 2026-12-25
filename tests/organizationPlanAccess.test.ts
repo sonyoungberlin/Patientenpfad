@@ -3,7 +3,7 @@ const mockAccount = {
   id: "account-1",
   is_approved: true,
   office_cases_enabled: true,
-  current_practice: { id: "practice-1", is_approved: true, disabled_at: null, office_cases_enabled: true },
+  current_practice: { id: "practice-1", is_approved: true, disabled_at: null, office_cases_enabled: true, organization_planning_enabled: true },
   memberships: [{ practice_id: "practice-1", role: "OWNER" }],
 };
 
@@ -49,5 +49,12 @@ describe("Organisationsplan-Zugriff", () => {
     mockState.active = true;
     mockState.denied = true;
     expect((await requireOrganizationPlanAccess(request())).error?.status).toBe(403);
+  });
+
+  it("verweigert Plan-APIs, wenn die aktuelle Praxis nicht für den Pilot freigeschaltet ist", async () => {
+    mockAccount.current_practice.organization_planning_enabled = false;
+    const result = await requireOrganizationPlanAccess(request());
+    expect(result.account).toBeNull();
+    expect(result.error?.status).toBe(403);
   });
 });

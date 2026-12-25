@@ -1,6 +1,8 @@
 const mockState = { role: "OWNER" as string };
 const mockAccount = { id: "account-1", current_practice: { id: "practice-1" } };
 const mockPlanFindMany = jest.fn();
+const mockPlanFindFirst = jest.fn();
+const mockPlanUpdateMany = jest.fn();
 const mockPlanDeleteMany = jest.fn();
 const mockPlanCreate = jest.fn();
 const mockCaptureBaseline = jest.fn();
@@ -12,7 +14,7 @@ const mockBlocksFindMany = jest.fn();
 const mockReadLibrary = jest.fn();
 
 jest.mock("@/lib/prisma", () => ({ prisma: {
-  practiceOrganizationPlan: { findMany: mockPlanFindMany, deleteMany: mockPlanDeleteMany, create: mockPlanCreate },
+  practiceOrganizationPlan: { findMany: mockPlanFindMany, findFirst: mockPlanFindFirst, updateMany: mockPlanUpdateMany, deleteMany: mockPlanDeleteMany, create: mockPlanCreate },
   practicePlanningPerson: { findMany: mockPeopleFindMany },
   practicePlanningArea: { findMany: mockAreasFindMany },
   practiceOrganizationGroup: { findMany: mockGroupsFindMany },
@@ -28,7 +30,7 @@ jest.mock("@/lib/authz", () => ({ getCurrentPracticeRole: jest.fn(() => mockStat
 
 import { NextRequest } from "next/server";
 import { GET as listPlans, POST as createPlan } from "@/app/api/office/organization-plans/route";
-import { DELETE as deletePlan } from "@/app/api/office/organization-plans/[id]/route";
+import { DELETE as deletePlan, PATCH as updatePlan } from "@/app/api/office/organization-plans/[id]/route";
 
 function request(url: string, method = "GET", body?: unknown) {
   return new NextRequest(url, {
@@ -41,6 +43,8 @@ describe("Organisationsplan-Routen", () => {
   beforeEach(() => {
     mockState.role = "OWNER";
     mockPlanFindMany.mockReset().mockResolvedValue([]);
+    mockPlanFindFirst.mockReset();
+    mockPlanUpdateMany.mockReset();
     mockPlanDeleteMany.mockReset().mockResolvedValue({ count: 1 });
     mockPlanCreate.mockReset().mockImplementation(({ data }) => Promise.resolve({ id: "plan-new", ...data, version: 1, created_at: new Date(), updated_at: new Date() }));
     mockCaptureBaseline.mockReset().mockResolvedValue({ baseline: null, warning: "Abruf nicht bestätigt." });
@@ -93,6 +97,26 @@ describe("Organisationsplan-Routen", () => {
     expect(result.plan.snapshot.workloadBaseline).toBeNull();
     expect(result.baselineWarning).toContain("Abruf nicht bestätigt");
     expect(mockCaptureBaseline).toHaveBeenCalledWith("practice-1", "2026-12-28", "2026-12-28");
+  });
+
+  it("weist konkurrierendes PATCH mit HTTP 409 zurück und schreibt keine veraltete Version", async () => {
+    mockPlanFindFirst
+      .mockResolvedValueOnce({
+        id: "plan-1", practice_id: "practice-1", title: "Plan", start_date: new Date("2026-12-28T00:00:00.000Z"),
+        end_date: new Date("2026-12-28T00:00:00.000Z"), time_zone: "Europe/Berlin", note: null,
+        source_template_id: null, source_template_title: null, version: 3,
+        snapshot: { snapshotVersion: 2, workloadBaseline: null, groups: [], ungroupedFunctions: [] },
+      })
+      .mockResolvedValueOnce({ version: 4 });
+    mockPlanUpdateMany.mockResolvedValue({ count: 0 });
+    const response = await updatePlan(request("https://patientenpfad.teamwork.contact/api/office/organization-plans/plan-1", "PATCH", {
+      version: 3, title: "Plan bearbeitet", startDate: "2026-12-28", endDate: "2026-12-28", note: "", sourceTemplateId: null,
+      workloadBaselineAction: "preserve", snapshot: { snapshotVersion: 2, groups: [], ungroupedFunctions: [] },
+    }), { params: Promise.resolve({ id: "plan-1" }) });
+    const result = await response.json();
+    expect(response.status).toBe(409);
+    expect(result).toMatchObject({ code: "VERSION_CONFLICT", version: 4 });
+    expect(mockPlanUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "plan-1", practice_id: "practice-1", version: 3 } }));
   });
 
   it("lässt Vorlagen mit einzelnen archivierten Inhalten offen und kennzeichnet die manuelle Bereinigung", async () => {

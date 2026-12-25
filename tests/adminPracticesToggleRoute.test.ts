@@ -179,6 +179,7 @@ describe("POST /api/admin/practices/[id] — Happy Path", () => {
     "inquiry_assistant_enabled",
     "patient_communication_enabled",
     "website_forms_enabled",
+    "organization_planning_enabled",
   ])("schreibt nur auf Practice für Flag %s", async (flag) => {
     const res = await POST(jsonReq("p-1", { flag, value: true }), ctx("p-1"));
     expect(res.status).toBe(200);

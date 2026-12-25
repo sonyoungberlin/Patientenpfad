@@ -10,6 +10,14 @@ const libraryMigration = readFileSync(path.join(
   process.cwd(),
   "prisma/migrations/20261225000000_add_organization_library_references/migration.sql",
 ), "utf8");
+const planMigration = readFileSync(path.join(
+  process.cwd(),
+  "prisma/migrations/20261225120000_add_organization_plans/migration.sql",
+), "utf8");
+const planningFlagMigration = readFileSync(path.join(
+  process.cwd(),
+  "prisma/migrations/20261225130000_add_organization_planning_feature_flag/migration.sql",
+), "utf8");
 
 describe("Organisationsgrundlagen-Migration", () => {
   it("ergänzt nur die Gruppenreferenzen und lässt bestehende Gruppen ohne Inhalte gültig", () => {
@@ -32,5 +40,13 @@ describe("Organisationsgrundlagen-Migration", () => {
   it("legt keine Berechtigungsfelder und keine Organisationspläne aus Phase 3B an", () => {
     expect(migration).not.toMatch(/permission|capability|OrganizationPlan/i);
     expect(migration).not.toMatch(/GoogleCalendarConnection|GoogleCalendarSelection/);
+  });
+
+  it("ergänzt Organisationspläne und Pilotfreigabe ohne destruktive Alt-Schemaänderungen", () => {
+    expect(planMigration).toMatch(/CREATE TABLE "PracticeOrganizationPlan"/);
+    expect(planMigration).toMatch(/FOREIGN KEY \("practice_id"\) REFERENCES "Practice"\("id"\)/);
+    expect(planMigration).not.toMatch(/\bDROP\b|\bUPDATE\s+(?!CASCADE\b)|\bDELETE\s+FROM\b/i);
+    expect(planningFlagMigration.trim()).toMatch(/^ALTER TABLE "Practice"\s+ADD COLUMN "organization_planning_enabled" BOOLEAN NOT NULL DEFAULT false;$/);
+    expect(planningFlagMigration).not.toMatch(/\bDROP\b|\bUPDATE\s+(?!CASCADE\b)|\bDELETE\s+FROM\b/i);
   });
 });

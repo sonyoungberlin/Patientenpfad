@@ -8,7 +8,8 @@ export async function requireOrganizationPlanAccess(request: NextRequest): Promi
   if (result.error) return result;
   const role = getCurrentPracticeRole(result.account);
   if ((role !== PracticeRole.OWNER && role !== PracticeRole.USER) ||
-    !result.account.current_practice || !isPracticeActive(result.account.current_practice)) {
+    !result.account.current_practice || !isPracticeActive(result.account.current_practice) ||
+    result.account.current_practice.organization_planning_enabled !== true) {
     return {
       account: null,
       error: NextResponse.json({ ok: false, error: "Organisationspläne sind für diese Praxisrolle nicht verfügbar." }, { status: 403 }),

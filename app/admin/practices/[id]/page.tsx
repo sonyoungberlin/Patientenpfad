@@ -39,6 +39,7 @@ const FLAG_LABEL: Record<string, string> = {
   patient_communication_enabled: "Patientenkommunikation",
   website_forms_enabled: "Website-Formulare",
   office_cases_enabled: "Officepfad",
+  organization_planning_enabled: "Organisationsplanung (Pilot)",
   arbeitsprozesse_enabled: "Arbeitsprozesse",
 };
 
@@ -84,6 +85,7 @@ export default async function AdminPracticeDetailPage({
       patient_communication_enabled: true,
       website_forms_enabled: true,
       office_cases_enabled: true,
+      organization_planning_enabled: true,
       arbeitsprozesse_enabled: true,
       case_quota: true,
       created_at: true,
@@ -196,6 +198,7 @@ export default async function AdminPracticeDetailPage({
     "patient_communication_enabled",
     "website_forms_enabled",
     "office_cases_enabled",
+    "organization_planning_enabled",
     "arbeitsprozesse_enabled",
   ] as const;
 

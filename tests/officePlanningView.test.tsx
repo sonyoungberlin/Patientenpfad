@@ -17,11 +17,19 @@ describe("Office-Planung Vorschau", () => {
   });
 
   it("zeigt Schichtzeiten und den Einstieg in Organisationspläne", () => {
-    const html = renderToStaticMarkup(createElement(PlanningClient, { initialDate: "2026-12-28" }));
+    const html = renderToStaticMarkup(createElement(PlanningClient, { initialDate: "2026-12-28", organizationPlanningEnabled: true }));
 
     expect(html).toContain("07:00–13:00");
     expect(html).toContain("Schichtübersicht");
     expect(html).toContain("Organisationspläne");
     expect(html).toContain("type=\"date\"");
+  });
+
+  it("lässt die Personalübersicht sichtbar und blendet den Planreiter ohne Praxisfreigabe aus", () => {
+    const html = renderToStaticMarkup(createElement(PlanningClient, { initialDate: "2026-12-28" }));
+
+    expect(html).toContain("Personal- und Organisationsplanung");
+    expect((html.match(/class=\"planning-person-heading\"/g) ?? [])).toHaveLength(8);
+    expect(html).not.toContain("Organisationspläne");
   });
 });
