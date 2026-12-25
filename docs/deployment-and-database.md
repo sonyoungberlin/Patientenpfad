@@ -211,6 +211,51 @@ For a release that requires a database change:
 7. Push the approved release to `main`; verify Vercel Production is `Ready` for
    the expected commit. Clean up temporary runners and secret files.
 
+## Phase 2 planning migration sequence (prepared)
+
+The prepared Phase 2 planning migrations are ordered by timestamp:
+
+1. `20261213000000_add_google_calendar_planning` creates the Google credential,
+   OAuth transaction, person, and legacy calendar-selection tables.
+2. `20261214000000_add_provider_neutral_planning_sources` creates the generic
+   source/resource tables, copies existing Google connections and selections,
+   and adds a required source reference to each Google connection.
+3. `20261215000000_remove_external_calendar_names` replaces previously stored
+   external calendar names in both legacy and generic name fields with the
+   neutral value `Google-Kalender`.
+
+The first two SQL files are deliberately left unchanged because their target
+history and checksums have not been read. The third migration preserves those
+checksums and performs an explicit, transactional data cleanup. It does not
+delete calendar mappings, credentials, or tables. The migration also does not
+restore original names on rollback; that loss is intentional and irreversible.
+
+Before Production approval, inspect the exact target and migration history
+read-only, compare the schema and checksums for all three files, and determine
+which migrations are actually pending. Include only pending Phase 2 migrations
+in the exact approved plan, in timestamp order. The 2026-12-12 questionnaire
+artifact migration is a separate earlier change and must be checked against the
+actual target rather than assumed pending or applied. Do not run this sequence
+against Production as part of release preparation.
+
+The sequence needs a controlled deployment window. Migration 2B adds a
+non-null `source_id` to `GoogleCalendarConnection`; the Phase 2A application
+cannot safely remain responsible for creating new Google connections after
+that migration commits. Verify application/schema compatibility first, pause
+connection writes during the cutover if Phase 2A is live, apply only the
+approved pending migrations, verify schema and finished history/checksums, and
+then deploy the compatible Phase 2B application. Do not roll back to a Phase
+2A application after 2B has been applied; use a compatible forward fix or a
+previous application release that ignores these new tables. Do not reverse the
+schema migrations, delete connection/mapping data, or use point-in-time restore
+as a routine rollback.
+
+The 2C privacy cleanup can be retried only if it did not commit; its transaction
+updates both name fields atomically. Once committed, keep the neutral names on
+application rollback. Before applying it, confirm the target has both tables
+from 2A and 2B; missing or partially applied history is a stop condition for
+manual investigation, not a reason to skip or edit migration files.
+
 ## GitHub authentication in Codespaces
 
 GitHub CLI is not a prerequisite for HTTPS `git push`; the normal Codespaces

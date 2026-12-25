@@ -1,12 +1,18 @@
 jest.mock("@/lib/auth", () => ({
+  getSessionAccount: jest.fn(),
   getSessionAccountFromCookies: jest.fn(),
 }));
 
+import { NextRequest } from "next/server";
 import type { SessionAccount } from "@/lib/auth";
-import { getSessionAccountFromCookies } from "@/lib/auth";
-import { requireOfficePlanningAccessFromCookies } from "@/lib/authz";
+import { getSessionAccount, getSessionAccountFromCookies } from "@/lib/auth";
+import {
+  requireOfficePlanningAccess,
+  requireOfficePlanningAccessFromCookies,
+} from "@/lib/authz";
 
 const getSessionAccountMock = getSessionAccountFromCookies as jest.Mock;
+const getRequestSessionAccountMock = getSessionAccount as jest.Mock;
 
 function account(role: string, options: { enabled?: boolean; approved?: boolean; practice?: boolean } = {}) {
   const practiceId = options.practice === false ? null : "practice-1";
@@ -24,7 +30,10 @@ function account(role: string, options: { enabled?: boolean; approved?: boolean;
 }
 
 describe("Office-Planung Zugriff", () => {
-  beforeEach(() => getSessionAccountMock.mockReset());
+  beforeEach(() => {
+    getSessionAccountMock.mockReset();
+    getRequestSessionAccountMock.mockReset();
+  });
 
   it.each(["OWNER", "ADMIN", "USER"])("erlaubt aktive Praxisrollen: %s", async (role) => {
     const activeAccount = account(role);
@@ -47,6 +56,33 @@ describe("Office-Planung Zugriff", () => {
     ]) {
       getSessionAccountMock.mockResolvedValue(candidate);
       await expect(requireOfficePlanningAccessFromCookies()).resolves.toBeNull();
+    }
+  });
+
+  it.each(["OWNER", "ADMIN", "USER"])("erlaubt die Range-API für aktive Rollen: %s", async (role) => {
+    const activeAccount = account(role);
+    getRequestSessionAccountMock.mockResolvedValue(activeAccount);
+
+    const result = await requireOfficePlanningAccess(
+      new NextRequest("https://patientenpfad.teamwork.contact/api/office/planning"),
+    );
+
+    expect(result.account).toBe(activeAccount);
+    expect(result.error).toBeNull();
+  });
+
+  it("verweigert API-Zugriff ohne Office-Freigabe oder gültige Praxisrolle", async () => {
+    for (const candidate of [
+      account("USER", { enabled: false }),
+      account("INBOX_ONLY"),
+      account("USER", { practice: false }),
+    ]) {
+      getRequestSessionAccountMock.mockResolvedValue(candidate);
+      const result = await requireOfficePlanningAccess(
+        new NextRequest("https://patientenpfad.teamwork.contact/api/office/planning"),
+      );
+      expect(result.account).toBeNull();
+      expect(result.error).not.toBeNull();
     }
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import {
   addDays,
   formatPlanningDate,
@@ -15,10 +15,11 @@ import {
   getShiftSegmentsForDate,
   layoutShiftLanes,
 } from "@/lib/office/planning/schedule";
-import type { PlanningPerson, PlanningShift } from "@/lib/office/planning/types";
+import type { PlanningDataResult, PlanningPerson, PlanningShift } from "@/lib/office/planning/types";
 
 type PlanningClientProps = {
   initialDate: string;
+  initialData?: PlanningDataResult;
 };
 
 type PlanningView = "day" | "week" | "plans";
@@ -272,29 +273,82 @@ function ColumnOrderControls({
   );
 }
 
-export default function PlanningClient({ initialDate }: PlanningClientProps) {
+export default function PlanningClient({ initialDate, initialData }: PlanningClientProps) {
   const [selectedDate, setSelectedDate] = useState(initialDate);
   const [view, setView] = useState<PlanningView>("day");
-  const [peopleOrder, setPeopleOrder] = useState(() =>
-    [...SAMPLE_PEOPLE].sort((a, b) => a.position - b.position).map((person) => person.id),
-  );
-  const [selectedPersonId, setSelectedPersonId] = useState(SAMPLE_PEOPLE[0].id);
-  const people = peopleOrder.flatMap((id) => {
-    const person = SAMPLE_PEOPLE.find((candidate) => candidate.id === id);
-    return person ? [person] : [];
+  const [planningData, setPlanningData] = useState<PlanningDataResult>(() => initialData ?? {
+    status: "demo",
+    provider: null,
+    people: SAMPLE_PEOPLE,
+    shifts: getSyntheticShiftsForRange(
+      getWeekDateKeys(initialDate)[0],
+      getWeekDateKeys(initialDate)[6],
+    ),
   });
+  const [peopleOrder, setPeopleOrder] = useState(() =>
+    [...(initialData?.people ?? SAMPLE_PEOPLE)].sort((a, b) => a.position - b.position).map((person) => person.id),
+  );
+  const [selectedPersonId, setSelectedPersonId] = useState((initialData?.people ?? SAMPLE_PEOPLE)[0]?.id ?? "");
+  const [isLoading, setIsLoading] = useState(false);
+  const [refreshRequest, setRefreshRequest] = useState(0);
+  const [loadedRefreshRequest, setLoadedRefreshRequest] = useState(0);
+  const sourcePeople = [...planningData.people].sort((a, b) => a.position - b.position);
+  const people = [
+    ...peopleOrder.flatMap((id) => {
+      const person = sourcePeople.find((candidate) => candidate.id === id);
+      return person ? [person] : [];
+    }),
+    ...sourcePeople.filter((person) => !peopleOrder.includes(person.id)),
+  ];
+  const activePersonId = people.some((person) => person.id === selectedPersonId)
+    ? selectedPersonId
+    : people[0]?.id ?? "";
   const weekDates = getWeekDateKeys(selectedDate);
-  const shifts = getSyntheticShiftsForRange(weekDates[0], weekDates[6]);
+  const rangeKey = `${weekDates[0]}:${weekDates[6]}`;
+  const initialWeekDates = getWeekDateKeys(initialDate);
+  const [loadedRangeKey, setLoadedRangeKey] = useState(
+    `${initialWeekDates[0]}:${initialWeekDates[6]}`,
+  );
+  const shifts = planningData.shifts;
+
+  useEffect(() => {
+    if (rangeKey === loadedRangeKey && refreshRequest === loadedRefreshRequest) return;
+    setLoadedRangeKey(rangeKey);
+    setLoadedRefreshRequest(refreshRequest);
+    const controller = new AbortController();
+    setIsLoading(true);
+    void fetch(`/api/office/planning?start=${weekDates[0]}&end=${weekDates[6]}`, {
+      signal: controller.signal,
+      cache: "no-store",
+    }).then(async (response) => {
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.ok || !payload.data) {
+        throw new Error(typeof payload?.error === "string" ? payload.error : "Planungsdaten konnten nicht geladen werden.");
+      }
+      setPlanningData(payload.data as PlanningDataResult);
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      setPlanningData((current) => ({
+        status: "error",
+        provider: current.provider,
+        people: [],
+        shifts: [],
+        error: error instanceof Error ? error.message : "Planungsdaten konnten nicht geladen werden.",
+      }));
+    }).finally(() => {
+      if (!controller.signal.aborted) setIsLoading(false);
+    });
+    return () => controller.abort();
+  }, [loadedRangeKey, loadedRefreshRequest, rangeKey, refreshRequest, weekDates[0], weekDates[6]]);
 
   function movePerson(direction: -1 | 1) {
-    const index = peopleOrder.indexOf(selectedPersonId);
+    const currentOrder = people.map((person) => person.id);
+    const index = currentOrder.indexOf(activePersonId);
     const target = index + direction;
-    if (index < 0 || target < 0 || target >= peopleOrder.length) return;
-    setPeopleOrder((current) => {
-      const next = [...current];
-      [next[index], next[target]] = [next[target], next[index]];
-      return next;
-    });
+    if (index < 0 || target < 0 || target >= currentOrder.length) return;
+    const next = [...currentOrder];
+    [next[index], next[target]] = [next[target], next[index]];
+    setPeopleOrder(next);
   }
 
   const dateLabel = formatPlanningDate(selectedDate);
@@ -307,7 +361,11 @@ export default function PlanningClient({ initialDate }: PlanningClientProps) {
           <h1>Personal- und Organisationsplanung</h1>
           <p className="text-muted">Vorausschauende Übersicht geplanter Schichten und betrieblicher Abläufe.</p>
         </div>
-        <span className="planning-preview-badge">Vorschau · Beispieldaten</span>
+        {planningData.status === "demo" ? (
+          <span className="planning-preview-badge">Vorschau · Beispieldaten</span>
+        ) : planningData.provider ? (
+          <span className="planning-preview-badge">Google Kalender · Nur Lesezugriff</span>
+        ) : null}
       </header>
 
       <nav className="planning-tabs" aria-label="Planungsbereiche">
@@ -333,13 +391,16 @@ export default function PlanningClient({ initialDate }: PlanningClientProps) {
               <input id="planning-date" type="date" value={selectedDate} onChange={(event) => event.target.value && setSelectedDate(event.target.value)} />
               <button type="button" aria-label={view === "day" ? "Nächster Tag" : "Nächste Woche"} title={view === "day" ? "Nächster Tag" : "Nächste Woche"} onClick={() => setSelectedDate((date) => addDays(date, view === "day" ? 1 : 7))}>→</button>
               <button type="button" onClick={() => setSelectedDate(getTodayDateInTimeZone())}>Heute</button>
+              <button type="button" onClick={() => setRefreshRequest((request) => request + 1)} disabled={isLoading}>Aktualisieren</button>
             </div>
-            <ColumnOrderControls
-              people={people}
-              selectedPersonId={selectedPersonId}
-              onSelect={setSelectedPersonId}
-              onMove={movePerson}
-            />
+            {people.length > 0 && (
+              <ColumnOrderControls
+                people={people}
+                selectedPersonId={activePersonId}
+                onSelect={setSelectedPersonId}
+                onMove={movePerson}
+              />
+            )}
           </div>
 
           <div className="planning-date-heading-row">
@@ -347,7 +408,29 @@ export default function PlanningClient({ initialDate }: PlanningClientProps) {
             {view === "week" && <span className="text-muted">Kalenderwoche {getIsoWeekNumber(weekDates[0])}</span>}
           </div>
 
-          {view === "day" ? (
+          {isLoading ? (
+            <p role="status">Planungsdaten werden geladen …</p>
+          ) : planningData.status === "incomplete" ||
+            planningData.status === "not_configured" ||
+            planningData.status === "authorization_error" ||
+            planningData.status === "error" ? (
+            <section className="planning-placeholder" role="alert">
+              <h2>{planningData.status === "incomplete"
+                ? "Der Schichtplanabruf war unvollständig"
+                : planningData.status === "not_configured"
+                  ? "Keine verfügbare Schichtplanquelle"
+                  : planningData.status === "authorization_error"
+                    ? "Autorisierung erforderlich"
+                    : "Schichtplandaten konnten nicht geladen werden"}</h2>
+              <p>{planningData.error}</p>
+              <p>Bitte wenden Sie sich an eine Person mit Zugriff auf die Praxisverwaltung.</p>
+            </section>
+          ) : planningData.provider && people.length === 0 ? (
+            <section className="planning-placeholder" role="status">
+              <h2>Planpersonen fehlen</h2>
+              <p>Die Praxisverwaltung muss Planpersonen und Kalenderzuordnungen einrichten.</p>
+            </section>
+          ) : view === "day" ? (
             <DayView date={selectedDate} people={people} shifts={shifts} />
           ) : (
             <WeekView weekDates={weekDates} people={people} shifts={shifts} />

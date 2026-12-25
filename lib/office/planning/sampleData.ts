@@ -1,4 +1,4 @@
-import { addDays, getDateKeyWeekday } from "./dates";
+import { addDays, getDateKeyWeekday, localDateTimeToInstant, PLANNING_TIME_ZONE } from "./dates";
 import type { PlanningPerson, PlanningShift } from "./types";
 
 export const SAMPLE_PEOPLE: PlanningPerson[] = [
@@ -81,7 +81,12 @@ export function getSyntheticShiftsForRange(
       const nextDay = pattern.end <= pattern.start ? addDays(date, 1) : date;
       shifts.push({
         id: `${date}-${pattern.personId}-${index}`,
+        sourceId: "demo",
         personId: pattern.personId,
+        startAt: localDateTimeToInstant(date, pattern.start),
+        endAt: localDateTimeToInstant(nextDay, pattern.end),
+        timeZone: PLANNING_TIME_ZONE,
+        label: null,
         startDate: date,
         startTime: pattern.start,
         endDate: nextDay,

@@ -38,6 +38,21 @@ enum QuestionnaireAutoExportMode {
   WINDOWS
 }
 
+enum GoogleCalendarConnectionStatus {
+  CONNECTED
+  REAUTH_REQUIRED
+}
+
+enum PlanningProvider {
+  GOOGLE_CALENDAR
+}
+
+enum PlanningSourceConnectionStatus {
+  DISCONNECTED
+  CONNECTED
+  REAUTH_REQUIRED
+}
+
 model Account {
   id          String  @id @default(cuid())
   email       String  @unique
@@ -108,6 +123,7 @@ model Account {
   /// `OWNER` befüllt. App-Logik nutzt diese Beziehung in P1 noch nicht;
   /// `owner_account_id` bleibt führend.
   memberships PracticeMembership[]
+  google_calendar_oauth_transactions  GoogleCalendarOAuthTransaction[]
   password_reset_requests PasswordResetRequest[]
   practice_case_chain_approval_events PracticeCaseChainApprovalEvent[] @relation("PracticeCaseChainApprovalEventActor")
 
@@ -903,6 +919,125 @@ model Practice {
   default_for_accounts Account[] @relation("AccountDefaultPractice")
   questionnaire_kiosk_devices QuestionnaireKioskDevice[]
   auto_download_devices PracticeAutoDownloadDevice[]
+  google_calendar_connection         GoogleCalendarConnection?
+  google_calendar_oauth_transactions GoogleCalendarOAuthTransaction[]
+  planning_people                    PracticePlanningPerson[]
+  google_calendar_selections         GoogleCalendarSelection[]
+  planning_sources                   PracticePlanningSource[]
+  planning_resource_mappings         PracticePlanningResourceMapping[]
+}
+
+model GoogleCalendarConnection {
+  id String @id @default(cuid())
+
+  practice_id String   @unique
+  practice    Practice @relation(fields: [practice_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  source_id   String   @unique
+  source      PracticePlanningSource @relation(fields: [source_id, practice_id], references: [id, practice_id], onDelete: Cascade, onUpdate: Cascade)
+
+  refresh_token_encrypted String
+  status                  GoogleCalendarConnectionStatus @default(CONNECTED)
+  last_error              String?
+  connected_at            DateTime                       @default(now())
+  updated_at              DateTime                       @updatedAt
+
+  @@unique([source_id, practice_id])
+}
+
+model GoogleCalendarOAuthTransaction {
+  id String @id @default(cuid())
+
+  state_hash     String   @unique
+  pkce_encrypted String
+  account_id     String
+  practice_id    String
+  expires_at     DateTime
+  created_at     DateTime @default(now())
+  account        Account  @relation(fields: [account_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  practice       Practice @relation(fields: [practice_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([practice_id, expires_at])
+  @@index([account_id, expires_at])
+}
+
+model PracticePlanningPerson {
+  id String @id @default(cuid())
+
+  practice_id String
+  practice    Practice @relation(fields: [practice_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  name       String
+  initials   String
+  color      String                    @default("#246b8e")
+  position   Int                       @default(0)
+  created_at DateTime                  @default(now())
+  updated_at DateTime                  @updatedAt
+  calendars  GoogleCalendarSelection[]
+  resource_mappings PracticePlanningResourceMapping[]
+
+  @@unique([id, practice_id])
+  @@index([practice_id, position])
+}
+
+model PracticePlanningSource {
+  id String @id @default(cuid())
+
+  practice_id String
+  practice    Practice @relation(fields: [practice_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  provider          PlanningProvider                @default(GOOGLE_CALENDAR)
+  is_active         Boolean                         @default(false)
+  leading_practice_id String?                       @unique
+  connection_status PlanningSourceConnectionStatus @default(DISCONNECTED)
+  last_error        String?
+  connected_at      DateTime?
+  created_at        DateTime                        @default(now())
+  updated_at        DateTime                        @updatedAt
+
+  google_calendar_connection GoogleCalendarConnection?
+  resources                  PracticePlanningResourceMapping[]
+
+  @@unique([id, practice_id])
+  @@unique([practice_id, provider])
+  @@index([practice_id, is_active])
+}
+
+model PracticePlanningResourceMapping {
+  id String @id @default(cuid())
+
+  practice_id          String
+  source_id            String
+  external_resource_id String
+  display_name         String
+  time_zone            String?
+  person_id            String?
+  created_at           DateTime @default(now())
+  updated_at           DateTime @updatedAt
+
+  practice Practice @relation(fields: [practice_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  source   PracticePlanningSource @relation(fields: [source_id, practice_id], references: [id, practice_id], onDelete: Cascade, onUpdate: Cascade)
+  person   PracticePlanningPerson? @relation(fields: [person_id, practice_id], references: [id, practice_id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([practice_id, source_id, external_resource_id])
+  @@index([practice_id, person_id])
+}
+
+model GoogleCalendarSelection {
+  id String @id @default(cuid())
+
+  practice_id String
+  practice    Practice @relation(fields: [practice_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  calendar_id String
+  summary     String
+  time_zone   String?
+  person_id   String?
+  person      PracticePlanningPerson? @relation(fields: [person_id, practice_id], references: [id, practice_id], onDelete: Cascade, onUpdate: Cascade)
+  created_at  DateTime                @default(now())
+  updated_at  DateTime                @updatedAt
+
+  @@unique([practice_id, calendar_id])
+  @@index([practice_id, person_id])
 }
 
 /// Wiederverwendbarer praxisbezogener Baustein für die interne Dokumentation.

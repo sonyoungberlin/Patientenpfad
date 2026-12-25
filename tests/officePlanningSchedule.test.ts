@@ -1,4 +1,11 @@
-import { addDays, getIsoWeekNumber, getTodayDateInTimeZone, getWeekDateKeys } from "@/lib/office/planning/dates";
+import {
+  addDays,
+  getIsoWeekNumber,
+  getTodayDateInTimeZone,
+  getWeekDateKeys,
+  localDateTimeToInstant,
+  PLANNING_TIME_ZONE,
+} from "@/lib/office/planning/dates";
 import { getSyntheticShiftsForRange, SAMPLE_PEOPLE } from "@/lib/office/planning/sampleData";
 import {
   countPeopleAtMinute,
@@ -7,6 +14,29 @@ import {
   layoutShiftLanes,
 } from "@/lib/office/planning/schedule";
 import type { PlanningShift } from "@/lib/office/planning/types";
+
+function planningShift(
+  id: string,
+  personId: string,
+  startDate: string,
+  startTime: string,
+  endDate: string,
+  endTime: string,
+): PlanningShift {
+  return {
+    id,
+    sourceId: "test-source",
+    personId,
+    startAt: localDateTimeToInstant(startDate, startTime),
+    endAt: localDateTimeToInstant(endDate, endTime),
+    timeZone: PLANNING_TIME_ZONE,
+    label: null,
+    startDate,
+    startTime,
+    endDate,
+    endTime,
+  };
+}
 
 describe("Office-Planung: Beispieldaten und Besetzung", () => {
   it("behält eine feste Personenreihenfolge unabhängig von Schichtzeiten", () => {
@@ -42,9 +72,9 @@ describe("Office-Planung: Beispieldaten und Besetzung", () => {
   it("weist überlappende Schichten innerhalb einer Personenspalte getrennte Lanes zu", () => {
     const segments = getShiftSegmentsForDate(
       [
-        { id: "a", personId: "one", startDate: "2026-05-04", startTime: "08:00", endDate: "2026-05-04", endTime: "12:00" },
-        { id: "b", personId: "one", startDate: "2026-05-04", startTime: "09:00", endDate: "2026-05-04", endTime: "11:00" },
-        { id: "c", personId: "two", startDate: "2026-05-04", startTime: "09:00", endDate: "2026-05-04", endTime: "11:00" },
+        planningShift("a", "one", "2026-05-04", "08:00", "2026-05-04", "12:00"),
+        planningShift("b", "one", "2026-05-04", "09:00", "2026-05-04", "11:00"),
+        planningShift("c", "two", "2026-05-04", "09:00", "2026-05-04", "11:00"),
       ],
       "2026-05-04",
     );
@@ -57,9 +87,9 @@ describe("Office-Planung: Beispieldaten und Besetzung", () => {
 
   it("zählt gleichzeitig eingeplante Personen statt überlappender Schichtblöcke", () => {
     const shifts: PlanningShift[] = [
-      { id: "a", personId: "one", startDate: "2026-05-04", startTime: "08:00", endDate: "2026-05-04", endTime: "11:00" },
-      { id: "b", personId: "one", startDate: "2026-05-04", startTime: "09:00", endDate: "2026-05-04", endTime: "10:00" },
-      { id: "c", personId: "two", startDate: "2026-05-04", startTime: "09:00", endDate: "2026-05-04", endTime: "10:00" },
+      planningShift("a", "one", "2026-05-04", "08:00", "2026-05-04", "11:00"),
+      planningShift("b", "one", "2026-05-04", "09:00", "2026-05-04", "10:00"),
+      planningShift("c", "two", "2026-05-04", "09:00", "2026-05-04", "10:00"),
     ];
 
     expect(countPeopleAtMinute(shifts, "2026-05-04", 9 * 60 + 15)).toBe(2);
@@ -68,7 +98,7 @@ describe("Office-Planung: Beispieldaten und Besetzung", () => {
 
   it("teilt eine Schicht über Mitternacht korrekt auf beide Kalendertage", () => {
     const shifts: PlanningShift[] = [
-      { id: "night", personId: "one", startDate: "2026-05-04", startTime: "22:30", endDate: "2026-05-05", endTime: "02:00" },
+      planningShift("night", "one", "2026-05-04", "22:30", "2026-05-05", "02:00"),
     ];
 
     expect(getShiftSegmentsForDate(shifts, "2026-05-04")[0]).toMatchObject({ startMinute: 1350, endMinute: 1440 });

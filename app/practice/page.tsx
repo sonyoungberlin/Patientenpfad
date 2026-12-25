@@ -69,6 +69,7 @@ export default async function PracticeHomePage() {
   );
   const canSee = (href: string) => {
     const [pathname] = href.split("#", 1);
+    if (pathname === "/practice/calendar-planning") return true;
     if (pathname === "/practice/checkpoint-definitions") {
       return visiblePracticeLinks.has("/practice/catalog");
     }
@@ -93,6 +94,12 @@ export default async function PracticeHomePage() {
             { label: "Mitglieder ansehen", href: "/practice/members#members" },
             { label: "Bestehenden Account hinzufügen", href: "/practice/members#member-add" },
           ],
+        },
+        {
+          title: "Kalenderplanung",
+          description:
+            "Verwalten Sie die Google-Kalenderverbindung, Planpersonen und Kalenderzuordnungen für die Schichtübersicht.",
+          actions: [{ label: "Kalenderplanung verwalten", href: "/practice/calendar-planning" }],
         },
         {
           title: "Praxisprofil",

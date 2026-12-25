@@ -1077,3 +1077,132 @@ summary {
     grid-template-columns: 3.5rem repeat(36, minmax(1.1rem, 1fr));
   }
 }
+
+.practice-google-calendar-settings {
+  display: grid;
+  gap: 1.25rem;
+  margin-top: 1.5rem;
+}
+
+.practice-google-calendar-settings > section {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  border-top: 1px solid var(--border);
+  padding-top: 1.25rem;
+}
+
+.practice-google-calendar-settings h2 {
+  margin: 0;
+}
+
+.practice-google-calendar-settings p {
+  margin: 0;
+}
+
+.practice-google-calendar-settings .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.5rem;
+  border: 1px solid var(--primary);
+  border-radius: 0.375rem;
+  padding: 0.35rem 0.8rem;
+  background: var(--primary);
+  color: var(--background);
+}
+
+.practice-google-calendar-settings form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.6rem;
+  width: 100%;
+}
+
+.practice-google-calendar-settings form input {
+  flex: 1 1 14rem;
+}
+
+.practice-google-calendar-people,
+.practice-google-calendar-mappings {
+  display: grid;
+  gap: 0.65rem;
+  width: 100%;
+}
+
+.practice-google-calendar-person,
+.practice-google-calendar-mapping {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  padding: 0.75rem;
+}
+
+.practice-google-calendar-person label,
+.practice-google-calendar-mapping > span {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.practice-google-calendar-person label:first-child {
+  flex: 1 1 14rem;
+}
+
+.practice-google-calendar-person label span,
+.practice-google-calendar-mapping small {
+  color: var(--muted-foreground);
+  font-size: 0.82rem;
+}
+
+.practice-google-calendar-person input[type="color"] {
+  width: 3rem;
+  height: 2.5rem;
+  padding: 0.2rem;
+}
+
+.practice-google-calendar-person input[type="number"] {
+  width: 5rem;
+  max-width: 5rem;
+}
+
+.practice-google-calendar-mapping {
+  align-items: center;
+  justify-content: space-between;
+}
+
+.practice-google-calendar-mapping > span {
+  min-width: 0;
+}
+
+.practice-google-calendar-mapping strong {
+  overflow-wrap: anywhere;
+}
+
+.practice-google-calendar-mapping select {
+  flex: 0 1 18rem;
+  min-width: min(100%, 14rem);
+}
+
+@media (max-width: 767px) {
+  .practice-google-calendar-person {
+    align-items: stretch;
+  }
+
+  .practice-google-calendar-person button {
+    flex: 1 1 auto;
+  }
+
+  .practice-google-calendar-mapping {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .practice-google-calendar-mapping select {
+    width: 100%;
+    max-width: none;
+  }
+}

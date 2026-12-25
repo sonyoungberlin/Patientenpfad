@@ -1,0 +1,48 @@
+export type NormalizedPlanningShift = {
+  practiceId: string;
+  sourceId: string;
+  personId: string;
+  startAt: string;
+  endAt: string;
+  timeZone: string;
+  label: string | null;
+  externalRef: string | null;
+  occurrenceKey: string | null;
+};
+
+export type PlanningProviderId = "GOOGLE_CALENDAR";
+
+export type PlanningResource = {
+  externalResourceId: string;
+  timeZone: string | null;
+  personId: string | null;
+};
+
+export type PlanningProviderRequest = {
+  practiceId: string;
+  sourceId: string;
+  startDate: string;
+  endDate: string;
+  resources: PlanningResource[];
+};
+
+export type PlanningSourceProvider = {
+  id: PlanningProviderId;
+  fetchShifts(request: PlanningProviderRequest): Promise<NormalizedPlanningShift[]>;
+};
+
+export type PlanningProviderErrorKind =
+  | "not_configured"
+  | "authorization"
+  | "incomplete"
+  | "technical";
+
+export class PlanningProviderError extends Error {
+  constructor(
+    readonly kind: PlanningProviderErrorKind,
+    message: string,
+  ) {
+    super(message);
+    this.name = "PlanningProviderError";
+  }
+}

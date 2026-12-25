@@ -48,6 +48,74 @@ export function getDateKeyWeekday(dateKey: string): number {
   return new Date(Date.UTC(year, month - 1, day, 12)).getUTCDay();
 }
 
+export function localDateTimeToInstant(
+  dateKey: string,
+  time: string,
+  timeZone = PLANNING_TIME_ZONE,
+): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || !/^\d{2}:\d{2}$/.test(time)) {
+    throw new RangeError("Ungültiges lokales Datum oder Uhrzeit.");
+  }
+  const [year, month, day] = dateKey.split("-").map(Number);
+  const [hour, minute] = time.split(":").map(Number);
+  const parsedDate = new Date(`${dateKey}T00:00:00.000Z`);
+  if (
+    parsedDate.toISOString().slice(0, 10) !== dateKey ||
+    hour > 23 ||
+    minute > 59
+  ) {
+    throw new RangeError("Ungültiges lokales Datum oder Uhrzeit.");
+  }
+  const target = Date.UTC(year, month - 1, day, hour, minute);
+  let guess = target;
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const fields = Object.fromEntries(
+      formatter.formatToParts(new Date(guess)).map(({ type, value }) => [type, value]),
+    );
+    const observed = Date.UTC(
+      Number(fields.year),
+      Number(fields.month) - 1,
+      Number(fields.day),
+      Number(fields.hour),
+      Number(fields.minute),
+    );
+    const correction = target - observed;
+    guess += correction;
+    if (correction === 0) return new Date(guess).toISOString();
+  }
+  throw new RangeError("Die lokale Uhrzeit existiert in dieser Zeitzone nicht.");
+}
+
+export function dateTimeInTimeZone(
+  instant: string,
+  timeZone: string,
+): { date: string; time: string } {
+  const date = new Date(instant);
+  if (!Number.isFinite(date.getTime())) throw new RangeError("Ungültiger Zeitpunkt.");
+  const fields = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date).map(({ type, value }) => [type, value]));
+  return {
+    date: `${fields.year}-${fields.month}-${fields.day}`,
+    time: `${fields.hour}:${fields.minute}`,
+  };
+}
+
 export function getIsoWeekNumber(dateKey: string): number {
   const [year, month, day] = dateKey.split("-").map(Number);
   const date = new Date(Date.UTC(year, month - 1, day, 12));

@@ -975,6 +975,49 @@ export async function requireOfficePlanningAccessFromCookies(): Promise<SessionA
   return allowed ? account : null;
 }
 
+/** Request-Guard für die Schichtübersicht und deren Datumsbereich-API. */
+export async function requireOfficePlanningAccess(
+  req: NextRequest,
+): Promise<RequireResult> {
+  const { canAccessOfficeCases } = await import("./office/scope");
+
+  const account = await getSessionAccount(req);
+  if (!account) {
+    return {
+      account: null,
+      error: NextResponse.json(
+        { ok: false, error: "Nicht angemeldet." },
+        { status: 401 },
+      ),
+    };
+  }
+  if (!effectiveFlags(account).is_approved || !canAccessOfficeCases(account)) {
+    return {
+      account: null,
+      error: NextResponse.json(
+        { ok: false, error: "Office-Bereich nicht freigeschaltet." },
+        { status: 403 },
+      ),
+    };
+  }
+
+  const allowed = hasCurrentPracticeRole(
+    account,
+    [PracticeRole.OWNER, PracticeRole.ADMIN, PracticeRole.USER],
+    { allowNoPracticeFallback: false },
+  );
+  if (!allowed) {
+    return {
+      account: null,
+      error: NextResponse.json(
+        { ok: false, error: "Rolle nicht ausreichend." },
+        { status: 403 },
+      ),
+    };
+  }
+  return { account, error: null };
+}
+
 /** Guard für allgemeine Office-Fälle (Fallverwaltung): OWNER/ADMIN only. */
 export async function requireOfficeCasesManagementAccess(
   req: NextRequest,
