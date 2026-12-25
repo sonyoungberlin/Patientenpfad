@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requirePracticeOrganizationOwner } from "@/lib/practiceOrganization/access";
+import { canAddOrganizationContent, readOrganizationLibrary, templateContentRefs, validateTemplateContent } from "@/lib/practiceOrganization/library";
 import {
+  parseContentRefs,
   parseIdList,
   parseLabel,
   parseSortOrder,
@@ -47,8 +49,13 @@ export async function GET(request: NextRequest) {
       }),
     ]);
 
+    const library = await readOrganizationLibrary(practiceId, [
+      ...groups.flatMap((group) => parseContentRefs(group.content_refs) ?? []),
+      ...templates.flatMap((template) => templateContentRefs(validateTemplateStructure(template.structure))),
+    ], true);
     return NextResponse.json({
       ok: true,
+      library,
       people: people.map((person) => ({
         id: person.id,
         name: person.name,
@@ -124,9 +131,10 @@ export async function POST(request: NextRequest) {
         const sortOrder = parseSortOrder(body.sortOrder ?? 0);
         const areaIds = parseIdList(body.areaIds ?? []);
         const personIds = parseIdList(body.personIds ?? []);
+        const content = parseContentRefs(body.content ?? []);
         const window = parseTimeWindow(body.startTime ?? null, body.endTime ?? null);
-        if (!name || sortOrder === null || !areaIds || !personIds || window === undefined) return invalidInput();
-        if (!(await hasAreas(practiceId, areaIds)) || !(await hasPeople(practiceId, personIds))) return invalidReferences();
+        if (!name || sortOrder === null || !areaIds || !personIds || !content || window === undefined) return invalidInput();
+        if (!(await hasAreas(practiceId, areaIds)) || !(await hasPeople(practiceId, personIds)) || !(await canAddOrganizationContent(practiceId, content))) return invalidReferences();
         const group = await prisma.$transaction(async (tx) => {
           const created = await tx.practiceOrganizationGroup.create({
             data: {
@@ -135,6 +143,7 @@ export async function POST(request: NextRequest) {
               sort_order: sortOrder,
               start_minute_of_day: window?.startMinuteOfDay ?? null,
               end_minute_of_day: window?.endMinuteOfDay ?? null,
+              content_refs: content,
             },
           });
           if (areaIds.length) await tx.practiceOrganizationGroupArea.createMany({ data: areaIds.map((area_id) => ({ practice_id: practiceId, group_id: created.id, area_id })) });
@@ -157,7 +166,7 @@ export async function POST(request: NextRequest) {
         const sortOrder = parseSortOrder(body.sortOrder ?? 0);
         const structure = validateTemplateStructure(body.structure);
         if (!title || description === undefined || sortOrder === null || !structure) return invalidInput();
-        if (!(await hasTemplateReferences(practiceId, structure))) return invalidReferences();
+        if (!(await hasTemplateReferences(practiceId, structure)) || !(await validateTemplateContent(practiceId, structure))) return invalidReferences();
         const template = await prisma.$transaction(async (tx) => {
           const created = await tx.practiceOrganizationTemplate.create({
             data: { practice_id: practiceId, title, description, sort_order: sortOrder, structure: structure as Prisma.InputJsonValue },

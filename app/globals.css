@@ -1233,6 +1233,22 @@ summary {
   gap: 0.65rem;
 }
 
+.practice-organization-content {
+  display: grid;
+  gap: 0.5rem;
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.practice-organization-content select {
+  max-width: 100%;
+}
+
+.practice-organization-content > button {
+  justify-self: start;
+}
+
 .practice-google-calendar-person label,
 .practice-google-calendar-mapping > span {
   display: grid;

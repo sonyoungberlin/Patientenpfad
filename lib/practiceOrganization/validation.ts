@@ -1,3 +1,25 @@
+export type OrganizationContentRef = { kind: "process" | "chain" | "block"; id: string };
+
+export function contentKey(ref: OrganizationContentRef): string {
+  return `${ref.kind}:${ref.id}`;
+}
+
+export function parseContentRefs(value: unknown): OrganizationContentRef[] | null {
+  if (!Array.isArray(value) || value.length > 100) return null;
+  const keys = new Set<string>();
+  const refs: OrganizationContentRef[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry) || (entry.kind !== "process" && entry.kind !== "chain" && entry.kind !== "block") ||
+      typeof entry.id !== "string" || !entry.id.trim() || entry.id.length > 191) return null;
+    const ref: OrganizationContentRef = { kind: entry.kind, id: entry.id };
+    const key = contentKey(ref);
+    if (keys.has(key)) return null;
+    keys.add(key);
+    refs.push(ref);
+  }
+  return refs;
+}
+
 export type OrganizationFunctionSlot = {
   id: string;
   title: string;
@@ -10,11 +32,13 @@ export type OrganizationTemplateGroup = {
   groupId: string;
   sortOrder: number;
   sharedBlockIds: string[];
+  additionalContent?: OrganizationContentRef[];
+  omittedContent?: OrganizationContentRef[];
   functions: OrganizationFunctionSlot[];
 };
 
 export type OrganizationTemplateStructure = {
-  version: 1;
+  version: 1 | 2;
   groups: OrganizationTemplateGroup[];
   ungroupedFunctions: OrganizationFunctionSlot[];
 };
@@ -63,7 +87,7 @@ export function formatClockTime(value: number | null): string {
 }
 
 export function validateTemplateStructure(value: unknown): OrganizationTemplateStructure | null {
-  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.groups) || !Array.isArray(value.ungroupedFunctions)) {
+  if (!isRecord(value) || (value.version !== 1 && value.version !== 2) || !Array.isArray(value.groups) || !Array.isArray(value.ungroupedFunctions)) {
     return null;
   }
   if (value.groups.length > 50 || value.ungroupedFunctions.length > 100) return null;
@@ -79,12 +103,29 @@ export function validateTemplateStructure(value: unknown): OrganizationTemplateS
     const sharedBlockIds = parseIdList(entry.sharedBlockIds, 100);
     const functions = validateFunctionSlots(entry.functions, functionIds);
     if (sortOrder === null || !sharedBlockIds || !functions) return null;
-    groups.push({ groupId: entry.groupId, sortOrder, sharedBlockIds, functions });
+    const placement: OrganizationTemplateGroup = { groupId: entry.groupId, sortOrder, sharedBlockIds, functions };
+    if (value.version === 2) {
+      const additionalContent = parseContentRefs(entry.additionalContent ?? []);
+      const omittedContent = parseContentRefs(entry.omittedContent ?? []);
+      if (!additionalContent || !omittedContent) return null;
+      placement.additionalContent = additionalContent;
+      placement.omittedContent = omittedContent;
+    }
+    groups.push(placement);
   }
 
   const ungroupedFunctions = validateFunctionSlots(value.ungroupedFunctions, functionIds);
   if (!ungroupedFunctions) return null;
-  return { version: 1, groups, ungroupedFunctions };
+  return { version: value.version, groups, ungroupedFunctions };
+}
+
+export function resolveGroupContent(defaults: OrganizationContentRef[], placement: OrganizationTemplateGroup): OrganizationContentRef[] {
+  const omitted = new Set((placement.omittedContent ?? []).map(contentKey));
+  const selected = new Map<string, OrganizationContentRef>();
+  for (const ref of [...defaults.filter((ref) => !omitted.has(contentKey(ref))),
+    ...placement.sharedBlockIds.map((id): OrganizationContentRef => ({ kind: "block", id })),
+    ...placement.additionalContent ?? []]) selected.set(contentKey(ref), ref);
+  return [...selected.values()];
 }
 
 function validateFunctionSlots(

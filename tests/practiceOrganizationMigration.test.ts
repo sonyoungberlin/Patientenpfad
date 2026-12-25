@@ -6,7 +6,15 @@ const migration = readFileSync(path.join(
   "prisma/migrations/20261216000000_add_organization_foundation/migration.sql",
 ), "utf8");
 
+const libraryMigration = readFileSync(path.join(
+  process.cwd(),
+  "prisma/migrations/20261225000000_add_organization_library_references/migration.sql",
+), "utf8");
+
 describe("Organisationsgrundlagen-Migration", () => {
+  it("ergänzt nur die Gruppenreferenzen und lässt bestehende Gruppen ohne Inhalte gültig", () => {
+    expect(libraryMigration.trim()).toMatch(/^ALTER TABLE "PracticeOrganizationGroup"\s+ADD COLUMN "content_refs" JSONB NOT NULL DEFAULT '\[\]'::jsonb;$/);
+  });
   it("verankert Planperson- und Bereichszuordnungen an derselben Praxis", () => {
     expect(migration).toMatch(/FOREIGN KEY \("person_id", "practice_id"\) REFERENCES "PracticePlanningPerson"\("id", "practice_id"\)/);
     expect(migration).toMatch(/FOREIGN KEY \("area_id", "practice_id"\) REFERENCES "PracticePlanningArea"\("id", "practice_id"\)/);

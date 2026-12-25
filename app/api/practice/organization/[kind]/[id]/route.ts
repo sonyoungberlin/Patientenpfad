@@ -3,7 +3,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requirePracticeOrganizationOwner } from "@/lib/practiceOrganization/access";
+import { canAddOrganizationContent, validateTemplateContent } from "@/lib/practiceOrganization/library";
 import {
+  parseContentRefs,
   parseIdList,
   parseLabel,
   parseSortOrder,
@@ -183,8 +185,12 @@ async function updateGroup(practiceId: string, id: string, body: Record<string, 
   const archivedAt = parseArchivedAt(body.archived);
   if (!name || sortOrder === null || !areaIds || !personIds || window === undefined || archivedAt === undefined) return invalidInput();
   if (!(await hasAreas(practiceId, areaIds, true)) || !(await hasPeople(practiceId, personIds))) return invalidReferences();
-  const exists = await prisma.practiceOrganizationGroup.findFirst({ where: { id, practice_id: practiceId }, select: { id: true } });
+  const exists = await prisma.practiceOrganizationGroup.findFirst({ where: { id, practice_id: practiceId }, select: { content_refs: true } });
   if (!exists) return notFound();
+  const previousContent = parseContentRefs(exists.content_refs) ?? [];
+  const content = body.content === undefined ? undefined : parseContentRefs(body.content);
+  if (content === null) return invalidInput();
+  if (content && !(await canAddOrganizationContent(practiceId, content, previousContent))) return invalidReferences();
 
   await prisma.$transaction(async (tx) => {
     await tx.practiceOrganizationGroup.updateMany({
@@ -195,6 +201,7 @@ async function updateGroup(practiceId: string, id: string, body: Record<string, 
         start_minute_of_day: window?.startMinuteOfDay ?? null,
         end_minute_of_day: window?.endMinuteOfDay ?? null,
         archived_at: archivedAt,
+        ...(content ? { content_refs: content } : {}),
       },
     });
     await tx.practiceOrganizationGroupArea.deleteMany({ where: { practice_id: practiceId, group_id: id } });
@@ -213,8 +220,9 @@ async function updateTemplate(practiceId: string, id: string, body: Record<strin
   const archivedAt = parseArchivedAt(body.archived);
   if (!title || description === undefined || sortOrder === null || !structure || archivedAt === undefined) return invalidInput();
   if (!(await hasTemplateReferences(practiceId, structure))) return invalidReferences();
-  const exists = await prisma.practiceOrganizationTemplate.findFirst({ where: { id, practice_id: practiceId }, select: { id: true } });
+  const exists = await prisma.practiceOrganizationTemplate.findFirst({ where: { id, practice_id: practiceId }, select: { structure: true } });
   if (!exists) return notFound();
+  if (!(await validateTemplateContent(practiceId, structure, validateTemplateStructure(exists.structure)))) return invalidReferences();
 
   await prisma.$transaction(async (tx) => {
     await tx.practiceOrganizationTemplate.updateMany({
@@ -280,7 +288,7 @@ function templateSuggestsPerson(value: unknown, personId: string): boolean {
 function cloneTemplateStructure(structure: OrganizationTemplateStructure): OrganizationTemplateStructure {
   const cloneFunctions = (functions: OrganizationFunctionSlot[]) => functions.map((slot) => ({ ...slot, id: randomUUID() }));
   return {
-    version: 1,
+    version: structure.version,
     groups: structure.groups.map((group) => ({ ...group, functions: cloneFunctions(group.functions) })),
     ungroupedFunctions: cloneFunctions(structure.ungroupedFunctions),
   };

@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import type { OrganizationFunctionSlot, OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
+import { contentKey, type OrganizationContentRef, type OrganizationFunctionSlot, type OrganizationTemplateGroup, type OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
+import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
+import OrganizationContentPicker, { OrganizationContentPreview } from "./OrganizationContentPicker";
 
 type Area = { id: string; name: string; sort_order: number; archived_at: string | null };
 type Group = {
@@ -13,6 +15,7 @@ type Group = {
   archived_at: string | null;
   areaIds: string[];
   personIds: string[];
+  content_refs: OrganizationContentRef[];
 };
 type Person = { id: string; name: string; initials: string; color: string; position: number; areaIds: string[]; groupIds: string[] };
 type Block = { id: string; title: string; description: string | null; sort_order: number; archived_at: string | null };
@@ -25,7 +28,7 @@ type Template = {
   groupIds: string[];
   archived_at: string | null;
 };
-type Settings = { people: Person[]; areas: Area[]; groups: Group[]; blocks: Block[]; templates: Template[] };
+type Settings = { people: Person[]; areas: Area[]; groups: Group[]; blocks: Block[]; templates: Template[]; library: OrganizationLibraryItem[] };
 
 const EMPTY_STRUCTURE: OrganizationTemplateStructure = { version: 1, groups: [], ungroupedFunctions: [] };
 
@@ -35,6 +38,8 @@ export default function OrganizationSettingsClient() {
   const [message, setMessage] = useState("");
   const [blockSearch, setBlockSearch] = useState("");
   const [templateSearch, setTemplateSearch] = useState("");
+  const [newGroupContent, setNewGroupContent] = useState<OrganizationContentRef[]>([]);
+  const [groupContentEdits, setGroupContentEdits] = useState<Record<string, OrganizationContentRef[]>>({});
 
   async function loadSettings() {
     const response = await fetch("/api/practice/organization", { cache: "no-store" });
@@ -111,6 +116,7 @@ export default function OrganizationSettingsClient() {
 
   const activeAreas = settings.areas.filter((area) => !area.archived_at);
   const activeGroups = settings.groups.filter((group) => !group.archived_at);
+  const library = settings.library;
   const visibleBlocks = settings.blocks.filter((block) =>
     `${block.title} ${block.description ?? ""}`.toLocaleLowerCase("de").includes(blockSearch.toLocaleLowerCase("de")),
   );
@@ -194,20 +200,23 @@ export default function OrganizationSettingsClient() {
       <section aria-labelledby="organization-groups-heading">
         <h2 id="organization-groups-heading">Organisationsgruppen</h2>
         <p className="text-muted">Ein Endzeitpunkt vor dem Startzeitpunkt bezeichnet ein Zeitfenster über Mitternacht.</p>
-        <form onSubmit={(event) => createEntity(event, "group", (data) => ({
-          name: text(data, "name"),
-          sortOrder: number(data, "sortOrder"),
-          startTime: text(data, "startTime"),
-          endTime: text(data, "endTime"),
-          areaIds: values(data, "areaIds"),
-          personIds: values(data, "personIds"),
-        }))}>
+        <form onSubmit={async (event) => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          const data = new FormData(form);
+          if (await mutate("/api/practice/organization", "POST", {
+            kind: "group", name: text(data, "name"), sortOrder: number(data, "sortOrder"),
+            startTime: text(data, "startTime"), endTime: text(data, "endTime"),
+            areaIds: values(data, "areaIds"), personIds: values(data, "personIds"), content: newGroupContent,
+          }, form)) setNewGroupContent([]);
+        }}>
           <label>Bezeichnung <input name="name" maxLength={100} required disabled={busy} /></label>
           <label>Start <input name="startTime" type="time" disabled={busy} /></label>
           <label>Ende <input name="endTime" type="time" disabled={busy} /></label>
           <label>Reihenfolge <input name="sortOrder" type="number" min={0} defaultValue={settings.groups.length} disabled={busy} /></label>
           <MultiSelect label="Bereiche (optional)" name="areaIds" options={activeAreas.map((area) => ({ id: area.id, label: area.name }))} selected={[]} disabled={busy} />
           <MultiSelect label="Planpersonen (optional)" name="personIds" options={settings.people.map((person) => ({ id: person.id, label: person.name }))} selected={[]} disabled={busy} />
+          <OrganizationContentPicker label="Standardinhalte" library={library} selected={newGroupContent} onChange={setNewGroupContent} disabled={busy} />
           <button type="submit" disabled={busy}>Gruppe hinzufügen</button>
         </form>
         <div className="practice-organization-list">
@@ -224,6 +233,7 @@ export default function OrganizationSettingsClient() {
                   endTime: text(data, "endTime"),
                   areaIds: values(data, "areaIds"),
                   personIds: values(data, "personIds"),
+                  content: groupContentEdits[group.id] ?? group.content_refs,
                   archived: Boolean(group.archived_at),
                 });
               }}>
@@ -233,6 +243,8 @@ export default function OrganizationSettingsClient() {
                 <label>Reihenfolge <input name="sortOrder" type="number" min={0} defaultValue={group.sort_order} required disabled={busy} /></label>
                 <MultiSelect label="Bereiche" name="areaIds" options={settings.areas.map((area) => ({ id: area.id, label: `${area.name}${area.archived_at ? " (archiviert)" : ""}` }))} selected={group.areaIds} disabled={busy} />
                 <MultiSelect label="Planpersonen" name="personIds" options={settings.people.map((person) => ({ id: person.id, label: person.name }))} selected={group.personIds} disabled={busy} />
+                <OrganizationContentPicker label="Standardinhalte" library={library} selected={groupContentEdits[group.id] ?? group.content_refs} disabled={busy}
+                  onChange={(content) => setGroupContentEdits((current) => ({ ...current, [group.id]: content }))} />
                 <button type="submit" disabled={busy}>Speichern</button>
                 <button type="button" disabled={busy} onClick={() => archiveEntity("group", group, {
                   name: group.name,
@@ -289,6 +301,7 @@ export default function OrganizationSettingsClient() {
         <p className="text-muted">Vorlagen legen Gruppen und Funktionen vor. Die spätere Besetzung eines konkreten Plans bleibt manuell.</p>
         <TemplateEditor
           groups={settings.groups}
+          library={library}
           blocks={settings.blocks}
           people={settings.people}
           busy={busy}
@@ -302,6 +315,7 @@ export default function OrganizationSettingsClient() {
               <summary>{template.title}{template.archived_at ? " · archiviert" : ""}</summary>
               <TemplateEditor
                 template={template}
+                library={library}
                 groups={settings.groups}
                 blocks={settings.blocks}
                 people={settings.people}
@@ -324,6 +338,7 @@ export default function OrganizationSettingsClient() {
 type TemplateEditorProps = {
   template?: Template;
   groups: Group[];
+  library: OrganizationLibraryItem[];
   blocks: Block[];
   people: Person[];
   busy: boolean;
@@ -333,7 +348,7 @@ type TemplateEditorProps = {
   onArchive?: () => void;
 };
 
-function TemplateEditor({ template, groups, blocks, people, busy, submitLabel, onSave, onDuplicate, onArchive }: TemplateEditorProps) {
+function TemplateEditor({ template, groups, library, blocks, people, busy, submitLabel, onSave, onDuplicate, onArchive }: TemplateEditorProps) {
   const [structure, setStructure] = useState(template?.structure ?? EMPTY_STRUCTURE);
   const [targetGroupId, setTargetGroupId] = useState("");
   const [newFunctionTitle, setNewFunctionTitle] = useState("");
@@ -341,6 +356,13 @@ function TemplateEditor({ template, groups, blocks, people, busy, submitLabel, o
   const [newSuggestedPersonId, setNewSuggestedPersonId] = useState("");
   const availableGroups = groups.filter((group) => !group.archived_at);
   const blockOptions = blocks.map((block) => ({ id: block.id, label: `${block.title}${block.archived_at ? " (archiviert)" : ""}` }));
+  const libraryByKey = new Map(library.map((item) => [contentKey(item), item]));
+
+  function changeContent(groupId: string, update: Pick<OrganizationTemplateGroup, "additionalContent" | "omittedContent">) {
+    setStructure((current) => ({ ...current, version: 2, groups: current.groups.map((group) =>
+      group.groupId === groupId ? { ...group, ...update } : group),
+    }));
+  }
 
   function toggleGroup(groupId: string, selected: boolean) {
     setStructure((current) => {
@@ -433,16 +455,39 @@ function TemplateEditor({ template, groups, blocks, people, busy, submitLabel, o
     </fieldset>
     {structure.groups.map((placement) => {
       const group = groups.find((item) => item.id === placement.groupId);
+      const defaults = group?.content_refs ?? [];
+      const omitted = placement.omittedContent ?? [];
+      const defaultKeys = new Set(defaults.map(contentKey));
+      const omissionsByKey = new Set(omitted.map(contentKey));
+      const legacyBlocks = placement.sharedBlockIds.map((id): OrganizationContentRef => ({ kind: "block", id }));
       return <fieldset key={placement.groupId}>
         <legend>{group?.name ?? "Archivierte Gruppe"}</legend>
         <label>Reihenfolge <input type="number" min={0} value={placement.sortOrder} onChange={(event) => setStructure((current) => ({
           ...current,
           groups: current.groups.map((item) => item.groupId === placement.groupId ? { ...item, sortOrder: Number(event.target.value) } : item),
         }))} disabled={busy} /></label>
-        <MultiSelect label="Gemeinsame Organisationsbausteine" name={`shared-${placement.groupId}`} options={blockOptions} selected={placement.sharedBlockIds} disabled={busy} onChange={(ids) => setStructure((current) => ({
+        {placement.sharedBlockIds.length > 0 && <MultiSelect label="Bestehende gemeinsame Organisationsbausteine" name={`shared-${placement.groupId}`} options={blockOptions.filter((option) => placement.sharedBlockIds.includes(option.id))} selected={placement.sharedBlockIds} disabled={busy} onChange={(ids) => setStructure((current) => ({
           ...current,
           groups: current.groups.map((item) => item.groupId === placement.groupId ? { ...item, sharedBlockIds: ids } : item),
-        }))} />
+        }))} />}
+        {(defaults.length > 0 || omitted.length > 0) && <fieldset>
+          <legend>Standardinhalte der Gruppe</legend>
+          {[...defaults, ...omitted.filter((ref) => !defaultKeys.has(contentKey(ref)))].map((ref) => {
+            const key = contentKey(ref);
+            const item = libraryByKey.get(key);
+            const isOmitted = omissionsByKey.has(key);
+            return <div key={key}>
+              <OrganizationContentPreview reference={ref} item={item} />
+              <label className="practice-organization-check"><input type="checkbox" checked={isOmitted} disabled={busy}
+                onChange={(event) => changeContent(placement.groupId, { omittedContent: event.target.checked ? [...omitted, ref] : omitted.filter((entry) => contentKey(entry) !== key) })} />
+                {item?.title ?? "Inhalt"} in dieser Vorlage auslassen{!defaultKeys.has(key) ? " (nicht mehr in der Gruppe)" : ""}
+              </label>
+            </div>;
+          })}
+        </fieldset>}
+        <OrganizationContentPicker label="Ergänzungen dieser Vorlage" library={library} selected={placement.additionalContent ?? []}
+          excluded={[...defaults, ...legacyBlocks]} disabled={busy}
+          onChange={(additionalContent) => changeContent(placement.groupId, { additionalContent })} />
         {placement.functions.map((slot) => renderSlot(slot, placement.groupId))}
       </fieldset>;
     })}
@@ -460,7 +505,7 @@ function TemplateEditor({ template, groups, blocks, people, busy, submitLabel, o
             event.preventDefault();
             addFunction();
           }
-        }} maxLength={100} required disabled={busy} /></label>
+        }} maxLength={100} disabled={busy} /></label>
         <MultiSelect label="Organisationsbausteine" name="functionBlockIds" options={blockOptions} selected={newFunctionBlockIds} disabled={busy} onChange={setNewFunctionBlockIds} />
         <label>Optionale Personenvorgabe
           <select value={newSuggestedPersonId} onChange={(event) => setNewSuggestedPersonId(event.target.value)} disabled={busy}>
@@ -497,10 +542,12 @@ function MultiSelect({
 }) {
   return <label>{label}
     <select
+      key={onChange ? name : `${name}:${JSON.stringify(selected)}`}
       name={name}
       multiple
       size={onChange ? Math.min(Math.max(options.length, 2), 5) : 4}
-      value={selected}
+      value={onChange ? selected : undefined}
+      defaultValue={onChange ? undefined : selected}
       onChange={onChange ? (event) => onChange(Array.from(event.currentTarget.selectedOptions, (option) => option.value)) : undefined}
       disabled={disabled}
     >

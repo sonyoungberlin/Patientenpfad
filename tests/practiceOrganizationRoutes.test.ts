@@ -14,6 +14,8 @@ const mockPrisma = {
   practiceOrganizationTemplateGroup: { createMany: jest.fn(), deleteMany: jest.fn() },
   practicePlanningResourceMapping: { count: jest.fn() },
   googleCalendarSelection: { count: jest.fn() },
+  practiceCatalogEntry: { findMany: jest.fn() },
+  practiceCaseChain: { findMany: jest.fn() },
 };
 mockPrisma.$transaction.mockImplementation((callback: (transaction: unknown) => unknown) => callback(mockPrisma));
 
@@ -62,11 +64,28 @@ function params(kind: string, id: string) {
   return { params: Promise.resolve({ kind, id }) };
 }
 
+const processRef = { kind: "process", id: "process-1" } as const;
+const chainRef = { kind: "chain", id: "chain-1" } as const;
+const blockRef = { kind: "block", id: "block-1" } as const;
+const processEntry = {
+  id: processRef.id, title: "Sprechstundenvorbereitung", description: null, version: 2,
+  is_catalog_active: true, is_current_version: true,
+  snapshot: { processKind: "practice-workflow", snapshotVersion: 2, caseProfileId: "profile-1", caseProfileTitle: "Vorbereitung",
+    completedAt: "2026-12-25", checkpoints: [{ checkpointId: "check-1", checkpointTitle: "Arbeitsplatz", decision: "OPTIONAL",
+      definition: { checkpointId: "check-1", checkpointTitle: "Arbeitsplatz", checkpointAnchors: [], selectedAnchorIds: [], implementation: "Material bereitstellen" } }] },
+};
+const chainEntry = {
+  id: chainRef.id, name: "Vormittag", status: "READY", version: 1, revisions: [],
+  definition: { startStepId: "step-1", steps: [{ id: "step-1", catalogEntryId: processRef.id }],
+    transitions: [{ id: "end", fromStepId: "step-1", kind: "DIRECT", targetStepId: null }] },
+};
+
 describe("Owner-geschützte Organisationsgrundlagen", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockState.role = "OWNER";
     mockState.isAdmin = false;
+    db.practicePlanningPerson.findMany.mockResolvedValue([]);
     db.practicePlanningPerson.count.mockResolvedValue(0);
     db.practicePlanningPerson.create.mockResolvedValue({ id: "person-new", name: "Alex Team" });
     db.practicePlanningPerson.findFirst.mockResolvedValue({ id: "person-1" });
@@ -89,6 +108,94 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     db.practiceOrganizationTemplateGroup.createMany.mockResolvedValue({ count: 1 });
     db.practicePlanningResourceMapping.count.mockResolvedValue(0);
     db.googleCalendarSelection.count.mockResolvedValue(0);
+    db.practiceCatalogEntry.findMany.mockResolvedValue([]);
+    db.practiceCaseChain.findMany.mockResolvedValue([]);
+  });
+
+  it("speichert alle drei Inhaltsarten in Reihenfolge und löst nur praxisgebundene Fassungen auf", async () => {
+    db.practiceCatalogEntry.findMany.mockResolvedValue([processEntry]);
+    db.practiceCaseChain.findMany.mockResolvedValue([chainEntry]);
+    db.practiceOrganizationBlock.findMany.mockResolvedValue([{ id: blockRef.id, title: "Kurzinfo", archived_at: null }]);
+    const content = [chainRef, blockRef, processRef];
+    const response = await POST(request("POST", { kind: "group", name: "Vormittag", content }));
+    expect(response.status).toBe(201);
+    expect(db.practiceOrganizationGroup.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ content_refs: content }) }));
+    for (const model of [db.practiceCaseChain, db.practiceCatalogEntry, db.practiceOrganizationBlock]) {
+      expect(model.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ practice_id: "practice-1" }) }));
+    }
+  });
+
+  it.each([processRef, chainRef, blockRef])("weist nicht zur Praxis gehörenden Inhalt $kind ab", async (ref) => {
+    const response = await POST(request("POST", { kind: "group", name: "Vormittag", content: [ref] }));
+    expect(response.status).toBe(422);
+    expect(db.practiceOrganizationGroup.create).not.toHaveBeenCalled();
+  });
+
+  it("weist eine praxisfremde oder fehlende Prozessfassung innerhalb einer Kette ab", async () => {
+    db.practiceCaseChain.findMany.mockResolvedValue([chainEntry]);
+    const response = await POST(request("POST", { kind: "group", name: "Vormittag", content: [chainRef] }));
+    expect(response.status).toBe(422);
+    expect(db.practiceCatalogEntry.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {
+      practice_id: "practice-1", OR: [{ id: { in: [processRef.id] } }],
+    } }));
+    expect(db.practiceOrganizationGroup.create).not.toHaveBeenCalled();
+  });
+
+  it("zeigt deaktivierte und ersetzte Fassungen ohne automatische Ersetzung", async () => {
+    db.practiceOrganizationGroup.findMany.mockResolvedValue([{ id: "group-1", content_refs: [processRef, chainRef], area_memberships: [], person_memberships: [] }]);
+    db.practiceCatalogEntry.findMany.mockResolvedValue([{ ...processEntry, is_catalog_active: false, is_current_version: false },
+      { ...processEntry, id: "new-process", version: 3 }]);
+    db.practiceCaseChain.findMany.mockResolvedValue([{ ...chainEntry, status: "DEACTIVATED", revisions: [{ id: "new-chain" }] }]);
+    const response = await GET(request("GET"));
+    const payload = await response.json();
+    expect(response.status).toBe(200);
+    expect(payload.groups[0].content_refs).toEqual([processRef, chainRef]);
+    expect(payload.library).toEqual(expect.arrayContaining([
+      expect.objectContaining({ ...processRef, selectable: false, notices: ["Deaktiviert", "Durch neuere Fassung ersetzt"],
+        standards: [expect.objectContaining({ decision: "OPTIONAL", implementation: "Material bereitstellen" })] }),
+      expect.objectContaining({ id: "new-process", version: 3, selectable: true }),
+      expect.objectContaining({ ...chainRef, selectable: false, steps: [expect.objectContaining({ processId: processRef.id, version: 2 })],
+        notices: expect.arrayContaining(["Deaktiviert", "Durch neuere Kettenfassung ersetzt", "Enthält deaktivierte Prozessfassungen"]) }),
+    ]));
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("weist nicht veröffentlichte oder ersetzte Prozessfassungen bei einer Neuzuordnung ab", async () => {
+    for (const entry of [{ ...processEntry, is_current_version: false }, { ...processEntry, snapshot: { ...processEntry.snapshot, completedAt: undefined } }]) {
+      db.practiceCatalogEntry.findMany.mockResolvedValue([entry]);
+      const response = await POST(request("POST", { kind: "group", name: "Vormittag", content: [processRef] }));
+      expect(response.status).toBe(422);
+    }
+    expect(db.practiceOrganizationGroup.create).not.toHaveBeenCalled();
+  });
+
+  it("sortiert und entfernt vorhandene Zuordnungen ohne Bibliothekszugriff oder Quelllöschung", async () => {
+    db.practiceOrganizationGroup.findFirst.mockResolvedValue({ content_refs: [processRef, chainRef, blockRef] });
+    const response = await PATCH(request("PATCH", { name: "Vormittag", sortOrder: 0, content: [blockRef, processRef] }), params("group", "group-1"));
+    expect(response.status).toBe(200);
+    expect(db.practiceOrganizationGroup.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ content_refs: [blockRef, processRef] }) }));
+    expect(db.practiceCaseChain.findMany).not.toHaveBeenCalled();
+    expect(db.practiceCatalogEntry.findMany).not.toHaveBeenCalled();
+    expect(db.practiceOrganizationBlock.findMany).not.toHaveBeenCalled();
+  });
+
+  it("speichert in V2 nur Ergänzungen und Auslassungen, keine Kopie der Gruppenstandards", async () => {
+    db.practiceOrganizationGroup.findMany.mockResolvedValue([{ id: "group-1", content_refs: [chainRef] }]);
+    db.practiceCatalogEntry.findMany.mockResolvedValue([processEntry]);
+    const structure = { version: 2, groups: [{ groupId: "group-1", sortOrder: 0, sharedBlockIds: [],
+      functions: [], additionalContent: [processRef], omittedContent: [chainRef] }], ungroupedFunctions: [] };
+    const response = await POST(request("POST", { kind: "template", title: "Vormittag", structure }));
+    expect(response.status).toBe(201);
+    expect(db.practiceOrganizationTemplate.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ structure }) }));
+  });
+
+  it.each([{ additionalContent: [processRef] }, { omittedContent: [chainRef] }])("weist unzulässige Vorlagenreferenzen ab: %j", async (overrides) => {
+    db.practiceOrganizationGroup.findMany.mockResolvedValue([{ id: "group-1", content_refs: [] }]);
+    const structure = { version: 2, groups: [{ groupId: "group-1", sortOrder: 0, sharedBlockIds: [],
+      functions: [], ...overrides }], ungroupedFunctions: [] };
+    const response = await POST(request("POST", { kind: "template", title: "Vormittag", structure }));
+    expect(response.status).toBe(422);
+    expect(db.practiceOrganizationTemplate.create).not.toHaveBeenCalled();
   });
 
   it.each(["USER", "ADMIN", "INBOX_ONLY", "KIOSK"])("verweigert %s die Verwaltung des Grundgerüsts", async (role) => {

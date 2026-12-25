@@ -1079,6 +1079,7 @@ model PracticeOrganizationGroup {
   /// Both values NULL means no time window; an earlier end minute means the window crosses midnight.
   start_minute_of_day Int?
   end_minute_of_day   Int?
+  content_refs        Json      @default("[]")
   sort_order           Int       @default(0)
   archived_at          DateTime?
   created_at           DateTime  @default(now())
