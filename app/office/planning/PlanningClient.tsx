@@ -1,0 +1,359 @@
+"use client";
+
+import { useState, type CSSProperties } from "react";
+import {
+  addDays,
+  formatPlanningDate,
+  getIsoWeekNumber,
+  getTodayDateInTimeZone,
+  getWeekDateKeys,
+} from "@/lib/office/planning/dates";
+import { getSyntheticShiftsForRange, SAMPLE_PEOPLE } from "@/lib/office/planning/sampleData";
+import {
+  countPeopleAtMinute,
+  getDayStaffingSummary,
+  getShiftSegmentsForDate,
+  layoutShiftLanes,
+} from "@/lib/office/planning/schedule";
+import type { PlanningPerson, PlanningShift } from "@/lib/office/planning/types";
+
+type PlanningClientProps = {
+  initialDate: string;
+};
+
+type PlanningView = "day" | "week" | "plans";
+
+const DAY_START_MINUTE = 6 * 60;
+const DAY_END_MINUTE = 24 * 60;
+const HOUR_HEIGHT = 48;
+const HOUR_LABELS = Array.from({ length: 18 }, (_, index) => index + 6);
+const HALF_HOUR_SLOTS = Array.from({ length: 36 }, (_, index) => index);
+
+function timeFromMinute(minute: number): string {
+  const normalized = minute % 1440;
+  return `${String(Math.floor(normalized / 60)).padStart(2, "0")}:${String(normalized % 60).padStart(2, "0")}`;
+}
+
+function getPersonShifts(shifts: PlanningShift[], personId: string, date: string) {
+  return getShiftSegmentsForDate(shifts, date)
+    .filter((segment) => segment.shift.personId === personId)
+    .sort((a, b) => a.startMinute - b.startMinute);
+}
+
+function getWeekRangeLabel(weekDates: string[]): string {
+  const start = formatPlanningDate(weekDates[0], { day: "numeric", month: "short" });
+  const end = formatPlanningDate(weekDates[6], { day: "numeric", month: "short", year: "numeric" });
+  return `${start} – ${end}`;
+}
+
+function getDayColumnStyle(personCount: number): CSSProperties {
+  return {
+    gridTemplateColumns: `56px repeat(${personCount}, minmax(148px, 1fr))`,
+    minWidth: `${56 + personCount * 148}px`,
+    gridTemplateRows: `${56}px ${HOUR_LABELS.length * HOUR_HEIGHT}px`,
+  };
+}
+
+function DayView({
+  date,
+  people,
+  shifts,
+}: {
+  date: string;
+  people: PlanningPerson[];
+  shifts: PlanningShift[];
+}) {
+  const dateShifts = getShiftSegmentsForDate(shifts, date);
+  const lanes = layoutShiftLanes(dateShifts).filter(
+    (item) => item.endMinute > DAY_START_MINUTE && item.startMinute < DAY_END_MINUTE,
+  );
+  const summary = getDayStaffingSummary(shifts, date);
+  const boardStyle = getDayColumnStyle(people.length);
+
+  return (
+    <>
+      <section className="planning-staffing-summary" aria-label="Geplante Besetzung">
+        <strong>Geplante Besetzung</strong>
+        <span>Höchster Wert: {summary.maximum} gleichzeitig eingeplant</span>
+        <span>Niedrigster Wert: {summary.minimum} gleichzeitig eingeplant</span>
+        <div className="planning-staffing-strip" role="img" aria-label="Anzahl geplanter Personen im Tagesverlauf">
+          {HALF_HOUR_SLOTS.map((slot) => {
+            const minute = DAY_START_MINUTE + slot * 30;
+            const count = countPeopleAtMinute(shifts, date, minute);
+            return (
+              <span
+                className={`planning-staffing-slot planning-staffing-level-${Math.min(count, 5)}`}
+                key={slot}
+                title={`${timeFromMinute(minute)}–${timeFromMinute(minute + 30)}: ${count} eingeplant`}
+              >
+                {slot % 2 === 0 ? count || "" : ""}
+              </span>
+            );
+          })}
+        </div>
+        <div className="planning-staffing-hours" aria-hidden="true">
+          {HOUR_LABELS.map((hour) => <span key={hour}>{String(hour).padStart(2, "0")}</span>)}
+        </div>
+      </section>
+
+      <div className="planning-day-scroll">
+        <div className="planning-day-board" style={boardStyle}>
+          <div className="planning-day-corner" aria-hidden="true">Zeit</div>
+          {people.map((person, index) => (
+            <div
+              className="planning-person-heading"
+              key={person.id}
+              style={{ gridColumn: index + 2, gridRow: 1 }}
+              title={person.name}
+            >
+              <span className="planning-person-swatch" style={{ backgroundColor: person.color }} aria-hidden="true" />
+              <span><strong>{person.initials}</strong><small>{person.name}</small></span>
+            </div>
+          ))}
+
+          <div className="planning-time-axis" style={{ gridColumn: 1, gridRow: 2 }}>
+            {HOUR_LABELS.map((hour) => (
+              <span key={hour} style={{ top: (hour - 6) * HOUR_HEIGHT }}>
+                {String(hour).padStart(2, "0")}:00
+              </span>
+            ))}
+          </div>
+          {people.map((person, index) => (
+            <div
+              className="planning-person-column"
+              key={person.id}
+              style={{ gridColumn: index + 2, gridRow: 2 }}
+              aria-label={`${person.name}, feste Spalte`}
+            >
+              {lanes
+                .filter((item) => item.shift.personId === person.id)
+                .map((item) => {
+                  const visibleStart = Math.max(item.startMinute, DAY_START_MINUTE);
+                  const visibleEnd = Math.min(item.endMinute, DAY_END_MINUTE);
+                  const top = ((visibleStart - DAY_START_MINUTE) / 60) * HOUR_HEIGHT;
+                  const height = Math.max(22, ((visibleEnd - visibleStart) / 60) * HOUR_HEIGHT - 3);
+                  return (
+                    <div
+                      className="planning-shift-block"
+                      key={item.shift.id}
+                      style={{
+                        top,
+                        height,
+                        left: `calc(${(item.lane / item.laneCount) * 100}% + 3px)`,
+                        width: `calc(${100 / item.laneCount}% - 6px)`,
+                        backgroundColor: person.color,
+                      }}
+                      title={`${person.name}: ${item.shift.startTime}–${item.shift.endTime}`}
+                    >
+                      <strong>{item.shift.startTime}–{item.shift.endTime}</strong>
+                      <span>{person.initials}</span>
+                    </div>
+                  );
+                })}
+            </div>
+          ))}
+        </div>
+      </div>
+      <p className="planning-caption">Alle Werte zeigen geplante Schichten, keine tatsächliche Anwesenheit.</p>
+    </>
+  );
+}
+
+function WeekView({
+  weekDates,
+  people,
+  shifts,
+}: {
+  weekDates: string[];
+  people: PlanningPerson[];
+  shifts: PlanningShift[];
+}) {
+  return (
+    <div className="planning-week-content">
+      <div className="planning-week-scroll">
+        <div className="planning-week-matrix" style={{ gridTemplateColumns: `minmax(145px, 0.9fr) repeat(7, minmax(145px, 1fr))` }}>
+          <div className="planning-week-heading planning-week-person-label">Person</div>
+          {weekDates.map((date) => {
+            const summary = getDayStaffingSummary(shifts, date);
+            const planned = getShiftSegmentsForDate(shifts, date).length;
+            return (
+              <div className="planning-week-heading" key={date}>
+                <strong>{formatPlanningDate(date, { weekday: "short" })}</strong>
+                <span>{formatPlanningDate(date, { day: "numeric", month: "short" })}</span>
+                <small>{summary.maximum} gleichzeitig · {planned} Schichten</small>
+              </div>
+            );
+          })}
+
+          {people.map((person) => (
+            <div className="planning-week-row" key={person.id}>
+              <div className="planning-week-person">
+                <span className="planning-person-swatch" style={{ backgroundColor: person.color }} aria-hidden="true" />
+                <span><strong>{person.initials}</strong><small>{person.name}</small></span>
+              </div>
+              {weekDates.map((date) => {
+                const personShifts = getPersonShifts(shifts, person.id, date);
+                return (
+                  <div className="planning-week-cell" key={`${person.id}-${date}`}>
+                    {personShifts.length === 0 ? (
+                      <span className="planning-no-shift">Keine Schicht</span>
+                    ) : personShifts.map((segment) => (
+                      <span className="planning-week-shift" key={segment.shift.id} style={{ borderLeftColor: person.color }}>
+                        {segment.shift.startTime}–{segment.shift.endTime}
+                      </span>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <section className="planning-week-staffing" aria-labelledby="week-staffing-heading">
+        <h3 id="week-staffing-heading">Gleichzeitig eingeplante Personen</h3>
+        <div className="planning-week-time-scroll">
+          <div className="planning-week-time-grid">
+            <div className="planning-week-time-label" />
+            {HALF_HOUR_SLOTS.map((slot) => (
+              <span className="planning-week-time-tick" key={slot}>
+                {slot % 2 === 0 ? String(6 + slot / 2).padStart(2, "0") : ""}
+              </span>
+            ))}
+            {weekDates.map((date) => (
+              <div className="planning-week-time-row" key={date}>
+                <strong>{formatPlanningDate(date, { weekday: "short" })}</strong>
+                {HALF_HOUR_SLOTS.map((slot) => {
+                  const count = countPeopleAtMinute(shifts, date, DAY_START_MINUTE + slot * 30);
+                  return (
+                    <span
+                      className={`planning-staffing-slot planning-staffing-level-${Math.min(count, 5)}`}
+                      key={slot}
+                      title={`${formatPlanningDate(date, { weekday: "long", day: "numeric", month: "long" })}, ${String(6 + Math.floor(slot / 2)).padStart(2, "0")}:${slot % 2 ? "30" : "00"}: ${count} eingeplant`}
+                    >
+                      {count || ""}
+                    </span>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
+        <p className="planning-caption">Die Anzeige ist neutral und enthält keine Sollbesetzung.</p>
+      </section>
+    </div>
+  );
+}
+
+function ColumnOrderControls({
+  people,
+  selectedPersonId,
+  onSelect,
+  onMove,
+}: {
+  people: PlanningPerson[];
+  selectedPersonId: string;
+  onSelect: (id: string) => void;
+  onMove: (direction: -1 | 1) => void;
+}) {
+  const position = people.findIndex((person) => person.id === selectedPersonId);
+  return (
+    <details className="planning-order-controls">
+      <summary>Spaltenreihenfolge testen</summary>
+      <div className="planning-order-actions">
+        <label htmlFor="planning-person-order">Person</label>
+        <select id="planning-person-order" value={selectedPersonId} onChange={(event) => onSelect(event.target.value)}>
+          {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+        </select>
+        <button type="button" title="Weiter nach oben" aria-label="Person in der Spaltenreihenfolge nach oben verschieben" onClick={() => onMove(-1)} disabled={position <= 0}>↑</button>
+        <button type="button" title="Weiter nach unten" aria-label="Person in der Spaltenreihenfolge nach unten verschieben" onClick={() => onMove(1)} disabled={position < 0 || position >= people.length - 1}>↓</button>
+      </div>
+    </details>
+  );
+}
+
+export default function PlanningClient({ initialDate }: PlanningClientProps) {
+  const [selectedDate, setSelectedDate] = useState(initialDate);
+  const [view, setView] = useState<PlanningView>("day");
+  const [peopleOrder, setPeopleOrder] = useState(() =>
+    [...SAMPLE_PEOPLE].sort((a, b) => a.position - b.position).map((person) => person.id),
+  );
+  const [selectedPersonId, setSelectedPersonId] = useState(SAMPLE_PEOPLE[0].id);
+  const people = peopleOrder.flatMap((id) => {
+    const person = SAMPLE_PEOPLE.find((candidate) => candidate.id === id);
+    return person ? [person] : [];
+  });
+  const weekDates = getWeekDateKeys(selectedDate);
+  const shifts = getSyntheticShiftsForRange(weekDates[0], weekDates[6]);
+
+  function movePerson(direction: -1 | 1) {
+    const index = peopleOrder.indexOf(selectedPersonId);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= peopleOrder.length) return;
+    setPeopleOrder((current) => {
+      const next = [...current];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  }
+
+  const dateLabel = formatPlanningDate(selectedDate);
+  const rangeLabel = getWeekRangeLabel(weekDates);
+
+  return (
+    <main className="planning-page">
+      <header className="planning-page-header">
+        <div>
+          <h1>Personal- und Organisationsplanung</h1>
+          <p className="text-muted">Vorausschauende Übersicht geplanter Schichten und betrieblicher Abläufe.</p>
+        </div>
+        <span className="planning-preview-badge">Vorschau · Beispieldaten</span>
+      </header>
+
+      <nav className="planning-tabs" aria-label="Planungsbereiche">
+        <button type="button" aria-pressed={view === "day" || view === "week"} onClick={() => setView("day")}>Schichtübersicht</button>
+        <button type="button" aria-pressed={view === "plans"} onClick={() => setView("plans")}>Organisationspläne</button>
+      </nav>
+
+      {view === "plans" ? (
+        <section className="planning-placeholder">
+          <h2>Organisationspläne</h2>
+          <p>Dieser Bereich wird in einer späteren Phase ergänzt.</p>
+        </section>
+      ) : (
+        <section className="planning-schedule" aria-labelledby="planning-date-heading">
+          <div className="planning-toolbar">
+            <div className="planning-view-switch" aria-label="Ansicht wählen">
+              <button type="button" aria-pressed={view === "day"} onClick={() => setView("day")}>Tag</button>
+              <button type="button" aria-pressed={view === "week"} onClick={() => setView("week")}>Woche</button>
+            </div>
+            <div className="planning-date-controls">
+              <button type="button" aria-label={view === "day" ? "Vorheriger Tag" : "Vorherige Woche"} title={view === "day" ? "Vorheriger Tag" : "Vorherige Woche"} onClick={() => setSelectedDate((date) => addDays(date, view === "day" ? -1 : -7))}>←</button>
+              <label className="planning-date-input-label" htmlFor="planning-date">{view === "day" ? "Datum" : "Woche"}</label>
+              <input id="planning-date" type="date" value={selectedDate} onChange={(event) => event.target.value && setSelectedDate(event.target.value)} />
+              <button type="button" aria-label={view === "day" ? "Nächster Tag" : "Nächste Woche"} title={view === "day" ? "Nächster Tag" : "Nächste Woche"} onClick={() => setSelectedDate((date) => addDays(date, view === "day" ? 1 : 7))}>→</button>
+              <button type="button" onClick={() => setSelectedDate(getTodayDateInTimeZone())}>Heute</button>
+            </div>
+            <ColumnOrderControls
+              people={people}
+              selectedPersonId={selectedPersonId}
+              onSelect={setSelectedPersonId}
+              onMove={movePerson}
+            />
+          </div>
+
+          <div className="planning-date-heading-row">
+            <h2 id="planning-date-heading">{view === "day" ? dateLabel : rangeLabel}</h2>
+            {view === "week" && <span className="text-muted">Kalenderwoche {getIsoWeekNumber(weekDates[0])}</span>}
+          </div>
+
+          {view === "day" ? (
+            <DayView date={selectedDate} people={people} shifts={shifts} />
+          ) : (
+            <WeekView weekDates={weekDates} people={people} shifts={shifts} />
+          )}
+        </section>
+      )}
+    </main>
+  );
+}

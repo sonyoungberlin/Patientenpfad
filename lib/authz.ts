@@ -958,6 +958,23 @@ export async function requireOfficeApplicationsAccessFromCookies(): Promise<Sess
   return allowed ? account : null;
 }
 
+/** Guard für die Schichtübersicht: OWNER, ADMIN und USER einer Praxis. */
+export async function requireOfficePlanningAccessFromCookies(): Promise<SessionAccount | null> {
+  const { canAccessOfficeCases } = await import("./office/scope");
+
+  const account = await getSessionAccountFromCookies();
+  if (!account) return null;
+  if (!effectiveFlags(account).is_approved) return null;
+  if (!canAccessOfficeCases(account)) return null;
+
+  const allowed = hasCurrentPracticeRole(
+    account,
+    [PracticeRole.OWNER, PracticeRole.ADMIN, PracticeRole.USER],
+    { allowNoPracticeFallback: false },
+  );
+  return allowed ? account : null;
+}
+
 /** Guard für allgemeine Office-Fälle (Fallverwaltung): OWNER/ADMIN only. */
 export async function requireOfficeCasesManagementAccess(
   req: NextRequest,

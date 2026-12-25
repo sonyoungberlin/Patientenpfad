@@ -70,6 +70,7 @@ const APP_SHELL_CONTEXT_ROUTES: readonly {
   { prefix: "/office-cases/questionnaire/new", context: "inbox" },
   { prefix: "/office-cases/questionnaire", context: "inbox" },
   { prefix: "/office-cases/applications", context: "inbox" },
+  { prefix: "/office/planning", context: "office" },
   { prefix: "/cases/internal-documentation", context: "doctor" },
   { prefix: "/questionnaires", context: "inbox" },
   { prefix: "/digital-requests", context: "inbox" },
@@ -198,8 +199,17 @@ export const NAVIGATION_SECTIONS: readonly NavigationSection[] = [
     id: "office-path",
     title: "Officepfad",
     description: "Organisatorische Aufgaben strukturiert klären.",
-    sectionMatches: ["/office-cases"],
+    sectionMatches: ["/office-cases", "/office/planning"],
     items: [
+      {
+        id: "office-planning",
+        label: "Personal- und Organisationsplanung",
+        href: "/office/planning",
+        matches: ["/office/planning"],
+        roles: PRACTICE_ROLES,
+        requiresPracticeRole: true,
+        officeFeature: true,
+      },
       {
         id: "office-cases",
         label: "Officefälle",

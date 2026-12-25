@@ -24,7 +24,7 @@ jest.mock("@/lib/auth", () => ({
 import { getSessionAccountFromCookies } from "@/lib/auth";
 
 function account(
-  role: "OWNER" | "INBOX_ONLY" | "KIOSK" = "OWNER",
+  role: "OWNER" | "ADMIN" | "USER" | "INBOX_ONLY" | "KIOSK" = "OWNER",
   overrides: Partial<ReturnType<typeof ownerAccount>> = {},
 ) {
   return {
@@ -61,6 +61,7 @@ describe("zentrale Bereichsdefinition", () => {
     ["/cases/123", "patient", "Patient", "/context-icons/context-patient.png"],
     ["/cases/internal-documentation/123", "doctor", "Ärztlich", "/context-icons/context-doctor.png"],
     ["/office-cases/123", "office", "Office", "/context-icons/context-office.png"],
+    ["/office/planning", "office", "Office", "/context-icons/context-office.png"],
     ["/workflow-cases/123", "office", "Office", "/context-icons/context-office.png"],
     ["/workflow-cases/internal-protocol/draft/m2", "practice", "Praxisverwaltung", null],
     ["/workflow-cases/internal-protocol/draft/m3", "practice", "Praxisverwaltung", null],
@@ -103,6 +104,7 @@ describe("zentrale Bereichsdefinition", () => {
       "Interne Dokumentation",
     ]);
     expect(sections[3].items.map((item) => item.label)).toEqual([
+      "Personal- und Organisationsplanung",
       "Officefälle",
       "Neuer Officefall",
       "Bewerbungsfragebögen",
@@ -144,6 +146,15 @@ describe("zentrale Bereichsdefinition", () => {
     expect(sections[0].items.map((item) => item.label)).toEqual([
       "Fragebogen-Posteingang",
     ]);
+  });
+
+  it("zeigt die Personal- und Organisationsplanung für USER mit Office-Freigabe", () => {
+    const sections = getVisibleNavigationSections(account("USER"));
+    const officeSection = sections.find((section) => section.id === "office-path");
+
+    expect(officeSection?.items.map((item) => item.label)).toContain(
+      "Personal- und Organisationsplanung",
+    );
   });
 
   it("gibt KIOSK keine normale Navigation", () => {
@@ -192,6 +203,7 @@ describe("zentrale Bereichsdefinition", () => {
     expect(labels).not.toContain("Digitale Anfragen");
     expect(labels).not.toContain("Bewerbungsanfragen");
     expect(labels).not.toContain("Bewerber-Fragebögen");
+    expect(labels).not.toContain("Personal- und Organisationsplanung");
     expect(labels).not.toContain("Website-Formulare");
     expect(labels).toContain("Fallliste");
   });
@@ -206,6 +218,7 @@ describe("zentrale Bereichsdefinition", () => {
     ["/practice/documentation-library", "practice-management", "documentation-library"],
     ["/practice/documentation-templates", "practice-management", "documentation-templates"],
     ["/office-cases/applications/abc", "inbox", "applicant-inbox"],
+    ["/office/planning", "office-path", "office-planning"],
     ["/office-cases/questionnaire/abc", "inbox", "applicant-questionnaire-inbox"],
     ["/office-cases/questionnaire/new", "inbox", "applicant-questionnaire-inbox"],
     ["/workflow-cases/abc", "workflow-path", "workflow-cases"],
@@ -232,6 +245,7 @@ describe("AppShell Bereichsmenüs", () => {
     ["/inquiries", "Patient", "/context-icons/context-patient.png"],
     ["/cases/internal-documentation", "Ärztlich", "/context-icons/context-doctor.png"],
     ["/office-cases", "Office", "/context-icons/context-office.png"],
+    ["/office/planning", "Office", "/context-icons/context-office.png"],
     ["/dashboard", null, null],
     ["/practice/members", null, null],
   ])("rendert den Kontext vor den Accountaktionen auf %s", (pathname, label, iconSrc) => {
