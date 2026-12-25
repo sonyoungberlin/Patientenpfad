@@ -338,6 +338,14 @@ export const NAVIGATION_SECTIONS: readonly NavigationSection[] = [
         requiresPracticeRole: true,
       },
       {
+        id: "organization-foundation",
+        label: "Organisationsgrundlagen",
+        href: "/practice/organization",
+        matches: ["/practice/organization"],
+        roles: ["OWNER"],
+        requiresPracticeRole: true,
+      },
+      {
 
         id: "practice-catalog",
         label: "Praxiskatalog",

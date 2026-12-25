@@ -1,0 +1,321 @@
+import { randomUUID } from "node:crypto";
+import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { requirePracticeOrganizationOwner } from "@/lib/practiceOrganization/access";
+import {
+  parseIdList,
+  parseLabel,
+  parseSortOrder,
+  parseTimeWindow,
+  validateTemplateStructure,
+  type OrganizationFunctionSlot,
+  type OrganizationTemplateStructure,
+} from "@/lib/practiceOrganization/validation";
+
+type RouteContext = { params: Promise<{ kind: string; id: string }> };
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
+export async function PATCH(request: NextRequest, context: RouteContext) {
+  const auth = await requirePracticeOrganizationOwner(request);
+  if (auth.error) return auth.error;
+  const practiceId = auth.account.current_practice!.id;
+  const { kind, id } = await context.params;
+  const body: unknown = await request.json().catch(() => null);
+  if (!isRecord(body)) return invalidInput();
+
+  try {
+    switch (kind) {
+      case "person":
+        return await updatePerson(practiceId, id, body);
+      case "area": {
+        const name = parseLabel(body.name);
+        const sortOrder = parseSortOrder(body.sortOrder);
+        const archivedAt = parseArchivedAt(body.archived);
+        if (!name || sortOrder === null || archivedAt === undefined) return invalidInput();
+        const result = await prisma.practicePlanningArea.updateMany({
+          where: { id, practice_id: practiceId },
+          data: { name, sort_order: sortOrder, archived_at: archivedAt },
+        });
+        return result.count ? NextResponse.json({ ok: true }) : notFound();
+      }
+      case "group":
+        return await updateGroup(practiceId, id, body);
+      case "block": {
+        const title = parseLabel(body.title);
+        const description = parseDescription(body.description);
+        const sortOrder = parseSortOrder(body.sortOrder);
+        const archivedAt = parseArchivedAt(body.archived);
+        if (!title || description === undefined || sortOrder === null || archivedAt === undefined) return invalidInput();
+        const result = await prisma.practiceOrganizationBlock.updateMany({
+          where: { id, practice_id: practiceId },
+          data: { title, description, sort_order: sortOrder, archived_at: archivedAt },
+        });
+        return result.count ? NextResponse.json({ ok: true }) : notFound();
+      }
+      case "template":
+        return await updateTemplate(practiceId, id, body);
+      default:
+        return NextResponse.json({ ok: false, error: "Unbekannte Organisationsart." }, { status: 404 });
+    }
+  } catch {
+    return NextResponse.json({ ok: false, error: "Organisationsdaten konnten nicht gespeichert werden." }, { status: 503 });
+  }
+}
+
+export async function POST(request: NextRequest, context: RouteContext) {
+  const auth = await requirePracticeOrganizationOwner(request);
+  if (auth.error) return auth.error;
+  const practiceId = auth.account.current_practice!.id;
+  const { kind, id } = await context.params;
+  if (kind !== "block" && kind !== "template") {
+    return NextResponse.json({ ok: false, error: "Dieser Eintrag kann nicht dupliziert werden." }, { status: 400 });
+  }
+
+  try {
+    if (kind === "block") {
+      const original = await prisma.practiceOrganizationBlock.findFirst({ where: { id, practice_id: practiceId } });
+      if (!original) return notFound();
+      const block = await prisma.practiceOrganizationBlock.create({
+        data: {
+          practice_id: practiceId,
+          title: copyName(original.title),
+          description: original.description,
+          sort_order: original.sort_order,
+        },
+      });
+      return NextResponse.json({ ok: true, block }, { status: 201 });
+    }
+
+    const original = await prisma.practiceOrganizationTemplate.findFirst({
+      where: { id, practice_id: practiceId },
+      include: { groups: true },
+    });
+    if (!original) return notFound();
+    const structure = validateTemplateStructure(original.structure);
+    if (!structure) return NextResponse.json({ ok: false, error: "Vorlagenstruktur ist ungültig." }, { status: 409 });
+    const clonedStructure = cloneTemplateStructure(structure);
+    const template = await prisma.$transaction(async (tx) => {
+      const created = await tx.practiceOrganizationTemplate.create({
+        data: {
+          practice_id: practiceId,
+          title: copyName(original.title),
+          description: original.description,
+          sort_order: original.sort_order,
+          structure: clonedStructure as Prisma.InputJsonValue,
+        },
+      });
+      if (original.groups.length) {
+        await tx.practiceOrganizationTemplateGroup.createMany({
+          data: original.groups.map((group) => ({
+            practice_id: practiceId,
+            template_id: created.id,
+            group_id: group.group_id,
+            sort_order: group.sort_order,
+          })),
+        });
+      }
+      return created;
+    });
+    return NextResponse.json({ ok: true, template }, { status: 201 });
+  } catch {
+    return NextResponse.json({ ok: false, error: "Eintrag konnte nicht dupliziert werden." }, { status: 503 });
+  }
+}
+
+export async function DELETE(request: NextRequest, context: RouteContext) {
+  const auth = await requirePracticeOrganizationOwner(request);
+  if (auth.error) return auth.error;
+  const practiceId = auth.account.current_practice!.id;
+  const { kind, id } = await context.params;
+  if (kind !== "person") {
+    return NextResponse.json({ ok: false, error: "Stammdaten bitte archivieren statt löschen." }, { status: 409 });
+  }
+
+  try {
+    const person = await prisma.practicePlanningPerson.findFirst({ where: { id, practice_id: practiceId }, select: { id: true } });
+    if (!person) return notFound();
+    const [resourceMappings, legacySelections, templates] = await Promise.all([
+      prisma.practicePlanningResourceMapping.count({ where: { practice_id: practiceId, person_id: id } }),
+      prisma.googleCalendarSelection.count({ where: { practice_id: practiceId, person_id: id } }),
+      prisma.practiceOrganizationTemplate.findMany({ where: { practice_id: practiceId }, select: { structure: true } }),
+    ]);
+    if (resourceMappings || legacySelections || templates.some((template) => templateSuggestsPerson(template.structure, id))) {
+      return NextResponse.json({ ok: false, error: "Planperson wird noch in einer Kalenderzuordnung oder Vorlage verwendet." }, { status: 409 });
+    }
+    await prisma.practicePlanningPerson.deleteMany({ where: { id, practice_id: practiceId } });
+    return NextResponse.json({ ok: true });
+  } catch {
+    return NextResponse.json({ ok: false, error: "Planperson konnte nicht entfernt werden." }, { status: 503 });
+  }
+}
+
+async function updatePerson(practiceId: string, id: string, body: Record<string, unknown>) {
+  const name = parseLabel(body.name, 80);
+  const sortOrder = parseSortOrder(body.position);
+  const color = typeof body.color === "string" && HEX_COLOR.test(body.color) ? body.color : null;
+  const areaIds = parseIdList(body.areaIds ?? []);
+  const groupIds = parseIdList(body.groupIds ?? []);
+  if (!name || sortOrder === null || !color || !areaIds || !groupIds) return invalidInput();
+  if (!(await hasAreas(practiceId, areaIds, true)) || !(await hasGroups(practiceId, groupIds, true))) return invalidReferences();
+  const exists = await prisma.practicePlanningPerson.findFirst({ where: { id, practice_id: practiceId }, select: { id: true } });
+  if (!exists) return notFound();
+
+  await prisma.$transaction(async (tx) => {
+    await tx.practicePlanningPerson.updateMany({
+      where: { id, practice_id: practiceId },
+      data: { name, initials: getInitials(name), color, position: sortOrder },
+    });
+    await tx.practicePlanningPersonArea.deleteMany({ where: { practice_id: practiceId, person_id: id } });
+    await tx.practicePlanningPersonGroup.deleteMany({ where: { practice_id: practiceId, person_id: id } });
+    if (areaIds.length) await tx.practicePlanningPersonArea.createMany({ data: areaIds.map((area_id) => ({ practice_id: practiceId, person_id: id, area_id })) });
+    if (groupIds.length) await tx.practicePlanningPersonGroup.createMany({ data: groupIds.map((group_id) => ({ practice_id: practiceId, person_id: id, group_id })) });
+  });
+  return NextResponse.json({ ok: true });
+}
+
+async function updateGroup(practiceId: string, id: string, body: Record<string, unknown>) {
+  const name = parseLabel(body.name);
+  const sortOrder = parseSortOrder(body.sortOrder);
+  const areaIds = parseIdList(body.areaIds ?? []);
+  const personIds = parseIdList(body.personIds ?? []);
+  const window = parseTimeWindow(body.startTime ?? null, body.endTime ?? null);
+  const archivedAt = parseArchivedAt(body.archived);
+  if (!name || sortOrder === null || !areaIds || !personIds || window === undefined || archivedAt === undefined) return invalidInput();
+  if (!(await hasAreas(practiceId, areaIds, true)) || !(await hasPeople(practiceId, personIds))) return invalidReferences();
+  const exists = await prisma.practiceOrganizationGroup.findFirst({ where: { id, practice_id: practiceId }, select: { id: true } });
+  if (!exists) return notFound();
+
+  await prisma.$transaction(async (tx) => {
+    await tx.practiceOrganizationGroup.updateMany({
+      where: { id, practice_id: practiceId },
+      data: {
+        name,
+        sort_order: sortOrder,
+        start_minute_of_day: window?.startMinuteOfDay ?? null,
+        end_minute_of_day: window?.endMinuteOfDay ?? null,
+        archived_at: archivedAt,
+      },
+    });
+    await tx.practiceOrganizationGroupArea.deleteMany({ where: { practice_id: practiceId, group_id: id } });
+    await tx.practicePlanningPersonGroup.deleteMany({ where: { practice_id: practiceId, group_id: id } });
+    if (areaIds.length) await tx.practiceOrganizationGroupArea.createMany({ data: areaIds.map((area_id) => ({ practice_id: practiceId, group_id: id, area_id })) });
+    if (personIds.length) await tx.practicePlanningPersonGroup.createMany({ data: personIds.map((person_id) => ({ practice_id: practiceId, group_id: id, person_id })) });
+  });
+  return NextResponse.json({ ok: true });
+}
+
+async function updateTemplate(practiceId: string, id: string, body: Record<string, unknown>) {
+  const title = parseLabel(body.title);
+  const description = parseDescription(body.description);
+  const sortOrder = parseSortOrder(body.sortOrder);
+  const structure = validateTemplateStructure(body.structure);
+  const archivedAt = parseArchivedAt(body.archived);
+  if (!title || description === undefined || sortOrder === null || !structure || archivedAt === undefined) return invalidInput();
+  if (!(await hasTemplateReferences(practiceId, structure))) return invalidReferences();
+  const exists = await prisma.practiceOrganizationTemplate.findFirst({ where: { id, practice_id: practiceId }, select: { id: true } });
+  if (!exists) return notFound();
+
+  await prisma.$transaction(async (tx) => {
+    await tx.practiceOrganizationTemplate.updateMany({
+      where: { id, practice_id: practiceId },
+      data: { title, description, sort_order: sortOrder, structure: structure as Prisma.InputJsonValue, archived_at: archivedAt },
+    });
+    await tx.practiceOrganizationTemplateGroup.deleteMany({ where: { practice_id: practiceId, template_id: id } });
+    if (structure.groups.length) {
+      await tx.practiceOrganizationTemplateGroup.createMany({
+        data: structure.groups.map((group) => ({ practice_id: practiceId, template_id: id, group_id: group.groupId, sort_order: group.sortOrder })),
+      });
+    }
+  });
+  return NextResponse.json({ ok: true });
+}
+
+async function hasAreas(practiceId: string, ids: string[], includeArchived = false) {
+  if (!ids.length) return true;
+  const rows = await prisma.practicePlanningArea.findMany({
+    where: { practice_id: practiceId, id: { in: ids }, ...(includeArchived ? {} : { archived_at: null }) },
+    select: { id: true },
+  });
+  return rows.length === ids.length;
+}
+
+async function hasGroups(practiceId: string, ids: string[], includeArchived = false) {
+  if (!ids.length) return true;
+  const rows = await prisma.practiceOrganizationGroup.findMany({
+    where: { practice_id: practiceId, id: { in: ids }, ...(includeArchived ? {} : { archived_at: null }) },
+    select: { id: true },
+  });
+  return rows.length === ids.length;
+}
+
+async function hasPeople(practiceId: string, ids: string[]) {
+  if (!ids.length) return true;
+  const rows = await prisma.practicePlanningPerson.findMany({ where: { practice_id: practiceId, id: { in: ids } }, select: { id: true } });
+  return rows.length === ids.length;
+}
+
+async function hasTemplateReferences(practiceId: string, structure: OrganizationTemplateStructure) {
+  const groupIds = structure.groups.map((group) => group.groupId);
+  const blockIds = [...new Set(structure.groups.flatMap((group) => [
+    ...group.sharedBlockIds,
+    ...group.functions.flatMap((slot) => slot.blockIds),
+  ]).concat(structure.ungroupedFunctions.flatMap((slot) => slot.blockIds)))];
+  const personIds = [...new Set([...structure.groups.flatMap((group) => group.functions), ...structure.ungroupedFunctions]
+    .flatMap((slot) => slot.suggestedPersonId ? [slot.suggestedPersonId] : []))];
+  const [groups, blocks, people] = await Promise.all([
+    groupIds.length ? prisma.practiceOrganizationGroup.findMany({ where: { practice_id: practiceId, id: { in: groupIds } }, select: { id: true } }) : [],
+    blockIds.length ? prisma.practiceOrganizationBlock.findMany({ where: { practice_id: practiceId, id: { in: blockIds } }, select: { id: true } }) : [],
+    hasPeople(practiceId, personIds),
+  ]);
+  return groups.length === groupIds.length && blocks.length === blockIds.length && people;
+}
+
+function templateSuggestsPerson(value: unknown, personId: string): boolean {
+  const structure = validateTemplateStructure(value);
+  return Boolean(structure && [...structure.groups.flatMap((group) => group.functions), ...structure.ungroupedFunctions]
+    .some((slot) => slot.suggestedPersonId === personId));
+}
+
+function cloneTemplateStructure(structure: OrganizationTemplateStructure): OrganizationTemplateStructure {
+  const cloneFunctions = (functions: OrganizationFunctionSlot[]) => functions.map((slot) => ({ ...slot, id: randomUUID() }));
+  return {
+    version: 1,
+    groups: structure.groups.map((group) => ({ ...group, functions: cloneFunctions(group.functions) })),
+    ungroupedFunctions: cloneFunctions(structure.ungroupedFunctions),
+  };
+}
+
+function parseDescription(value: unknown): string | null | undefined {
+  if (value === undefined || value === null || value === "") return null;
+  return typeof value === "string" && value.trim().length <= 2000 ? value.trim() : undefined;
+}
+
+function parseArchivedAt(value: unknown): Date | null | undefined {
+  if (value === undefined || value === null) return null;
+  return value === true ? new Date() : value === false ? null : undefined;
+}
+
+function copyName(value: string): string {
+  return `Kopie von ${value}`.slice(0, 100);
+}
+
+function getInitials(name: string): string {
+  return name.split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("");
+}
+
+function invalidInput() {
+  return NextResponse.json({ ok: false, error: "Eingaben sind ungültig oder unvollständig." }, { status: 422 });
+}
+
+function invalidReferences() {
+  return NextResponse.json({ ok: false, error: "Eine Zuordnung gehört nicht zu dieser Praxis oder ist archiviert." }, { status: 422 });
+}
+
+function notFound() {
+  return NextResponse.json({ ok: false, error: "Eintrag nicht gefunden." }, { status: 404 });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

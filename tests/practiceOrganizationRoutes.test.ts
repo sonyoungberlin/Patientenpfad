@@ -1,0 +1,287 @@
+const mockState = { role: "OWNER" as string | null, isAdmin: false };
+const mockPrisma = {
+  $transaction: jest.fn(),
+  practicePlanningPerson: {
+    findMany: jest.fn(), findFirst: jest.fn(), count: jest.fn(), create: jest.fn(), updateMany: jest.fn(), deleteMany: jest.fn(),
+  },
+  practicePlanningArea: { findMany: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
+  practiceOrganizationGroup: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
+  practiceOrganizationBlock: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
+  practiceOrganizationTemplate: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
+  practicePlanningPersonArea: { createMany: jest.fn(), deleteMany: jest.fn() },
+  practicePlanningPersonGroup: { createMany: jest.fn(), deleteMany: jest.fn() },
+  practiceOrganizationGroupArea: { createMany: jest.fn(), deleteMany: jest.fn() },
+  practiceOrganizationTemplateGroup: { createMany: jest.fn(), deleteMany: jest.fn() },
+  practicePlanningResourceMapping: { count: jest.fn() },
+  googleCalendarSelection: { count: jest.fn() },
+};
+mockPrisma.$transaction.mockImplementation((callback: (transaction: unknown) => unknown) => callback(mockPrisma));
+
+jest.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+jest.mock("@/lib/authz", () => ({
+  requirePracticeRole: jest.fn(async (_request: unknown, roles: string[]) => {
+    if (!mockState.role || !roles.includes(mockState.role)) {
+      const { NextResponse } = await import("next/server");
+      return { account: null, error: NextResponse.json({ ok: false }, { status: 403 }) };
+    }
+    return {
+      account: {
+        id: "account-1",
+        is_approved: true,
+        is_admin: mockState.isAdmin,
+        current_practice: { id: "practice-1", is_approved: true, disabled_at: null },
+        memberships: [{ practice_id: "practice-1", role: mockState.role }],
+      },
+      error: null,
+    };
+  }),
+  requirePracticeRoleFromCookies: jest.fn(),
+}));
+
+import { NextRequest } from "next/server";
+import { PracticeRole } from "@prisma/client";
+import { requirePracticeRole } from "@/lib/authz";
+import { prisma } from "@/lib/prisma";
+import { GET, POST } from "@/app/api/practice/organization/route";
+import { DELETE, PATCH, POST as duplicateEntry } from "@/app/api/practice/organization/[kind]/[id]/route";
+
+const db = prisma as unknown as Record<string, Record<string, jest.Mock>> & { $transaction: jest.Mock };
+const authMock = requirePracticeRole as jest.Mock;
+
+function request(method: string, body?: unknown): NextRequest {
+  return new NextRequest("https://patientenpfad.teamwork.contact/api/practice/organization", {
+    method,
+    ...(body === undefined ? {} : {
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  });
+}
+
+function params(kind: string, id: string) {
+  return { params: Promise.resolve({ kind, id }) };
+}
+
+describe("Owner-geschützte Organisationsgrundlagen", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockState.role = "OWNER";
+    mockState.isAdmin = false;
+    db.practicePlanningPerson.count.mockResolvedValue(0);
+    db.practicePlanningPerson.create.mockResolvedValue({ id: "person-new", name: "Alex Team" });
+    db.practicePlanningPerson.findFirst.mockResolvedValue({ id: "person-1" });
+    db.practicePlanningPerson.updateMany.mockResolvedValue({ count: 1 });
+    db.practicePlanningPerson.deleteMany.mockResolvedValue({ count: 1 });
+    db.practicePlanningArea.findMany.mockResolvedValue([]);
+    db.practicePlanningArea.create.mockResolvedValue({ id: "area-new" });
+    db.practicePlanningArea.updateMany.mockResolvedValue({ count: 1 });
+    db.practiceOrganizationGroup.findMany.mockResolvedValue([]);
+    db.practiceOrganizationGroup.findFirst.mockResolvedValue({ id: "group-1" });
+    db.practiceOrganizationGroup.create.mockResolvedValue({ id: "group-new" });
+    db.practiceOrganizationGroup.updateMany.mockResolvedValue({ count: 1 });
+    db.practiceOrganizationBlock.findMany.mockResolvedValue([]);
+    db.practiceOrganizationBlock.create.mockResolvedValue({ id: "block-new" });
+    db.practiceOrganizationTemplate.findMany.mockResolvedValue([]);
+    db.practiceOrganizationTemplate.create.mockResolvedValue({ id: "template-new" });
+    db.practicePlanningPersonArea.createMany.mockResolvedValue({ count: 1 });
+    db.practicePlanningPersonGroup.createMany.mockResolvedValue({ count: 1 });
+    db.practiceOrganizationGroupArea.createMany.mockResolvedValue({ count: 1 });
+    db.practiceOrganizationTemplateGroup.createMany.mockResolvedValue({ count: 1 });
+    db.practicePlanningResourceMapping.count.mockResolvedValue(0);
+    db.googleCalendarSelection.count.mockResolvedValue(0);
+  });
+
+  it.each(["USER", "ADMIN", "INBOX_ONLY", "KIOSK"])("verweigert %s die Verwaltung des Grundgerüsts", async (role) => {
+    mockState.role = role;
+    const response = await POST(request("POST", { kind: "area", name: "MFA" }));
+
+    expect(response.status).toBe(403);
+    expect(authMock).toHaveBeenCalledWith(expect.any(NextRequest), [PracticeRole.OWNER]);
+    expect(db.practicePlanningArea.create).not.toHaveBeenCalled();
+  });
+
+  it("verweigert einem Plattformadministrator ohne Praxis-Owner-Mitgliedschaft den Zugriff", async () => {
+    mockState.role = null;
+    mockState.isAdmin = true;
+    const response = await GET(request("GET"));
+
+    expect(response.status).toBe(403);
+    expect(db.practicePlanningArea.findMany).not.toHaveBeenCalled();
+  });
+
+  it("legt Planpersonen ohne Google-Verbindung an", async () => {
+    const response = await POST(request("POST", { kind: "person", name: "Alex Team" }));
+
+    expect(response.status).toBe(201);
+    expect(db.practicePlanningPerson.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ practice_id: "practice-1", name: "Alex Team" }),
+    }));
+    expect(db.practicePlanningResourceMapping.count).not.toHaveBeenCalled();
+  });
+
+  it("speichert mehrere Berufsbereichs- und Gruppenzuordnungen derselben Praxis", async () => {
+    db.practicePlanningArea.findMany.mockResolvedValue([{ id: "area-1" }, { id: "area-2" }]);
+    db.practiceOrganizationGroup.findMany.mockResolvedValue([{ id: "group-1" }, { id: "group-2" }]);
+    const response = await POST(request("POST", {
+      kind: "person",
+      name: "Alex Team",
+      areaIds: ["area-1", "area-2"],
+      groupIds: ["group-1", "group-2"],
+    }));
+
+    expect(response.status).toBe(201);
+    expect(db.practicePlanningPersonArea.createMany).toHaveBeenCalledWith({
+      data: [
+        { practice_id: "practice-1", person_id: "person-new", area_id: "area-1" },
+        { practice_id: "practice-1", person_id: "person-new", area_id: "area-2" },
+      ],
+    });
+    expect(db.practicePlanningPersonGroup.createMany).toHaveBeenCalledWith({
+      data: [
+        { practice_id: "practice-1", person_id: "person-new", group_id: "group-1" },
+        { practice_id: "practice-1", person_id: "person-new", group_id: "group-2" },
+      ],
+    });
+  });
+
+  it("verwirft praxisfremde Zuordnungen vor dem Schreiben", async () => {
+    const response = await POST(request("POST", {
+      kind: "group",
+      name: "Labor",
+      areaIds: ["area-from-another-practice"],
+      personIds: [],
+      startTime: "08:00",
+      endTime: "12:00",
+    }));
+
+    expect(response.status).toBe(422);
+    expect(db.practiceOrganizationGroup.create).not.toHaveBeenCalled();
+  });
+
+  it("speichert ein Gruppenzeitfenster über Mitternacht als lokale Minuten", async () => {
+    const response = await POST(request("POST", {
+      kind: "group",
+      name: "Praxisabschluss",
+      areaIds: [],
+      personIds: [],
+      startTime: "22:00",
+      endTime: "06:00",
+    }));
+
+    expect(response.status).toBe(201);
+    expect(db.practiceOrganizationGroup.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ start_minute_of_day: 1320, end_minute_of_day: 360 }),
+    }));
+  });
+
+  it("speichert gemeinsame Gruppenbausteine und individuelle Funktionsplätze in einer Vorlage", async () => {
+    db.practiceOrganizationGroup.findMany.mockResolvedValue([{ id: "group-1" }]);
+    db.practiceOrganizationBlock.findMany.mockResolvedValue([{ id: "block-shared" }, { id: "block-individual" }]);
+    db.practicePlanningPerson.findMany.mockResolvedValue([{ id: "person-1" }]);
+    const response = await POST(request("POST", {
+      kind: "template",
+      title: "Standard-Montag",
+      structure: {
+        version: 1,
+        groups: [{
+          groupId: "group-1",
+          sortOrder: 0,
+          sharedBlockIds: ["block-shared"],
+          functions: [{ id: "slot-1", title: "Labor", blockIds: ["block-individual"], suggestedPersonId: "person-1", sortOrder: 0 }],
+        }],
+        ungroupedFunctions: [],
+      },
+    }));
+
+    expect(response.status).toBe(201);
+    expect(db.practiceOrganizationTemplate.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ practice_id: "practice-1", title: "Standard-Montag" }),
+    }));
+    expect(db.practiceOrganizationTemplateGroup.createMany).toHaveBeenCalledWith({
+      data: [{ practice_id: "practice-1", template_id: "template-new", group_id: "group-1", sort_order: 0 }],
+    });
+  });
+
+  it("verwirft praxisfremde Gruppenreferenzen in einer Vorlagenstruktur", async () => {
+    const response = await POST(request("POST", {
+      kind: "template",
+      title: "Fremdvorlage",
+      structure: {
+        version: 1,
+        groups: [{ groupId: "foreign-group", sortOrder: 0, sharedBlockIds: [], functions: [] }],
+        ungroupedFunctions: [],
+      },
+    }));
+
+    expect(response.status).toBe(422);
+    expect(db.practiceOrganizationTemplate.create).not.toHaveBeenCalled();
+  });
+
+  it("lässt bestehende externe Kalenderzuordnungen beim Bearbeiten einer Planperson unangetastet", async () => {
+    const response = await PATCH(request("PATCH", {
+      name: "Alex Team",
+      color: "#246b8e",
+      position: 1,
+      areaIds: [],
+      groupIds: [],
+    }), params("person", "person-1"));
+
+    expect(response.status).toBe(200);
+    expect(db.practicePlanningPerson.updateMany).toHaveBeenCalled();
+    expect(db.practicePlanningResourceMapping.count).not.toHaveBeenCalled();
+  });
+
+  it("verhindert das Löschen einer Planperson mit bestehender Kalenderzuordnung", async () => {
+    db.practicePlanningResourceMapping.count.mockResolvedValue(1);
+    const response = await DELETE(request("DELETE"), params("person", "person-1"));
+
+    expect(response.status).toBe(409);
+    expect(db.practicePlanningPerson.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("archiviert einen Bereich praxisgebunden und kann ihn wieder aktivieren", async () => {
+    const archiveResponse = await PATCH(request("PATCH", { name: "MFA", sortOrder: 0, archived: true }), params("area", "area-1"));
+    expect(archiveResponse.status).toBe(200);
+    expect(db.practicePlanningArea.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { id: "area-1", practice_id: "practice-1" },
+      data: expect.objectContaining({ archived_at: expect.any(Date) }),
+    }));
+
+    const restoreResponse = await PATCH(request("PATCH", { name: "MFA", sortOrder: 0, archived: false }), params("area", "area-1"));
+    expect(restoreResponse.status).toBe(200);
+    expect(db.practicePlanningArea.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ archived_at: null }),
+    }));
+  });
+
+  it("dupliziert Vorlagen mit unabhängigen Funktionsplatz-IDs", async () => {
+    db.practiceOrganizationTemplate.findFirst.mockResolvedValue({
+      id: "template-1",
+      title: "Standard-Montag",
+      description: null,
+      sort_order: 0,
+      structure: {
+        version: 1,
+        groups: [{
+          groupId: "group-1",
+          sortOrder: 0,
+          sharedBlockIds: ["block-1"],
+          functions: [{ id: "slot-original", title: "Labor", blockIds: ["block-1"], suggestedPersonId: null, sortOrder: 0 }],
+        }],
+        ungroupedFunctions: [],
+      },
+      groups: [{ group_id: "group-1", sort_order: 0 }],
+    });
+
+    const response = await duplicateEntry(request("POST"), params("template", "template-1"));
+    const payload = await response.json();
+
+    expect(response.status).toBe(201);
+    expect(db.practiceOrganizationTemplate.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ title: "Kopie von Standard-Montag" }),
+    }));
+    const createdStructure = db.practiceOrganizationTemplate.create.mock.calls[0][0].data.structure;
+    expect(createdStructure.groups[0].functions[0].id).not.toBe("slot-original");
+    expect(payload.ok).toBe(true);
+  });
+});

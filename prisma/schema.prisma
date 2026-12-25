@@ -925,6 +925,14 @@ model Practice {
   google_calendar_selections         GoogleCalendarSelection[]
   planning_sources                   PracticePlanningSource[]
   planning_resource_mappings         PracticePlanningResourceMapping[]
+  planning_areas                     PracticePlanningArea[]
+  organization_groups                PracticeOrganizationGroup[]
+  organization_blocks                PracticeOrganizationBlock[]
+  organization_templates             PracticeOrganizationTemplate[]
+  planning_person_areas              PracticePlanningPersonArea[]
+  planning_person_groups             PracticePlanningPersonGroup[]
+  organization_group_areas           PracticeOrganizationGroupArea[]
+  organization_template_groups       PracticeOrganizationTemplateGroup[]
 }
 
 model GoogleCalendarConnection {
@@ -974,6 +982,8 @@ model PracticePlanningPerson {
   updated_at DateTime                  @updatedAt
   calendars  GoogleCalendarSelection[]
   resource_mappings PracticePlanningResourceMapping[]
+  area_memberships PracticePlanningPersonArea[]
+  group_memberships PracticePlanningPersonGroup[]
 
   @@unique([id, practice_id])
   @@index([practice_id, position])
@@ -1038,6 +1048,138 @@ model GoogleCalendarSelection {
 
   @@unique([practice_id, calendar_id])
   @@index([practice_id, person_id])
+}
+
+model PracticePlanningArea {
+  id String @id @default(cuid())
+
+  practice_id String
+  practice    Practice @relation(fields: [practice_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  name        String
+  sort_order  Int       @default(0)
+  archived_at DateTime?
+  created_at  DateTime  @default(now())
+  updated_at  DateTime  @updatedAt
+
+  person_memberships PracticePlanningPersonArea[]
+  group_memberships  PracticeOrganizationGroupArea[]
+
+  @@unique([id, practice_id])
+  @@index([practice_id, archived_at, sort_order])
+}
+
+model PracticeOrganizationGroup {
+  id String @id @default(cuid())
+
+  practice_id String
+  practice    Practice @relation(fields: [practice_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  name String
+  /// Both values NULL means no time window; an earlier end minute means the window crosses midnight.
+  start_minute_of_day Int?
+  end_minute_of_day   Int?
+  sort_order           Int       @default(0)
+  archived_at          DateTime?
+  created_at           DateTime  @default(now())
+  updated_at           DateTime  @updatedAt
+
+  area_memberships PracticeOrganizationGroupArea[]
+  person_memberships PracticePlanningPersonGroup[]
+  template_placements PracticeOrganizationTemplateGroup[]
+
+  @@unique([id, practice_id])
+  @@index([practice_id, archived_at, sort_order])
+}
+
+model PracticePlanningPersonArea {
+  practice_id String
+  person_id   String
+  area_id     String
+
+  practice Practice            @relation(fields: [practice_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  person   PracticePlanningPerson @relation(fields: [person_id, practice_id], references: [id, practice_id], onDelete: Cascade, onUpdate: Cascade)
+  area     PracticePlanningArea   @relation(fields: [area_id, practice_id], references: [id, practice_id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@id([practice_id, person_id, area_id])
+  @@index([practice_id, area_id])
+}
+
+model PracticePlanningPersonGroup {
+  practice_id String
+  person_id   String
+  group_id    String
+
+  practice Practice                 @relation(fields: [practice_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  person   PracticePlanningPerson   @relation(fields: [person_id, practice_id], references: [id, practice_id], onDelete: Cascade, onUpdate: Cascade)
+  group    PracticeOrganizationGroup @relation(fields: [group_id, practice_id], references: [id, practice_id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@id([practice_id, person_id, group_id])
+  @@index([practice_id, group_id])
+}
+
+model PracticeOrganizationGroupArea {
+  practice_id String
+  group_id    String
+  area_id     String
+
+  practice Practice                 @relation(fields: [practice_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  group    PracticeOrganizationGroup @relation(fields: [group_id, practice_id], references: [id, practice_id], onDelete: Cascade, onUpdate: Cascade)
+  area     PracticePlanningArea      @relation(fields: [area_id, practice_id], references: [id, practice_id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@id([practice_id, group_id, area_id])
+  @@index([practice_id, area_id])
+}
+
+model PracticeOrganizationBlock {
+  id String @id @default(cuid())
+
+  practice_id String
+  practice    Practice @relation(fields: [practice_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  title       String
+  description String?
+  sort_order  Int       @default(0)
+  archived_at DateTime?
+  created_at  DateTime  @default(now())
+  updated_at  DateTime  @updatedAt
+
+  @@unique([id, practice_id])
+  @@index([practice_id, archived_at, sort_order])
+}
+
+model PracticeOrganizationTemplate {
+  id String @id @default(cuid())
+
+  practice_id String
+  practice    Practice @relation(fields: [practice_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  title       String
+  description String?
+  sort_order  Int       @default(0)
+  structure   Json
+  archived_at DateTime?
+  created_at  DateTime  @default(now())
+  updated_at  DateTime  @updatedAt
+
+  groups PracticeOrganizationTemplateGroup[]
+
+  @@unique([id, practice_id])
+  @@index([practice_id, archived_at, sort_order])
+}
+
+model PracticeOrganizationTemplateGroup {
+  practice_id String
+  template_id String
+  group_id    String
+  sort_order  Int    @default(0)
+
+  practice Practice                    @relation(fields: [practice_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  template PracticeOrganizationTemplate @relation(fields: [template_id, practice_id], references: [id, practice_id], onDelete: Cascade, onUpdate: Cascade)
+  group    PracticeOrganizationGroup   @relation(fields: [group_id, practice_id], references: [id, practice_id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@id([practice_id, template_id, group_id])
+  @@index([practice_id, group_id])
 }
 
 /// Wiederverwendbarer praxisbezogener Baustein für die interne Dokumentation.

@@ -139,6 +139,20 @@ describe("zentrale Bereichsdefinition", () => {
     ]);
   });
 
+  it("zeigt Organisationsgrundlagen nur dem Owner der aktuellen Praxis", () => {
+    const ownerLinks = getVisibleNavigationSections(account())
+      .flatMap((section) => section.items)
+      .map((item) => item.href);
+    expect(ownerLinks).toContain("/practice/organization");
+
+    for (const role of ["ADMIN", "USER", "INBOX_ONLY", "KIOSK"] as const) {
+      const links = getVisibleNavigationSections(account(role))
+        .flatMap((section) => section.items)
+        .map((item) => item.href);
+      expect(links).not.toContain("/practice/organization");
+    }
+  });
+
   it("beschränkt INBOX_ONLY auf den Fragebogen-Posteingang", () => {
     const sections = getVisibleNavigationSections(account("INBOX_ONLY"));
 

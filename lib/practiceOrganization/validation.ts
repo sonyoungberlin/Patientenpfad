@@ -1,0 +1,116 @@
+export type OrganizationFunctionSlot = {
+  id: string;
+  title: string;
+  blockIds: string[];
+  suggestedPersonId: string | null;
+  sortOrder: number;
+};
+
+export type OrganizationTemplateGroup = {
+  groupId: string;
+  sortOrder: number;
+  sharedBlockIds: string[];
+  functions: OrganizationFunctionSlot[];
+};
+
+export type OrganizationTemplateStructure = {
+  version: 1;
+  groups: OrganizationTemplateGroup[];
+  ungroupedFunctions: OrganizationFunctionSlot[];
+};
+
+export function parseLabel(value: unknown, maxLength = 100): string | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim();
+  return normalized.length > 0 && normalized.length <= maxLength ? normalized : null;
+}
+
+export function parseSortOrder(value: unknown): number | null {
+  return Number.isInteger(value) && typeof value === "number" && value >= 0 && value <= 100_000
+    ? value
+    : null;
+}
+
+export function parseIdList(value: unknown, maximum = 100): string[] | null {
+  if (!Array.isArray(value) || value.length > maximum) return null;
+  if (value.some((id) => typeof id !== "string" || id.length === 0 || id.length > 191)) return null;
+  const ids = value as string[];
+  return new Set(ids).size === ids.length ? ids : null;
+}
+
+export function parseTimeWindow(
+  startValue: unknown,
+  endValue: unknown,
+): { startMinuteOfDay: number; endMinuteOfDay: number } | null | undefined {
+  if ((startValue === null || startValue === "") && (endValue === null || endValue === "")) return null;
+  if (typeof startValue !== "string" || typeof endValue !== "string") return undefined;
+  const startMinuteOfDay = parseClockTime(startValue);
+  const endMinuteOfDay = parseClockTime(endValue);
+  if (startMinuteOfDay === null || endMinuteOfDay === null || startMinuteOfDay === endMinuteOfDay) return undefined;
+  return { startMinuteOfDay, endMinuteOfDay };
+}
+
+function parseClockTime(value: string): number | null {
+  const match = /^(?:([01]\d|2[0-3])):([0-5]\d)$/.exec(value);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+
+export function formatClockTime(value: number | null): string {
+  if (value === null) return "";
+  const hours = Math.floor(value / 60).toString().padStart(2, "0");
+  const minutes = (value % 60).toString().padStart(2, "0");
+  return `${hours}:${minutes}`;
+}
+
+export function validateTemplateStructure(value: unknown): OrganizationTemplateStructure | null {
+  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.groups) || !Array.isArray(value.ungroupedFunctions)) {
+    return null;
+  }
+  if (value.groups.length > 50 || value.ungroupedFunctions.length > 100) return null;
+
+  const groupIds = new Set<string>();
+  const functionIds = new Set<string>();
+  const groups: OrganizationTemplateGroup[] = [];
+  for (const entry of value.groups) {
+    if (!isRecord(entry) || typeof entry.groupId !== "string" || !entry.groupId || entry.groupId.length > 191) return null;
+    if (groupIds.has(entry.groupId)) return null;
+    groupIds.add(entry.groupId);
+    const sortOrder = parseSortOrder(entry.sortOrder);
+    const sharedBlockIds = parseIdList(entry.sharedBlockIds, 100);
+    const functions = validateFunctionSlots(entry.functions, functionIds);
+    if (sortOrder === null || !sharedBlockIds || !functions) return null;
+    groups.push({ groupId: entry.groupId, sortOrder, sharedBlockIds, functions });
+  }
+
+  const ungroupedFunctions = validateFunctionSlots(value.ungroupedFunctions, functionIds);
+  if (!ungroupedFunctions) return null;
+  return { version: 1, groups, ungroupedFunctions };
+}
+
+function validateFunctionSlots(
+  value: unknown,
+  usedIds: Set<string>,
+): OrganizationFunctionSlot[] | null {
+  if (!Array.isArray(value) || value.length > 100) return null;
+  const functions: OrganizationFunctionSlot[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry) || typeof entry.id !== "string" || !entry.id || entry.id.length > 191) return null;
+    if (usedIds.has(entry.id)) return null;
+    usedIds.add(entry.id);
+    const title = parseLabel(entry.title);
+    const blockIds = parseIdList(entry.blockIds, 100);
+    const sortOrder = parseSortOrder(entry.sortOrder);
+    const suggestedPersonId = entry.suggestedPersonId === null || entry.suggestedPersonId === undefined || entry.suggestedPersonId === ""
+      ? null
+      : typeof entry.suggestedPersonId === "string" && entry.suggestedPersonId.length <= 191
+        ? entry.suggestedPersonId
+        : undefined;
+    if (!title || !blockIds || sortOrder === null || suggestedPersonId === undefined) return null;
+    functions.push({ id: entry.id, title, blockIds, suggestedPersonId, sortOrder });
+  }
+  return functions;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

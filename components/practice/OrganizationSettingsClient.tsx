@@ -1,0 +1,533 @@
+"use client";
+
+import { useEffect, useState, type FormEvent } from "react";
+import type { OrganizationFunctionSlot, OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
+
+type Area = { id: string; name: string; sort_order: number; archived_at: string | null };
+type Group = {
+  id: string;
+  name: string;
+  sort_order: number;
+  start_minute_of_day: number | null;
+  end_minute_of_day: number | null;
+  archived_at: string | null;
+  areaIds: string[];
+  personIds: string[];
+};
+type Person = { id: string; name: string; initials: string; color: string; position: number; areaIds: string[]; groupIds: string[] };
+type Block = { id: string; title: string; description: string | null; sort_order: number; archived_at: string | null };
+type Template = {
+  id: string;
+  title: string;
+  description: string | null;
+  sort_order: number;
+  structure: OrganizationTemplateStructure;
+  groupIds: string[];
+  archived_at: string | null;
+};
+type Settings = { people: Person[]; areas: Area[]; groups: Group[]; blocks: Block[]; templates: Template[] };
+
+const EMPTY_STRUCTURE: OrganizationTemplateStructure = { version: 1, groups: [], ungroupedFunctions: [] };
+
+export default function OrganizationSettingsClient() {
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [blockSearch, setBlockSearch] = useState("");
+  const [templateSearch, setTemplateSearch] = useState("");
+
+  async function loadSettings() {
+    const response = await fetch("/api/practice/organization", { cache: "no-store" });
+    const payload: unknown = await response.json().catch(() => null);
+    if (!response.ok || !isRecord(payload) || payload.ok !== true) {
+      throw new Error(isRecord(payload) && typeof payload.error === "string" ? payload.error : "Organisationsdaten konnten nicht geladen werden.");
+    }
+    setSettings(payload as unknown as Settings);
+  }
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/practice/organization", { cache: "no-store" })
+      .then(async (response) => {
+        const payload: unknown = await response.json().catch(() => null);
+        if (!response.ok || !isRecord(payload) || payload.ok !== true) {
+          throw new Error(isRecord(payload) && typeof payload.error === "string" ? payload.error : "Organisationsdaten konnten nicht geladen werden.");
+        }
+        if (active) setSettings(payload as unknown as Settings);
+      })
+      .catch((error: unknown) => {
+        if (active) setMessage(error instanceof Error ? error.message : "Organisationsdaten konnten nicht geladen werden.");
+      });
+    return () => { active = false; };
+  }, []);
+
+  async function mutate(path: string, method: "POST" | "PATCH" | "DELETE", body?: unknown, resetForm?: HTMLFormElement) {
+    setBusy(true);
+    setMessage("");
+    try {
+      const response = await fetch(path, {
+        method,
+        ...(body === undefined ? {} : {
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      });
+      const payload: unknown = await response.json().catch(() => null);
+      if (!response.ok || !isRecord(payload) || payload.ok !== true) {
+        throw new Error(isRecord(payload) && typeof payload.error === "string" ? payload.error : "Änderung konnte nicht gespeichert werden.");
+      }
+      await loadSettings();
+      resetForm?.reset();
+      setMessage("Änderungen gespeichert.");
+      return true;
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Änderung konnte nicht gespeichert werden.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function createEntity(event: FormEvent<HTMLFormElement>, kind: string, getData: (data: FormData) => Record<string, unknown>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    void mutate("/api/practice/organization", "POST", { kind, ...getData(new FormData(form)) }, form);
+  }
+
+  function updateEntity(kind: string, item: { id: string }, data: Record<string, unknown>) {
+    void mutate(`/api/practice/organization/${kind}/${encodeURIComponent(item.id)}`, "PATCH", data);
+  }
+
+  function archiveEntity(kind: string, item: { id: string }, data: Record<string, unknown>, archived: boolean) {
+    updateEntity(kind, item, { ...data, archived });
+  }
+
+  if (!settings) {
+    return <div className="practice-organization-settings">
+      {message && <p role="alert">{message}</p>}
+      {!message && <p role="status">Organisationsgrundlagen werden geladen …</p>}
+    </div>;
+  }
+
+  const activeAreas = settings.areas.filter((area) => !area.archived_at);
+  const activeGroups = settings.groups.filter((group) => !group.archived_at);
+  const visibleBlocks = settings.blocks.filter((block) =>
+    `${block.title} ${block.description ?? ""}`.toLocaleLowerCase("de").includes(blockSearch.toLocaleLowerCase("de")),
+  );
+  const visibleTemplates = settings.templates.filter((template) =>
+    `${template.title} ${template.description ?? ""}`.toLocaleLowerCase("de").includes(templateSearch.toLocaleLowerCase("de")),
+  );
+
+  return (
+    <div className="practice-organization-settings">
+      {message && <p role="status">{message}</p>}
+      <section aria-labelledby="planning-people-heading">
+        <h2 id="planning-people-heading">Planpersonen</h2>
+        <p className="text-muted">Planpersonen können ohne Google-Verbindung angelegt werden. Bestehende Kalenderzuordnungen bleiben erhalten.</p>
+        <form onSubmit={(event) => createEntity(event, "person", (data) => ({
+          name: text(data, "name"),
+          areaIds: values(data, "areaIds"),
+          groupIds: values(data, "groupIds"),
+        }))}>
+          <label>Name <input name="name" maxLength={80} required disabled={busy} /></label>
+          <button type="submit" disabled={busy}>Planperson hinzufügen</button>
+        </form>
+        <div className="practice-organization-list">
+          {settings.people.map((person) => (
+            <details key={person.id}>
+              <summary>{person.name}</summary>
+              <form onSubmit={(event) => {
+                event.preventDefault();
+                const form = event.currentTarget;
+                const data = new FormData(form);
+                updateEntity("person", person, {
+                  name: text(data, "name"),
+                  color: text(data, "color"),
+                  position: number(data, "position"),
+                  areaIds: values(data, "areaIds"),
+                  groupIds: values(data, "groupIds"),
+                });
+              }}>
+                <label>Name <input name="name" defaultValue={person.name} maxLength={80} required disabled={busy} /></label>
+                <label>Farbe <input name="color" type="color" defaultValue={person.color} disabled={busy} /></label>
+                <label>Reihenfolge <input name="position" type="number" min={0} defaultValue={person.position} required disabled={busy} /></label>
+                <MultiSelect label="Berufs- und Funktionsbereiche" name="areaIds" options={settings.areas.map((area) => ({ id: area.id, label: `${area.name}${area.archived_at ? " (archiviert)" : ""}` }))} selected={person.areaIds} disabled={busy} />
+                <MultiSelect label="Organisationsgruppen" name="groupIds" options={settings.groups.map((group) => ({ id: group.id, label: `${group.name}${group.archived_at ? " (archiviert)" : ""}` }))} selected={person.groupIds} disabled={busy} />
+                <button type="submit" disabled={busy}>Speichern</button>
+                <button type="button" disabled={busy} onClick={() => {
+                  if (window.confirm(`Planperson ${person.name} entfernen?`)) {
+                    void mutate(`/api/practice/organization/person/${encodeURIComponent(person.id)}`, "DELETE");
+                  }
+                }}>Planperson entfernen</button>
+              </form>
+            </details>
+          ))}
+        </div>
+      </section>
+
+      <section aria-labelledby="planning-areas-heading">
+        <h2 id="planning-areas-heading">Berufs- und Funktionsbereiche</h2>
+        <form onSubmit={(event) => createEntity(event, "area", (data) => ({ name: text(data, "name"), sortOrder: number(data, "sortOrder") }))}>
+          <label>Bezeichnung <input name="name" maxLength={100} required disabled={busy} /></label>
+          <label>Reihenfolge <input name="sortOrder" type="number" min={0} defaultValue={settings.areas.length} disabled={busy} /></label>
+          <button type="submit" disabled={busy}>Bereich hinzufügen</button>
+        </form>
+        <div className="practice-organization-list">
+          {settings.areas.map((area) => (
+            <details key={area.id}>
+              <summary>{area.name}{area.archived_at ? " · archiviert" : ""}</summary>
+              <form onSubmit={(event) => {
+                event.preventDefault();
+                const data = new FormData(event.currentTarget);
+                updateEntity("area", area, { name: text(data, "name"), sortOrder: number(data, "sortOrder"), archived: Boolean(area.archived_at) });
+              }}>
+                <label>Bezeichnung <input name="name" defaultValue={area.name} maxLength={100} required disabled={busy} /></label>
+                <label>Reihenfolge <input name="sortOrder" type="number" min={0} defaultValue={area.sort_order} required disabled={busy} /></label>
+                <button type="submit" disabled={busy}>Speichern</button>
+                <button type="button" disabled={busy} onClick={() => archiveEntity("area", area, { name: area.name, sortOrder: area.sort_order }, !area.archived_at)}> {area.archived_at ? "Reaktivieren" : "Archivieren"}</button>
+              </form>
+            </details>
+          ))}
+        </div>
+      </section>
+
+      <section aria-labelledby="organization-groups-heading">
+        <h2 id="organization-groups-heading">Organisationsgruppen</h2>
+        <p className="text-muted">Ein Endzeitpunkt vor dem Startzeitpunkt bezeichnet ein Zeitfenster über Mitternacht.</p>
+        <form onSubmit={(event) => createEntity(event, "group", (data) => ({
+          name: text(data, "name"),
+          sortOrder: number(data, "sortOrder"),
+          startTime: text(data, "startTime"),
+          endTime: text(data, "endTime"),
+          areaIds: values(data, "areaIds"),
+          personIds: values(data, "personIds"),
+        }))}>
+          <label>Bezeichnung <input name="name" maxLength={100} required disabled={busy} /></label>
+          <label>Start <input name="startTime" type="time" disabled={busy} /></label>
+          <label>Ende <input name="endTime" type="time" disabled={busy} /></label>
+          <label>Reihenfolge <input name="sortOrder" type="number" min={0} defaultValue={settings.groups.length} disabled={busy} /></label>
+          <MultiSelect label="Bereiche (optional)" name="areaIds" options={activeAreas.map((area) => ({ id: area.id, label: area.name }))} selected={[]} disabled={busy} />
+          <MultiSelect label="Planpersonen (optional)" name="personIds" options={settings.people.map((person) => ({ id: person.id, label: person.name }))} selected={[]} disabled={busy} />
+          <button type="submit" disabled={busy}>Gruppe hinzufügen</button>
+        </form>
+        <div className="practice-organization-list">
+          {settings.groups.map((group) => (
+            <details key={group.id}>
+              <summary>{group.name}{group.archived_at ? " · archiviert" : ""}</summary>
+              <form onSubmit={(event) => {
+                event.preventDefault();
+                const data = new FormData(event.currentTarget);
+                updateEntity("group", group, {
+                  name: text(data, "name"),
+                  sortOrder: number(data, "sortOrder"),
+                  startTime: text(data, "startTime"),
+                  endTime: text(data, "endTime"),
+                  areaIds: values(data, "areaIds"),
+                  personIds: values(data, "personIds"),
+                  archived: Boolean(group.archived_at),
+                });
+              }}>
+                <label>Bezeichnung <input name="name" defaultValue={group.name} maxLength={100} required disabled={busy} /></label>
+                <label>Start <input name="startTime" type="time" defaultValue={minuteToTime(group.start_minute_of_day)} disabled={busy} /></label>
+                <label>Ende <input name="endTime" type="time" defaultValue={minuteToTime(group.end_minute_of_day)} disabled={busy} /></label>
+                <label>Reihenfolge <input name="sortOrder" type="number" min={0} defaultValue={group.sort_order} required disabled={busy} /></label>
+                <MultiSelect label="Bereiche" name="areaIds" options={settings.areas.map((area) => ({ id: area.id, label: `${area.name}${area.archived_at ? " (archiviert)" : ""}` }))} selected={group.areaIds} disabled={busy} />
+                <MultiSelect label="Planpersonen" name="personIds" options={settings.people.map((person) => ({ id: person.id, label: person.name }))} selected={group.personIds} disabled={busy} />
+                <button type="submit" disabled={busy}>Speichern</button>
+                <button type="button" disabled={busy} onClick={() => archiveEntity("group", group, {
+                  name: group.name,
+                  sortOrder: group.sort_order,
+                  startTime: minuteToTime(group.start_minute_of_day),
+                  endTime: minuteToTime(group.end_minute_of_day),
+                  areaIds: group.areaIds,
+                  personIds: group.personIds,
+                }, !group.archived_at)}>{group.archived_at ? "Reaktivieren" : "Archivieren"}</button>
+              </form>
+            </details>
+          ))}
+        </div>
+      </section>
+
+      <section aria-labelledby="organization-blocks-heading">
+        <h2 id="organization-blocks-heading">Organisationsbausteine</h2>
+        <form onSubmit={(event) => createEntity(event, "block", (data) => ({
+          title: text(data, "title"), description: text(data, "description"), sortOrder: number(data, "sortOrder"),
+        }))}>
+          <label>Titel <input name="title" maxLength={100} required disabled={busy} /></label>
+          <label>Beschreibung (optional) <textarea name="description" maxLength={2000} rows={2} disabled={busy} /></label>
+          <label>Reihenfolge <input name="sortOrder" type="number" min={0} defaultValue={settings.blocks.length} disabled={busy} /></label>
+          <button type="submit" disabled={busy}>Baustein hinzufügen</button>
+        </form>
+        <label>Bausteine suchen <input type="search" value={blockSearch} onChange={(event) => setBlockSearch(event.target.value)} /></label>
+        <div className="practice-organization-list">
+          {visibleBlocks.map((block) => (
+            <details key={block.id}>
+              <summary>{block.title}{block.archived_at ? " · archiviert" : ""}</summary>
+              <form onSubmit={(event) => {
+                event.preventDefault();
+                const data = new FormData(event.currentTarget);
+                updateEntity("block", block, {
+                  title: text(data, "title"), description: text(data, "description"), sortOrder: number(data, "sortOrder"), archived: Boolean(block.archived_at),
+                });
+              }}>
+                <label>Titel <input name="title" defaultValue={block.title} maxLength={100} required disabled={busy} /></label>
+                <label>Beschreibung <textarea name="description" defaultValue={block.description ?? ""} maxLength={2000} rows={2} disabled={busy} /></label>
+                <label>Reihenfolge <input name="sortOrder" type="number" min={0} defaultValue={block.sort_order} required disabled={busy} /></label>
+                <button type="submit" disabled={busy}>Speichern</button>
+                <button type="button" disabled={busy} onClick={() => void mutate(`/api/practice/organization/block/${encodeURIComponent(block.id)}`, "POST")}>Duplizieren</button>
+                <button type="button" disabled={busy} onClick={() => archiveEntity("block", block, {
+                  title: block.title, description: block.description, sortOrder: block.sort_order,
+                }, !block.archived_at)}>{block.archived_at ? "Reaktivieren" : "Archivieren"}</button>
+              </form>
+            </details>
+          ))}
+        </div>
+      </section>
+
+      <section aria-labelledby="organization-templates-heading">
+        <h2 id="organization-templates-heading">Organisationsvorlagen</h2>
+        <p className="text-muted">Vorlagen legen Gruppen und Funktionen vor. Die spätere Besetzung eines konkreten Plans bleibt manuell.</p>
+        <TemplateEditor
+          groups={settings.groups}
+          blocks={settings.blocks}
+          people={settings.people}
+          busy={busy}
+          submitLabel="Vorlage hinzufügen"
+          onSave={(data, form) => mutate("/api/practice/organization", "POST", { kind: "template", ...data }, form)}
+        />
+        <label>Vorlagen suchen <input type="search" value={templateSearch} onChange={(event) => setTemplateSearch(event.target.value)} /></label>
+        <div className="practice-organization-list">
+          {visibleTemplates.map((template) => (
+            <details key={template.id}>
+              <summary>{template.title}{template.archived_at ? " · archiviert" : ""}</summary>
+              <TemplateEditor
+                template={template}
+                groups={settings.groups}
+                blocks={settings.blocks}
+                people={settings.people}
+                busy={busy}
+                submitLabel="Vorlage speichern"
+                onSave={(data) => mutate(`/api/practice/organization/template/${encodeURIComponent(template.id)}`, "PATCH", { ...data, archived: Boolean(template.archived_at) })}
+                onDuplicate={() => void mutate(`/api/practice/organization/template/${encodeURIComponent(template.id)}`, "POST")}
+                onArchive={() => archiveEntity("template", template, {
+                  title: template.title, description: template.description, sortOrder: template.sort_order, structure: template.structure,
+                }, !template.archived_at)}
+              />
+            </details>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+type TemplateEditorProps = {
+  template?: Template;
+  groups: Group[];
+  blocks: Block[];
+  people: Person[];
+  busy: boolean;
+  submitLabel: string;
+  onSave: (data: { title: string; description: string; sortOrder: number; structure: OrganizationTemplateStructure }, form?: HTMLFormElement) => Promise<boolean>;
+  onDuplicate?: () => void;
+  onArchive?: () => void;
+};
+
+function TemplateEditor({ template, groups, blocks, people, busy, submitLabel, onSave, onDuplicate, onArchive }: TemplateEditorProps) {
+  const [structure, setStructure] = useState(template?.structure ?? EMPTY_STRUCTURE);
+  const [targetGroupId, setTargetGroupId] = useState("");
+  const [newFunctionTitle, setNewFunctionTitle] = useState("");
+  const [newFunctionBlockIds, setNewFunctionBlockIds] = useState<string[]>([]);
+  const [newSuggestedPersonId, setNewSuggestedPersonId] = useState("");
+  const availableGroups = groups.filter((group) => !group.archived_at);
+  const blockOptions = blocks.map((block) => ({ id: block.id, label: `${block.title}${block.archived_at ? " (archiviert)" : ""}` }));
+
+  function toggleGroup(groupId: string, selected: boolean) {
+    setStructure((current) => {
+      if (selected) {
+        if (current.groups.some((group) => group.groupId === groupId)) return current;
+        return { ...current, groups: [...current.groups, { groupId, sortOrder: current.groups.length, sharedBlockIds: [], functions: [] }] };
+      }
+      return { ...current, groups: current.groups.filter((group) => group.groupId !== groupId) };
+    });
+  }
+
+  function addFunction() {
+    const title = newFunctionTitle.trim();
+    if (!title) return;
+    const slot: OrganizationFunctionSlot = {
+      id: crypto.randomUUID(),
+      title,
+      blockIds: newFunctionBlockIds,
+      suggestedPersonId: newSuggestedPersonId || null,
+      sortOrder: targetGroupId
+        ? (structure.groups.find((group) => group.groupId === targetGroupId)?.functions.length ?? 0)
+        : structure.ungroupedFunctions.length,
+    };
+    setStructure((current) => targetGroupId
+      ? { ...current, groups: current.groups.map((group) => group.groupId === targetGroupId ? { ...group, functions: [...group.functions, slot] } : group) }
+      : { ...current, ungroupedFunctions: [...current.ungroupedFunctions, slot] });
+    setNewFunctionTitle("");
+    setNewFunctionBlockIds([]);
+    setNewSuggestedPersonId("");
+    setTargetGroupId("");
+  }
+
+  function changeSlot(groupId: string | null, slotId: string, update: Partial<OrganizationFunctionSlot>) {
+    setStructure((current) => groupId
+      ? { ...current, groups: current.groups.map((group) => group.groupId === groupId ? { ...group, functions: group.functions.map((slot) => slot.id === slotId ? { ...slot, ...update } : slot) } : group) }
+      : { ...current, ungroupedFunctions: current.ungroupedFunctions.map((slot) => slot.id === slotId ? { ...slot, ...update } : slot) });
+  }
+
+  function removeSlot(groupId: string | null, slotId: string) {
+    setStructure((current) => groupId
+      ? { ...current, groups: current.groups.map((group) => group.groupId === groupId ? { ...group, functions: group.functions.filter((slot) => slot.id !== slotId) } : group) }
+      : { ...current, ungroupedFunctions: current.ungroupedFunctions.filter((slot) => slot.id !== slotId) });
+  }
+
+  function renderSlot(slot: OrganizationFunctionSlot, groupId: string | null) {
+    return <fieldset key={slot.id} className="practice-organization-slot">
+      <legend>Funktionsplatz</legend>
+      <label>Funktion <input value={slot.title} maxLength={100} required onChange={(event) => changeSlot(groupId, slot.id, { title: event.target.value })} disabled={busy} /></label>
+      <MultiSelect label="Organisationsbausteine" name={`slot-${slot.id}`} options={blockOptions} selected={slot.blockIds} disabled={busy} onChange={(ids) => changeSlot(groupId, slot.id, { blockIds: ids })} />
+      <label>Optionale Personenvorgabe
+        <select value={slot.suggestedPersonId ?? ""} onChange={(event) => changeSlot(groupId, slot.id, { suggestedPersonId: event.target.value || null })} disabled={busy}>
+          <option value="">Keine Vorgabe</option>
+          {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+        </select>
+      </label>
+      <label>Reihenfolge <input type="number" min={0} value={slot.sortOrder} onChange={(event) => changeSlot(groupId, slot.id, { sortOrder: Number(event.target.value) })} disabled={busy} /></label>
+      <button type="button" onClick={() => removeSlot(groupId, slot.id)} disabled={busy}>Funktionsplatz entfernen</button>
+    </fieldset>;
+  }
+
+  return <form className="practice-organization-template-editor" onSubmit={async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const saved = await onSave({
+      title: text(data, "title"),
+      description: text(data, "description"),
+      sortOrder: number(data, "sortOrder"),
+      structure,
+    }, template ? undefined : form);
+    if (saved && !template) {
+      setStructure(EMPTY_STRUCTURE);
+      setTargetGroupId("");
+      setNewFunctionTitle("");
+      setNewFunctionBlockIds([]);
+      setNewSuggestedPersonId("");
+    }
+  }}>
+    <label>Titel <input name="title" defaultValue={template?.title ?? ""} maxLength={100} required disabled={busy} /></label>
+    <label>Beschreibung (optional) <textarea name="description" defaultValue={template?.description ?? ""} maxLength={2000} rows={2} disabled={busy} /></label>
+    <label>Reihenfolge <input name="sortOrder" type="number" min={0} defaultValue={template?.sort_order ?? 0} disabled={busy} /></label>
+    <fieldset>
+      <legend>Organisationsgruppen</legend>
+      {availableGroups.length === 0 ? <p className="text-muted">Legen Sie zuerst eine aktive Gruppe an.</p> : availableGroups.map((group) => (
+        <label key={group.id} className="practice-organization-check">
+          <input type="checkbox" checked={structure.groups.some((item) => item.groupId === group.id)} onChange={(event) => toggleGroup(group.id, event.target.checked)} disabled={busy} />
+          {group.name}{group.start_minute_of_day !== null ? ` · ${minuteToTime(group.start_minute_of_day)}–${minuteToTime(group.end_minute_of_day)}` : ""}
+        </label>
+      ))}
+    </fieldset>
+    {structure.groups.map((placement) => {
+      const group = groups.find((item) => item.id === placement.groupId);
+      return <fieldset key={placement.groupId}>
+        <legend>{group?.name ?? "Archivierte Gruppe"}</legend>
+        <label>Reihenfolge <input type="number" min={0} value={placement.sortOrder} onChange={(event) => setStructure((current) => ({
+          ...current,
+          groups: current.groups.map((item) => item.groupId === placement.groupId ? { ...item, sortOrder: Number(event.target.value) } : item),
+        }))} disabled={busy} /></label>
+        <MultiSelect label="Gemeinsame Organisationsbausteine" name={`shared-${placement.groupId}`} options={blockOptions} selected={placement.sharedBlockIds} disabled={busy} onChange={(ids) => setStructure((current) => ({
+          ...current,
+          groups: current.groups.map((item) => item.groupId === placement.groupId ? { ...item, sharedBlockIds: ids } : item),
+        }))} />
+        {placement.functions.map((slot) => renderSlot(slot, placement.groupId))}
+      </fieldset>;
+    })}
+    <fieldset>
+      <legend>Funktionsplätze und individuelle Zuständigkeiten</legend>
+      <label>Zuordnung
+        <select value={targetGroupId} onChange={(event) => setTargetGroupId(event.target.value)} disabled={busy}>
+          <option value="">Außerhalb einer Gruppe</option>
+          {structure.groups.map((placement) => <option key={placement.groupId} value={placement.groupId}>{groups.find((group) => group.id === placement.groupId)?.name ?? "Archivierte Gruppe"}</option>)}
+        </select>
+      </label>
+      <div>
+        <label>Funktionsplatz <input value={newFunctionTitle} onChange={(event) => setNewFunctionTitle(event.target.value)} onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            addFunction();
+          }
+        }} maxLength={100} required disabled={busy} /></label>
+        <MultiSelect label="Organisationsbausteine" name="functionBlockIds" options={blockOptions} selected={newFunctionBlockIds} disabled={busy} onChange={setNewFunctionBlockIds} />
+        <label>Optionale Personenvorgabe
+          <select value={newSuggestedPersonId} onChange={(event) => setNewSuggestedPersonId(event.target.value)} disabled={busy}>
+            <option value="">Keine Vorgabe</option>
+            {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+          </select>
+        </label>
+        <button type="button" onClick={addFunction} disabled={busy || !newFunctionTitle.trim()}>Funktionsplatz hinzufügen</button>
+      </div>
+      {structure.ungroupedFunctions.map((slot) => renderSlot(slot, null))}
+    </fieldset>
+    <div className="practice-organization-actions">
+      <button type="submit" disabled={busy}>{submitLabel}</button>
+      {onDuplicate && <button type="button" onClick={onDuplicate} disabled={busy}>Duplizieren</button>}
+      {onArchive && <button type="button" onClick={onArchive} disabled={busy}>{template?.archived_at ? "Reaktivieren" : "Archivieren"}</button>}
+    </div>
+  </form>;
+}
+
+function MultiSelect({
+  label,
+  name,
+  options,
+  selected,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  name: string;
+  options: Array<{ id: string; label: string }>;
+  selected: string[];
+  disabled: boolean;
+  onChange?: (ids: string[]) => void;
+}) {
+  return <label>{label}
+    <select
+      name={name}
+      multiple
+      size={onChange ? Math.min(Math.max(options.length, 2), 5) : 4}
+      value={selected}
+      onChange={onChange ? (event) => onChange(Array.from(event.currentTarget.selectedOptions, (option) => option.value)) : undefined}
+      disabled={disabled}
+    >
+      {options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+    </select>
+  </label>;
+}
+
+function text(data: FormData, key: string): string {
+  const value = data.get(key);
+  return typeof value === "string" ? value : "";
+}
+
+function values(data: FormData, key: string): string[] {
+  return data.getAll(key).filter((value): value is string => typeof value === "string");
+}
+
+function number(data: FormData, key: string): number {
+  const value = Number(text(data, key));
+  return Number.isInteger(value) && value >= 0 ? value : -1;
+}
+
+function minuteToTime(value: number | null): string {
+  if (value === null) return "";
+  return `${Math.floor(value / 60).toString().padStart(2, "0")}:${(value % 60).toString().padStart(2, "0")}`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

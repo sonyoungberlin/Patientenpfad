@@ -1,0 +1,28 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+const migration = readFileSync(path.join(
+  process.cwd(),
+  "prisma/migrations/20261216000000_add_organization_foundation/migration.sql",
+), "utf8");
+
+describe("Organisationsgrundlagen-Migration", () => {
+  it("verankert Planperson- und Bereichszuordnungen an derselben Praxis", () => {
+    expect(migration).toMatch(/FOREIGN KEY \("person_id", "practice_id"\) REFERENCES "PracticePlanningPerson"\("id", "practice_id"\)/);
+    expect(migration).toMatch(/FOREIGN KEY \("area_id", "practice_id"\) REFERENCES "PracticePlanningArea"\("id", "practice_id"\)/);
+    expect(migration).toMatch(/FOREIGN KEY \("group_id", "practice_id"\) REFERENCES "PracticeOrganizationGroup"\("id", "practice_id"\)/);
+  });
+
+  it("erlaubt optionale und mitternachtsübergreifende Zeitfenster, aber keine halben oder leeren Zeiträume", () => {
+    expect(migration).toMatch(/\("start_minute_of_day" IS NULL AND "end_minute_of_day" IS NULL\)/);
+    expect(migration).toMatch(/"start_minute_of_day" IS NOT NULL[\s\S]*?AND "end_minute_of_day" IS NOT NULL/);
+    expect(migration).toMatch(/BETWEEN 0 AND 1439/);
+    expect(migration).toMatch(/"start_minute_of_day" <> "end_minute_of_day"/);
+    expect(migration).not.toMatch(/"end_minute_of_day"\s*>\s*"start_minute_of_day"/);
+  });
+
+  it("legt keine Berechtigungsfelder und keine Organisationspläne aus Phase 3B an", () => {
+    expect(migration).not.toMatch(/permission|capability|OrganizationPlan/i);
+    expect(migration).not.toMatch(/GoogleCalendarConnection|GoogleCalendarSelection/);
+  });
+});

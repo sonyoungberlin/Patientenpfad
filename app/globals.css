@@ -1142,6 +1142,97 @@ summary {
   padding: 0.75rem;
 }
 
+.practice-organization-settings {
+  display: grid;
+  gap: 1.5rem;
+  margin-top: 1.5rem;
+}
+
+.practice-organization-settings > section {
+  display: grid;
+  justify-items: start;
+  gap: 0.85rem;
+  border-top: 1px solid var(--border);
+  padding-top: 1.25rem;
+}
+
+.practice-organization-settings h2 {
+  margin: 0;
+}
+
+.practice-organization-settings form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.75rem;
+  width: 100%;
+}
+
+.practice-organization-settings form > label {
+  display: grid;
+  gap: 0.3rem;
+  flex: 1 1 13rem;
+}
+
+.practice-organization-settings select[multiple] {
+  min-width: min(100%, 16rem);
+}
+
+.practice-organization-list {
+  display: grid;
+  gap: 0.65rem;
+  width: 100%;
+}
+
+.practice-organization-list details {
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  padding: 0.75rem;
+}
+
+.practice-organization-list summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.practice-organization-list details form {
+  margin-top: 0.75rem;
+}
+
+.practice-organization-template-editor {
+  display: grid !important;
+  align-items: start !important;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  padding: 1rem;
+}
+
+.practice-organization-template-editor fieldset {
+  display: grid;
+  gap: 0.65rem;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  padding: 0.75rem;
+}
+
+.practice-organization-template-editor .practice-organization-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.practice-organization-template-editor .practice-organization-slot {
+  margin-block: 0.5rem;
+  background: var(--background);
+}
+
+.practice-organization-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
 .practice-google-calendar-person label,
 .practice-google-calendar-mapping > span {
   display: grid;

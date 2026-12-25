@@ -67,9 +67,13 @@ export default async function PracticeHomePage() {
       .find((section) => section.id === "office-path")
       ?.items.map((item) => item.href) ?? [],
   );
+  const isPracticeOwner = account.memberships.some(
+    (membership) => membership.practice_id === account.current_practice?.id && membership.role === PracticeRole.OWNER,
+  );
   const canSee = (href: string) => {
     const [pathname] = href.split("#", 1);
     if (pathname === "/practice/calendar-planning") return true;
+    if (pathname === "/practice/organization") return isPracticeOwner;
     if (pathname === "/practice/checkpoint-definitions") {
       return visiblePracticeLinks.has("/practice/catalog");
     }
@@ -100,6 +104,12 @@ export default async function PracticeHomePage() {
           description:
             "Verwalten Sie die Google-Kalenderverbindung, Planpersonen und Kalenderzuordnungen für die Schichtübersicht.",
           actions: [{ label: "Kalenderplanung verwalten", href: "/practice/calendar-planning" }],
+        },
+        {
+          title: "Organisationsgrundlagen",
+          description:
+            "Verwalten Sie Planpersonen, Berufsbereiche, Organisationsgruppen, Bausteine und Vorlagen Ihrer Praxis.",
+          actions: [{ label: "Organisationsgrundlagen verwalten", href: "/practice/organization" }],
         },
         {
           title: "Praxisprofil",
