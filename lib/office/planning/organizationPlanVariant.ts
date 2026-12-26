@@ -1,0 +1,41 @@
+import { dateTimeInTimeZone, localDateTimeToInstant } from "./dates";
+import type { ImpactWork, ImpactWorkInterval } from "./impactAnalysis";
+import type { PlanningDataResult } from "./types";
+import { subtractPlanningIntervals } from "./workloadComparison";
+
+type Period = { startDate: string; endDate: string; timeZone: string };
+
+export function variantWorkFromSchedule(schedule: PlanningDataResult | null, period: Period): ImpactWork | undefined {
+    if (!schedule?.provider || !schedule.sourceId || !["complete", "empty", "incomplete"].includes(schedule.status) ||
+      schedule.period?.startDate !== period.startDate || schedule.period.endDate !== period.endDate ||
+      schedule.period.timeZone !== period.timeZone || schedule.shifts.some(({ sourceId }) => sourceId !== schedule.sourceId)) return undefined;
+  return {
+    intervals: schedule.shifts.map(({ personId, startAt, endAt }) => ({ personId, startAt, endAt })),
+    personCoverage: schedule.coverage?.people.flatMap((person) => person.status === "complete"
+      ? [{ personId: person.personId, startAt: person.startAt, endAt: person.endAt }] : []),
+  };
+}
+
+export function variantWork(base: ImpactWork | undefined, intervals: readonly ImpactWorkInterval[]): ImpactWork {
+  return { ...base, intervals, assumedNotPlanned: subtractPlanningIntervals(base?.intervals ?? [], intervals) };
+}
+
+export function variantLocalChoices(value: string, timeZone: string): string[] {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return [];
+  const [date, time] = value.split("T");
+  try {
+    const anchor = Date.parse(localDateTimeToInstant(date, time, timeZone));
+    const offsetAt = (timestamp: number) => {
+      const local = dateTimeInTimeZone(new Date(timestamp).toISOString(), timeZone);
+      return Date.parse(`${local.date}T${local.time}:00Z`) - timestamp;
+    };
+    return [...new Set([anchor - 86_400_000, anchor, anchor + 86_400_000].map((timestamp) => anchor + offsetAt(anchor) - offsetAt(timestamp)))].sort((left, right) => left - right)
+      .map((timestamp) => new Date(timestamp).toISOString())
+      .filter((timestamp) => {
+        const local = dateTimeInTimeZone(timestamp, timeZone);
+        return local.date === date && local.time === time;
+      });
+  } catch {
+    return [];
+  }
+}

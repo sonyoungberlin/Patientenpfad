@@ -6,7 +6,7 @@ type Interval = { start: number; end: number };
 type ImpactReplacement = Omit<OrganizationPlanReplacement, "content"> & { content?: OrganizationPlanReplacement["content"] };
 export type ImpactWorkInterval = { personId: string; startAt: string; endAt: string };
 export type ImpactWork = { intervals: readonly ImpactWorkInterval[]; completeFor?: { startAt: string; endAt: string; personIds?: readonly string[] };
-  personCoverage?: readonly ImpactWorkInterval[] };
+  personCoverage?: readonly ImpactWorkInterval[]; assumedNotPlanned?: readonly ImpactWorkInterval[] };
 export type ImpactState = {
   plan: OrganizationPlanDraft;
   people: Pick<OrganizationPlanPersonSnapshot, "id" | "name">[];
@@ -73,7 +73,7 @@ function periodIntervals(input: ImpactInput): Interval[] {
   const workEdges: number[] = [];
   for (const state of [input.before, input.after]) {
     if (!state) continue;
-    for (const entry of [...(state.work?.intervals ?? []), ...(state.work?.personCoverage ?? []), ...(state.work?.completeFor ? [state.work.completeFor] : [])]) {
+    for (const entry of [...(state.work?.intervals ?? []), ...(state.work?.personCoverage ?? []), ...(state.work?.assumedNotPlanned ?? []), ...(state.work?.completeFor ? [state.work.completeFor] : [])]) {
       workEdges.push(instant(entry.startAt), instant(entry.endAt));
     }
     const add = (date: string, from: number | null, until: number | null) => {
@@ -167,6 +167,12 @@ function prepare(state: ImpactState, input: ImpactInput) {
   const work = new Map<string, Interval[]>();
   const coveredPeople = state.work?.completeFor?.personIds && new Set(state.work.completeFor.personIds);
   const coverage = new Map(state.work?.personCoverage?.map(({ personId, startAt, endAt }) => [personId, { start: instant(startAt), end: instant(endAt) }]));
+  const assumedAbsent = new Map<string, Interval[]>();
+  for (const { personId, startAt, endAt } of state.work?.assumedNotPlanned ?? []) {
+    const ranges = assumedAbsent.get(personId) ?? [];
+    ranges.push({ start: instant(startAt), end: instant(endAt) });
+    assumedAbsent.set(personId, ranges);
+  }
   let complete = state.work?.completeFor ? { start: instant(state.work.completeFor.startAt), end: instant(state.work.completeFor.endAt) } : null;
   for (const interval of state.work?.intervals ?? []) {
     const range = { start: instant(interval.startAt), end: instant(interval.endAt) };
@@ -186,6 +192,7 @@ function prepare(state: ImpactState, input: ImpactInput) {
   const availability = (id: string, interval?: Interval): Availability => {
     if (!interval || !names.has(id)) return "unknown";
     if (work.get(id)?.some((range) => covers(range, interval))) return "planned";
+    if (assumedAbsent.get(id)?.some((range) => covers(range, interval))) return "not_planned";
     const personRange = coverage.get(id);
     return (personRange && covers(personRange, interval)) || (complete && (!coveredPeople || coveredPeople.has(id)) && covers(complete, interval)) ? "not_planned" : "unknown";
   };

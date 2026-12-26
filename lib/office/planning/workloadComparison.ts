@@ -126,3 +126,10 @@ function subtract(original: Range[], other: Range[]): Range[] {
   }
   return result;
 }
+
+export function subtractPlanningIntervals(original: readonly ImpactWorkInterval[], other: readonly ImpactWorkInterval[]): ImpactWorkInterval[] {
+  const updated = byPerson(other);
+  const window = { start: -Infinity, end: Infinity };
+  return [...byPerson(original)].flatMap(([personId, intervals]) =>
+    subtract(normalize(intervals, window), normalize(updated.get(personId) ?? [], window)).map((range) => toInterval(personId, range)));
+}

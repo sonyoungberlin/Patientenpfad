@@ -1,5 +1,6 @@
 import { analyzeOrganizationImpact, impactIntervals, impactWorkFromBaseline, type ImpactState } from "@/lib/office/planning/impactAnalysis";
 import type { OrganizationPlanDraft, OrganizationPlanRuleSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
+import { variantWork } from "@/lib/office/planning/organizationPlanVariant";
 
 const empty: ImpactState = { plan: { snapshotVersion: 2, groups: [], ungroupedFunctions: [] }, people: [] };
 
@@ -73,6 +74,23 @@ it("erkennt verschobene Arbeitszeit trotz unveränderter Dauer und fasst identis
     ["new", { start: Date.parse(at("08:00")), end: Date.parse(at("08:17")) }],
     ["closed", { start: Date.parse(at("09:00")), end: Date.parse(at("09:17")) }],
     ["continuing", { start: Date.parse(at("09:17")), end: Date.parse(at("10:00")) }],
+  ]);
+});
+
+it("wertet entfernte und ergänzte Arbeitszeit nur innerhalb ausdrücklich geänderter Intervalle aus", () => {
+  const interval = (personId: string, start: string, end: string) => ({ personId, startAt: at(start), endAt: at(end) });
+  const before = { ...state([group("Arzt", ["arzt"]), group("Labor", ["alex"])], [rule("Labor")]), work: {
+    intervals: [interval("arzt", "08:00", "10:00"), interval("alex", "08:30", "09:30")],
+  } };
+  const after = { ...before, work: variantWork(before.work, [interval("arzt", "08:00", "10:00"), interval("alex", "09:00", "10:00")]) };
+  expect(after.work.personCoverage).toBeUndefined();
+  expect(analyze(after, before).findings.filter(({ key }) => key === "rule:Labor").map(({ change, status, interval }) => ({ change, status, interval }))).toEqual([
+    { change: "uncertain", status: "unknown", interval: { start: Date.parse(at("08:00")), end: Date.parse(at("08:30")) } },
+    { change: "new", status: "gap", interval: { start: Date.parse(at("08:30")), end: Date.parse(at("09:00")) } },
+    { change: "changed", status: "ok", interval: { start: Date.parse(at("09:30")), end: Date.parse(at("10:00")) } },
+  ]);
+  expect(variantWork(before.work, after.work.intervals).assumedNotPlanned).toEqual([
+    { personId: "alex", startAt: "2026-12-28T07:30:00.000Z", endAt: "2026-12-28T08:00:00.000Z" },
   ]);
 });
 
