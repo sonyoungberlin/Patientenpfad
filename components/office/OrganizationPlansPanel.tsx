@@ -1,12 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { addDays, formatPlanningDate } from "@/lib/office/planning/dates";
+import { addDays, formatPlanningDate, PLANNING_TIME_ZONE } from "@/lib/office/planning/dates";
 import type { PlanningDataResult } from "@/lib/office/planning/types";
 import { parseReplacements, resolveGroupContent, type OrganizationContentRef, type OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
 import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
 import { ORGANIZATION_PLAN_SNAPSHOT_VERSION, type OrganizationPlanBaselineAction, type OrganizationPlanDraft, type OrganizationPlanDraftFunctionInput, type OrganizationPlanSnapshot, type OrganizationPlanTask, type OrganizationPlanTaskInput, type OrganizationPlanTaskProfile, type OrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanSnapshot";
 import OrganizationPlanTasks, { type PlanReplacementOption } from "./OrganizationPlanTasks";
+import OrganizationPlanImpact from "./OrganizationPlanImpact";
+import { impactWorkFromBaseline, type ImpactState } from "@/lib/office/planning/impactAnalysis";
+import { selectOrganizationPlanRules } from "@/lib/office/planning/organizationPlanRuleSelection";
+import type { OrganizationPlanRuleSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
 
 type Person = { id: string; name: string; initials: string; color: string };
 type Area = { id: string; name: string };
@@ -21,7 +25,7 @@ type FunctionDraft = OrganizationPlanDraftFunctionInput;
 type GroupDraft = OrganizationPlanDraft["groups"][number];
 type DraftPlan = { title: string; startDate: string; endDate: string; note: string; sourceTemplateId: string | null; workloadBaselineAction: OrganizationPlanBaselineAction; savedWorkloadBaseline: OrganizationPlanWorkloadBaseline | null; snapshot: OrganizationPlanDraft; baseSnapshot?: OrganizationPlanSnapshot };
 type PlanRecord = { id: string; title: string; start_date: string; end_date: string; time_zone: string; note: string | null; source_template_id: string | null; source_template_title: string | null; snapshot: OrganizationPlanSnapshot; version: number; updated_at: string };
-type Catalog = { people: Person[]; areas: Area[]; groups: Group[]; templates: Template[]; unavailableTemplateCount: number; library: LibraryItem[]; taskProfiles?: OrganizationPlanTaskProfile[]; canDelete: boolean; timeZone: string };
+type Catalog = { people: Person[]; areas: Area[]; groups: Group[]; templates: Template[]; unavailableTemplateCount: number; library: LibraryItem[]; taskProfiles?: OrganizationPlanTaskProfile[]; organizationRules?: OrganizationPlanRuleSnapshot[]; canDelete: boolean; timeZone: string };
 
 const today = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" });
 const newId = () => globalThis.crypto?.randomUUID?.() ?? `draft-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -36,9 +40,6 @@ const emptyDraft = (date: string): DraftPlan => ({
 });
 
 function planToDraft(plan: PlanRecord): DraftPlan {
-  const taskDraft = ({ content, assignedPerson, ...task }: OrganizationPlanTask): OrganizationPlanTaskInput => ({
-    ...task, ref: { kind: content.kind, id: content.id }, assignedPersonId: assignedPerson?.id ?? null,
-  });
   return {
     title: plan.title,
     startDate: plan.start_date.slice(0, 10),
@@ -48,9 +49,17 @@ function planToDraft(plan: PlanRecord): DraftPlan {
     workloadBaselineAction: "preserve",
     savedWorkloadBaseline: plan.snapshot.workloadBaseline,
     baseSnapshot: plan.snapshot,
-    snapshot: {
+    snapshot: snapshotToDraft(plan.snapshot),
+  };
+}
+
+function snapshotToDraft(snapshot: OrganizationPlanSnapshot): OrganizationPlanDraft {
+  const taskDraft = ({ content, assignedPerson, ...task }: OrganizationPlanTask): OrganizationPlanTaskInput => ({
+    ...task, ref: { kind: content.kind, id: content.id }, assignedPersonId: assignedPerson?.id ?? null,
+  });
+  return {
       snapshotVersion: ORGANIZATION_PLAN_SNAPSHOT_VERSION,
-      groups: plan.snapshot.groups.map((group) => ({
+      groups: snapshot.groups.map((group) => ({
         id: group.id, sourceGroupId: group.sourceGroupId, date: group.date, name: group.name,
         sortOrder: group.sortOrder, startMinuteOfDay: group.startMinuteOfDay, endMinuteOfDay: group.endMinuteOfDay,
         areaIds: group.areaIds, personIds: group.people.map((person) => person.id), note: group.note,
@@ -64,13 +73,12 @@ function planToDraft(plan: PlanRecord): DraftPlan {
           tasks: fn.tasks?.map(taskDraft),
         })),
       })),
-      ungroupedFunctions: plan.snapshot.ungroupedFunctions.map((fn) => ({
+      ungroupedFunctions: snapshot.ungroupedFunctions.map((fn) => ({
         id: fn.id, title: fn.title, sortOrder: fn.sortOrder, assignedPersonId: fn.assignedPerson?.id ?? null,
         suggestedPersonId: fn.suggestedPerson?.id ?? null, note: fn.note,
         content: fn.content.map(({ kind, id }) => ({ kind, id })),
         tasks: fn.tasks?.map(taskDraft),
       })),
-    },
   };
 }
 
@@ -195,6 +203,7 @@ export default function OrganizationPlansPanel() {
     ...(draft.baseSnapshot?.ungroupedFunctions ?? []),
   ].map((pkg) => [pkg.id, pkg] as const));
   const planProfiles = draft.baseSnapshot ? draft.baseSnapshot.taskProfiles : catalog?.taskProfiles;
+  const planRules = draft.baseSnapshot ? draft.baseSnapshot.organizationRules : selectOrganizationPlanRules(catalog?.organizationRules, draft.snapshot);
   const peopleById = new Map((catalog?.people ?? []).map((person) => [person.id, person]));
   for (const pkg of savedPackages.values()) {
     const people = "people" in pkg ? [...pkg.people, pkg.packagePerson] : [pkg.assignedPerson, pkg.suggestedPerson];
@@ -490,6 +499,41 @@ export default function OrganizationPlansPanel() {
           <section className="organization-plan-ungrouped"><div className="organization-plan-functions-heading"><h3>Weitere Funktionen</h3><button type="button" onClick={() => updateDraft((current) => ({ ...current, snapshot: { ...current.snapshot, ungroupedFunctions: [...current.snapshot.ungroupedFunctions, emptyFunction(current.snapshot.ungroupedFunctions.length)] } }))}>Funktion hinzufügen</button></div>
             {draft.snapshot.ungroupedFunctions.map((fn) => <FunctionEditor key={fn.id} fn={fn} people={planPeople} items={planLibrary} profiles={planProfiles} replacements={packageReplacements(fn, null)} onChange={(next) => updateFunction(null, fn.id, () => next)} onRemove={() => updateDraft((current) => ({ ...current, snapshot: { ...current.snapshot, ungroupedFunctions: current.snapshot.ungroupedFunctions.filter((item) => item.id !== fn.id) } }))} />)}
           </section>
+
+          <OrganizationPlanImpact input={() => {
+            const base = draft.baseSnapshot;
+            const work = impactWorkFromBaseline(draft.savedWorkloadBaseline);
+            const contentTitles = new Map(planLibrary.map((item) => [`${item.kind}:${item.id}`, item.title]));
+            const frozenContent = [...savedPackages.values()].flatMap((pkg) => [...pkg.content,
+              ...(pkg.tasks ?? []).map((task) => task.content),
+              ...(pkg.replacements ?? []).flatMap((rule) => rule.content ? [rule.content] : []),
+            ]);
+            const unresolvedRuleRefs = new Set(frozenContent.filter((item) => item.notices.some((notice) => /^(Archiviert|Deaktiviert|Durch neuere .*ersetzt|Kettenschritte fehlen)/.test(notice)))
+              .map((item) => `${item.kind}:${item.id}`));
+            const frozenPeople = new Map(draft.savedWorkloadBaseline?.intervals.map(({ personId, personName }) => [personId, { id: personId, name: personName }]));
+            for (const pkg of savedPackages.values()) {
+              const assigned = "people" in pkg ? [...pkg.people, pkg.packagePerson] : [pkg.assignedPerson];
+              for (const person of [...assigned, ...(pkg.tasks ?? []).map((task) => task.assignedPerson)]) if (person) frozenPeople.set(person.id, person);
+            }
+            const after: ImpactState = {
+              plan: draft.snapshot, people: planPeople, contentTitles,
+              work: draft.workloadBaselineAction === "clear" ? undefined : work,
+              taskProfiles: planProfiles, rules: planRules, unresolvedRuleRefs,
+              replacements: new Map([
+                ...draft.snapshot.groups.flatMap((group) => [group, ...group.functions].map((pkg) => [pkg.id, packageReplacements(pkg, group.sourceGroupId)] as const)),
+                ...draft.snapshot.ungroupedFunctions.map((fn) => [fn.id, packageReplacements(fn, null)] as const),
+              ]),
+            };
+            const before = base && {
+              ...after, plan: snapshotToDraft(base), work, taskProfiles: base.taskProfiles, people: [...frozenPeople.values()],
+              contentTitles: new Map(frozenContent.map((item) => [`${item.kind}:${item.id}`, item.title])),
+              replacements: new Map([...savedPackages].map(([id, pkg]) => [id, pkg.replacements ?? []])),
+            };
+            const saved = plans.find((plan) => plan.id === selectedId);
+            return { before, after, startDate: draft.startDate, endDate: draft.endDate,
+              beforePeriod: saved && { startDate: saved.start_date.slice(0, 10), endDate: saved.end_date.slice(0, 10) },
+              timeZone: saved?.time_zone ?? catalog?.timeZone ?? PLANNING_TIME_ZONE };
+          }} provisional={!selectedId} />
 
           <label className="organization-plan-note">Planungsnotiz<textarea maxLength={2000} value={draft.note} onChange={(event) => updateDraft((current) => ({ ...current, note: event.target.value }))} /></label>
           {error && <p className="organization-plan-warning" role="alert">{error}{versionConflict && <button type="button" onClick={() => void reloadSelectedPlan()} disabled={saving}>Aktuelle Version laden</button>}</p>}

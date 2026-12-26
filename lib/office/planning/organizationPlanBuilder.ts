@@ -1,8 +1,10 @@
 import { prisma } from "@/lib/prisma";
 import { randomUUID } from "node:crypto";
-import { contentKey, parseOrganizationRuleDefinition, parseReplacements, replacementActions, validateTemplateStructure, type OrganizationContentRef, type OrganizationReplacement, type OrganizationRuleRef } from "@/lib/practiceOrganization/validation";
+import { contentKey, parseReplacements, replacementActions, validateTemplateStructure, type OrganizationContentRef, type OrganizationReplacement } from "@/lib/practiceOrganization/validation";
 import { readOrganizationLibrary } from "@/lib/practiceOrganization/library";
 import { readPlanTaskProfiles } from "./organizationPlanProfiles";
+import { organizationPlanRuleReferenceKeys } from "./organizationPlanRuleSelection";
+import { readOrganizationPlanRuleSnapshots } from "./organizationPlanRuleResolution";
 import {
   isOrganizationPlanSnapshot,
   type OrganizationPlanContentSnapshot,
@@ -14,7 +16,6 @@ import {
   type OrganizationPlanTask,
   type OrganizationPlanTaskInput,
   type OrganizationPlanReplacement,
-  type OrganizationPlanRuleSnapshot,
   type OrganizationPlanWorkloadBaseline,
   ORGANIZATION_PLAN_SNAPSHOT_VERSION,
   validDateKey,
@@ -77,7 +78,7 @@ export async function buildOrganizationPlanSnapshot(input: {
     ...groupsInput.flatMap((group) => group.functions.flatMap((fn) => fn.content)),
     ...input.draft.ungroupedFunctions.flatMap((fn) => fn.content),
     ...packages.flatMap((pkg) => (pkg.tasks ?? []).map((task) => task.ref))];
-  const [groups, areas, people, template, storedRules] = await Promise.all([
+  const [groups, areas, people, template] = await Promise.all([
     groupIds.length ? prisma.practiceOrganizationGroup.findMany({
       where: { practice_id: input.practiceId, id: { in: groupIds } }, select: { id: true, archived_at: true, replacement_rules: true },
     }) : [],
@@ -91,45 +92,9 @@ export async function buildOrganizationPlanSnapshot(input: {
     !previous && input.sourceTemplateId ? prisma.practiceOrganizationTemplate.findFirst({
       where: { id: input.sourceTemplateId, practice_id: input.practiceId, archived_at: null }, select: { structure: true },
     }) : null,
-    !previous ? prisma.practiceOrganizationRule.findMany({ where: { practice_id: input.practiceId, is_active: true }, select: { id: true, definition: true } }) : [],
   ]);
-  const planRefKeys = new Set([
-    ...refs.map(contentKey),
-    ...groupIds.map((id) => `group:${id}`),
-    ...areaIds.map((id) => `area:${id}`),
-  ]);
-  const relevantRules = storedRules.flatMap((rule) => {
-    const definition = parseOrganizationRuleDefinition(rule.definition);
-    if (!definition) return [];
-    const relevant = definition.type === "minimum_count"
-      ? planRefKeys.has(ruleRefKey(definition.trigger))
-      : definition.scope === null || planRefKeys.has(ruleRefKey(definition.scope));
-    return relevant ? [{ id: rule.id, definition }] : [];
-  });
-  const ruleRefs = relevantRules.flatMap(({ definition }) => definition.type === "minimum_count"
-    ? [definition.trigger, definition.target]
-    : definition.scope ? [definition.scope] : []);
-  const ruleAreaIds = [...new Set(ruleRefs.flatMap((ref) => ref.kind === "area" ? [ref.id] : []))];
-  const ruleGroupIds = [...new Set(ruleRefs.flatMap((ref) => ref.kind === "group" ? [ref.id] : []))];
-  const ruleContentRefs = ruleRefs.filter((ref): ref is Extract<OrganizationRuleRef, { kind: "process" | "chain" | "block" }> =>
-    ref.kind === "process" || ref.kind === "chain" || ref.kind === "block");
-  const [ruleAreas, ruleGroups, ruleLibrary] = await Promise.all([
-    ruleAreaIds.length ? prisma.practicePlanningArea.findMany({ where: { practice_id: input.practiceId, id: { in: ruleAreaIds } }, select: { id: true, name: true } }) : [],
-    ruleGroupIds.length ? prisma.practiceOrganizationGroup.findMany({ where: { practice_id: input.practiceId, id: { in: ruleGroupIds } }, select: { id: true, name: true } }) : [],
-    ruleContentRefs.length ? readOrganizationLibrary(input.practiceId, ruleContentRefs, true) : [],
-  ]);
-  const ruleLabels = new Map<string, string>([
-    ...ruleAreas.map(({ id, name }) => [`area:${id}`, name] as const),
-    ...ruleGroups.map(({ id, name }) => [`group:${id}`, name] as const),
-    ...ruleLibrary.map((item) => [`${item.kind}:${item.id}`, item.title] as const),
-  ]);
-  const organizationRules: OrganizationPlanRuleSnapshot[] = relevantRules.map(({ id, definition }) => ({
-    id,
-    definition,
-    referenceLabels: definition.type === "minimum_count"
-      ? { trigger: ruleLabels.get(ruleRefKey(definition.trigger)) ?? "Nicht mehr verfügbar", target: ruleLabels.get(ruleRefKey(definition.target)) ?? "Nicht mehr verfügbar" }
-      : { scope: definition.scope ? ruleLabels.get(ruleRefKey(definition.scope)) ?? "Nicht mehr verfügbar" : null },
-  }));
+  const planRefKeys = organizationPlanRuleReferenceKeys(input.draft);
+  const organizationRules = previous ? undefined : await readOrganizationPlanRuleSnapshots(input.practiceId, planRefKeys);
   const templateStructure = validateTemplateStructure(template?.structure);
   const slotRules = new Map<string, { rules: OrganizationReplacement[] | undefined; groupId: string | null }>([
     ...(templateStructure?.groups.flatMap((placement) => placement.functions.map((slot) => [slot.id, { rules: slot.replacements, groupId: placement.groupId }] as const)) ?? []),
@@ -317,8 +282,4 @@ export async function buildOrganizationPlanSnapshot(input: {
     ...(frozenOrganizationRules === undefined ? {} : { organizationRules: frozenOrganizationRules }),
   };
   return isOrganizationPlanSnapshot(snapshot) ? snapshot : null;
-}
-
-function ruleRefKey(ref: OrganizationRuleRef): string {
-  return `${ref.kind}:${ref.id}`;
 }

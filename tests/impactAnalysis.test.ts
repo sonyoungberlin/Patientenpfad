@@ -1,0 +1,157 @@
+import { analyzeOrganizationImpact, impactIntervals, impactWorkFromBaseline, type ImpactState } from "@/lib/office/planning/impactAnalysis";
+import type { OrganizationPlanDraft, OrganizationPlanRuleSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
+
+const empty: ImpactState = { plan: { snapshotVersion: 2, groups: [], ungroupedFunctions: [] }, people: [] };
+
+it("zerlegt beide Stände an tatsächlichen Arbeits- und Änderungsgrenzen", () => {
+  const day = "2026-12-28";
+  const at = (time: string) => `${day}T${time}:00+01:00`;
+  const work = (startAt: string, endAt: string): ImpactState => ({ ...empty, work: { intervals: [{ personId: "person", startAt, endAt }] } });
+  const intervals = impactIntervals({ startDate: day, endDate: day, timeZone: "Europe/Berlin",
+    before: work(at("08:00"), at("09:00")), after: work(at("08:17"), at("09:17")), changeBoundaries: [at("08:23")] });
+  expect(intervals.slice(1, -1).map(({ start, end }) => [start, end])).toEqual([
+    ["08:00", "08:17"], ["08:17", "08:23"], ["08:23", "09:00"], ["09:00", "09:17"],
+  ].map((pair) => pair.map((time) => Date.parse(at(time)))));
+});
+
+const day = "2026-12-28";
+const at = (time: string) => `${day}T${time}:00+01:00`;
+const taskRef = { kind: "block", id: "material" } as const;
+const otherRef = { kind: "process", id: "laboraufgabe" } as const;
+const group = (id: string, personIds: string[], area = id): OrganizationPlanDraft["groups"][number] => ({
+  id, name: id, sourceGroupId: id, areaIds: [area], personIds, date: day, startMinuteOfDay: 480, endMinuteOfDay: 600,
+  functions: [], sortOrder: 0, note: "", content: [],
+});
+const rule = (target: string, requiredCount = 1): OrganizationPlanRuleSnapshot => ({
+  id: target, referenceLabels: { trigger: "Ärzteteam", target },
+  definition: { type: "minimum_count", trigger: { kind: "group", id: "Arzt" }, triggerCount: 1,
+    target: { kind: "area", id: target }, requiredCount, startMinuteOfDay: 480, endMinuteOfDay: 600 },
+});
+const state = (groups: OrganizationPlanDraft["groups"], rules: ImpactState["rules"]): ImpactState => ({
+  ...empty, plan: { ...empty.plan, groups }, rules, taskProfiles: [],
+  people: ["arzt", "alex", "bea", "chris", "deniz"].map((id) => ({ id, name: id })),
+  work: { completeFor: { startAt: at("00:00"), endAt: "2026-12-29T00:00:00+01:00" },
+    intervals: ["arzt", "alex", "bea", "chris"].map((personId) => ({ personId, startAt: at("08:00"), endAt: at("10:00") })) },
+});
+const analyze = (after: ImpactState, before?: ImpactState, date = day) => analyzeOrganizationImpact({ startDate: date, endDate: date, timeZone: "Europe/Berlin", after, before });
+
+it("meldet auch ohne Zielgruppe eine Lücke und ignoriert nicht erreichte Auslöseschwellen", () => {
+  const absent = rule("Anmeldung", 2);
+  const unmet = rule("Labor");
+  if (unmet.definition.type === "minimum_count") unmet.definition.triggerCount = 2;
+  const input = state([group("Arzt", ["arzt"])], [absent, unmet]);
+  const result = analyze(input);
+  expect(result.findings.filter(({ key }) => key.startsWith("rule:"))).toEqual([expect.objectContaining({
+    key: "rule:Anmeldung", change: "existing", triggerPlanned: 1, planned: 0, required: 2,
+    interval: { start: Date.parse(at("08:00")), end: Date.parse(at("10:00")) },
+  })]);
+  expect(analyze(input)).toEqual(result);
+});
+
+it("trennt neue, geschlossene und unveränderte Lücken beim Wechsel vom Labor zur Anmeldung", () => {
+  const rules = [rule("Anmeldung"), rule("Labor"), rule("Weitere")];
+  const before = state([group("Arzt", ["arzt"]), group("Labor", ["alex"]), group("Anmeldung", [])], rules);
+  const after = state([group("Arzt", ["arzt"]), group("Labor", []), group("Anmeldung", ["alex"])], rules);
+  const result = analyze(after, before).findings;
+  expect(result.filter(({ key }) => key.startsWith("rule:")).map(({ key, change }) => [key, change])).toEqual([
+    ["rule:Anmeldung", "closed"], ["rule:Labor", "new"], ["rule:Weitere", "continuing"],
+  ]);
+  expect(result.filter(({ key }) => key.startsWith("roster:")).map(({ title }) => title)).toEqual(["Labor", "Anmeldung"]);
+  const overlap = state([group("Arzt", ["arzt"]), group("Labor", ["alex"]), group("Anmeldung", ["alex"])], rules.slice(0, 2));
+  expect(analyze(overlap).findings.filter(({ key }) => key.startsWith("rule:"))).toEqual([
+    expect.objectContaining({ status: "unknown", planned: 0, possible: 1 }),
+    expect.objectContaining({ status: "unknown", planned: 0, possible: 1 }),
+  ]);
+});
+
+it("erkennt verschobene Arbeitszeit trotz unveränderter Dauer und fasst identische Teilintervalle zusammen", () => {
+  const original = state([group("Arzt", ["arzt"]), group("Labor", ["alex"])], [rule("Labor")]);
+  const work = (startAt: string, endAt: string) => ({ ...original.work!, intervals: original.work!.intervals.map((entry) => entry.personId === "alex" ? { ...entry, startAt, endAt } : entry) });
+  const result = analyzeOrganizationImpact({ startDate: day, endDate: day, timeZone: "Europe/Berlin", changeBoundaries: [at("08:07")],
+    before: { ...original, work: work(at("08:00"), at("09:00")) }, after: { ...original, work: work(at("08:17"), at("09:17")) } });
+  expect(result.findings.filter(({ key }) => key === "rule:Labor").map(({ change, interval }) => [change, interval])).toEqual([
+    ["new", { start: Date.parse(at("08:00")), end: Date.parse(at("08:17")) }],
+    ["closed", { start: Date.parse(at("09:00")), end: Date.parse(at("09:17")) }],
+    ["continuing", { start: Date.parse(at("09:17")), end: Date.parse(at("10:00")) }],
+  ]);
+});
+
+it("führt Nachtfenster durch die Sommerzeit und markiert mehrdeutige lokale Grenzen", () => {
+  const overnight = { ...group("Arzt", ["arzt"]), date: "2026-03-28", startMinuteOfDay: 23 * 60, endMinuteOfDay: 4 * 60 };
+  const spring = analyze({ ...state([overnight], []), work: undefined }, undefined, overnight.date);
+  expect(spring.findings.find(({ key }) => key === "package:Arzt")?.interval).toEqual({ start: Date.parse("2026-03-28T22:00Z"), end: Date.parse("2026-03-29T02:00Z") });
+  const ambiguous = { ...overnight, date: "2026-10-25", startMinuteOfDay: 150 };
+  expect(analyze(state([ambiguous], []), undefined, ambiguous.date).findings).toContainEqual(expect.objectContaining({ status: "unknown", interval: undefined }));
+});
+
+it("bewertet Eignung je Aufgabe und zeigt Arbeitszeit, konkurrierende Zuordnung und Ersatzvorgaben getrennt", () => {
+  const labor = group("Labor", ["alex"]);
+  labor.tasks = [
+    { id: "timed", ref: taskRef, context: "", assignedPersonId: null, startMinuteOfDay: 480, endMinuteOfDay: 540, replacementId: "adopted" },
+    { id: "flex", ref: otherRef, context: "", assignedPersonId: "alex", startMinuteOfDay: null, endMinuteOfDay: null },
+  ];
+  const after = state([labor, group("Anmeldung", ["bea"])], [{ id: "manual", definition: { type: "prerequisite_check", instruction: "Schlüssel prüfen", scope: { kind: "area", id: "Labor" } }, referenceLabels: { scope: "Labor" } }]);
+  after.taskProfiles = [{ personId: "bea", included: [taskRef], excluded: [otherRef] }, { personId: "chris", included: [otherRef], excluded: [] }, { personId: "deniz", included: [taskRef], excluded: [] }];
+  after.replacements = new Map([[labor.id, [
+    { id: "action", task: taskRef, action: otherRef, groupId: null, areaId: null, groupName: null, areaName: null },
+    { id: "alternative", task: taskRef, action: null, groupId: "other", areaId: null, groupName: "Andere Gruppe", areaName: null },
+  ]]]);
+  const result = analyze(after);
+  expect(result.manualChecks).toEqual([{ id: "manual", instruction: "Schlüssel prüfen", scope: "Labor", unresolved: false }]);
+  expect(result.findings.find(({ key }) => key === "task:Labor:timed")).toMatchObject({
+    status: "gap", prerequisites: ["Schlüssel prüfen"], replacements: [{ id: "action" }, { id: "alternative" }],
+    candidates: expect.arrayContaining([
+      expect.objectContaining({ id: "bea", suitability: "included", availability: "planned", otherAssignments: ["Anmeldung"] }),
+      expect.objectContaining({ id: "chris", suitability: "unknown" }),
+      expect.objectContaining({ id: "deniz", suitability: "included", availability: "not_planned" }),
+    ]),
+  });
+  expect(result.findings.find(({ key }) => key === "task:Labor:flex:assignment")).toMatchObject({
+    status: "unknown", candidates: expect.arrayContaining([expect.objectContaining({ id: "bea", suitability: "excluded" }), expect.objectContaining({ id: "chris", suitability: "included", availability: "unknown" })]),
+  });
+});
+
+it("unterscheidet leere historische Wissensstände von fehlenden und meldet unvollständige Intervalle", () => {
+  expect(analyze(empty).missing).toHaveLength(3);
+  expect(analyze(state([], [])).missing).toEqual([]);
+  expect(analyze({ ...state([], []), rules: undefined }).missing).toContain("Kein eingefrorener Regelstand für mindestens einen Planungsstand.");
+  expect(analyze({ ...state([], []), taskProfiles: undefined }).missing).toContain("Kein eingefrorener Aufgabenprofilstand für mindestens einen Planungsstand.");
+  expect(analyze({ ...state([], []), rules: [] }).missing).not.toContain("Kein eingefrorener Regelstand für mindestens einen Planungsstand.");
+  const planned = state([group("Arzt", ["arzt"]), group("Labor", ["alex"])], [rule("Labor")]);
+  const incomplete = { ...planned, work: { intervals: planned.work!.intervals.filter(({ personId }) => personId === "arzt") } };
+  expect(analyze(incomplete).findings.find(({ key }) => key === "rule:Labor")).toMatchObject({ status: "unknown", planned: 0, possible: 1 });
+  const unresolved = rule("Labor");
+  unresolved.referenceLabels.target = "Nicht mehr verfügbar";
+  expect(analyze({ ...planned, rules: [unresolved] }).findings.find(({ key }) => key === "rule:Labor")).toMatchObject({ status: "unknown", reason: "Regelbezug nicht auflösbar." });
+});
+
+it("leitet aus einer vollständigen Baseline keine negative Verfügbarkeit für unbelegte Personen ab", () => {
+  const plan = state([group("Arzt", ["arzt"]), group("Labor", ["deniz"])], [rule("Labor")]);
+  const work = impactWorkFromBaseline({ baselineVersion: 1, completeness: "complete", capturedAt: at("00:00"),
+    source: { provider: "GOOGLE_CALENDAR", id: "fixture" }, period: { startDate: day, endDate: day, timeZone: "Europe/Berlin" },
+    intervals: [{ personId: "arzt", personName: "Arzt", startAt: at("08:00"), endAt: at("10:00"), timeZone: "Europe/Berlin" }],
+  });
+  const result = analyze({ ...plan, work });
+  expect(result.missing).toContain("Für einzelne Planpersonen ist keine vollständige Arbeitszeitabdeckung belegt.");
+  expect(result.findings.find(({ key }) => key === "rule:Labor")).toMatchObject({ status: "unknown", planned: 0, possible: 1 });
+});
+
+it("setzt Gruppen mit mehreren Bereichen nicht mit eindeutiger Personenbesetzung pro Bereich gleich", () => {
+  const combined = { ...group("Verbund", ["alex"]), areaIds: ["Anmeldung", "Labor"] };
+  const result = analyze(state([group("Arzt", ["arzt"]), combined], [rule("Labor"), rule("Anmeldung")]));
+  expect(result.findings.filter(({ key }) => key.startsWith("rule:"))).toEqual([
+    expect.objectContaining({ status: "unknown", planned: 0, possible: 1 }),
+    expect.objectContaining({ status: "unknown", planned: 0, possible: 1 }),
+  ]);
+});
+
+it("meldet einen alten Bedarf außerhalb des Entwurfszeitraums nicht als geschlossene Lücke", () => {
+  const nextDay = "2026-01-20";
+  const before = state([group("Arzt", ["arzt"])], [rule("Labor")]);
+  const after = state([], [rule("Labor")]);
+  const result = analyzeOrganizationImpact({ startDate: nextDay, endDate: nextDay, timeZone: "Europe/Berlin",
+    beforePeriod: { startDate: day, endDate: day }, before, after });
+  expect(result.findings.filter(({ key }) => key === "rule:Labor")).toEqual([
+    expect.objectContaining({ change: "uncertain", status: "unknown", reason: expect.stringContaining("gespeicherten Zeitraum") }),
+  ]);
+});

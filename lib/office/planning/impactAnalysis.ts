@@ -1,0 +1,408 @@
+import { addDays, dateTimeInTimeZone, localDateTimeToInstant } from "./dates";
+import { contentKey, type OrganizationContentRef, type OrganizationRuleRef } from "@/lib/practiceOrganization/validation";
+import { planTaskSuitability, validDateKey, type OrganizationPlanDraft, type OrganizationPlanPersonSnapshot, type OrganizationPlanReplacement, type OrganizationPlanSnapshot, type OrganizationPlanWorkloadBaseline } from "./organizationPlanSnapshot";
+
+type Interval = { start: number; end: number };
+type ImpactReplacement = Omit<OrganizationPlanReplacement, "content"> & { content?: OrganizationPlanReplacement["content"] };
+export type ImpactWorkInterval = { personId: string; startAt: string; endAt: string };
+export type ImpactState = {
+  plan: OrganizationPlanDraft;
+  people: Pick<OrganizationPlanPersonSnapshot, "id" | "name">[];
+  work?: { intervals: readonly ImpactWorkInterval[]; completeFor?: { startAt: string; endAt: string; personIds?: readonly string[] } };
+  taskProfiles?: OrganizationPlanSnapshot["taskProfiles"];
+  rules?: OrganizationPlanSnapshot["organizationRules"];
+  replacements?: ReadonlyMap<string, readonly ImpactReplacement[]>;
+  contentTitles?: ReadonlyMap<string, string>;
+  unresolvedRuleRefs?: ReadonlySet<string>;
+};
+
+function instant(value: string): number {
+  return /(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? Date.parse(value) : NaN;
+}
+
+function localInstant(date: string, minute: number, zone: string): number {
+  const clock = `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+  try {
+    const result = Date.parse(localDateTimeToInstant(date, clock, zone));
+    const offsetAt = (timestamp: number) => {
+      const local = dateTimeInTimeZone(new Date(timestamp).toISOString(), zone);
+      return Date.parse(`${local.date}T${local.time}:00Z`) - timestamp;
+    };
+    const offset = offsetAt(result);
+    for (const neighbor of [result - 86_400_000, result + 86_400_000]) {
+      const alternative = result + offset - offsetAt(neighbor);
+      if (alternative !== result) {
+        const local = dateTimeInTimeZone(new Date(alternative).toISOString(), zone);
+        if (local.date === date && local.time === clock) return NaN;
+      }
+    }
+    return result;
+  } catch {
+    return NaN;
+  }
+}
+
+function windowFor(date: string, start: number | null, end: number | null, zone: string): Interval | null {
+  if (start === null || end === null || start === end) return null;
+  const from = localInstant(date, start, zone);
+  const until = localInstant(end < start ? addDays(date, 1) : date, end, zone);
+  return from < until ? { start: from, end: until } : null;
+}
+
+function taskDate(group: OrganizationPlanDraft["groups"][number], taskStart: number | null): string {
+  return group.startMinuteOfDay !== null && group.endMinuteOfDay !== null && group.endMinuteOfDay < group.startMinuteOfDay &&
+    taskStart !== null && taskStart < group.endMinuteOfDay ? addDays(group.date, 1) : group.date;
+}
+
+function covers(outer: Interval, inner: Interval): boolean {
+  return outer.start <= inner.start && outer.end >= inner.end;
+}
+
+type Period = { startDate: string; endDate: string };
+export type ImpactInput = Period & { timeZone: string; before?: ImpactState; beforePeriod?: Period; after: ImpactState; changeBoundaries?: readonly string[] };
+
+function periodIntervals(input: ImpactInput): Interval[] {
+  const { startDate, endDate, timeZone } = input;
+  if (!validDateKey(startDate) || !validDateKey(endDate) || endDate < startDate) return [];
+  const start = localInstant(startDate, 0, timeZone);
+  const end = localInstant(addDays(endDate, 1), 0, timeZone);
+  if (!(start < end) || end - start > 8 * 86_400_000) return [];
+  const windows: Interval[] = [];
+  const workEdges: number[] = [];
+  for (const state of [input.before, input.after]) {
+    if (!state) continue;
+    for (const entry of [...(state.work?.intervals ?? []), ...(state.work?.completeFor ? [state.work.completeFor] : [])]) {
+      workEdges.push(instant(entry.startAt), instant(entry.endAt));
+    }
+    const add = (date: string, from: number | null, until: number | null) => {
+      const range = windowFor(date, from, until, timeZone);
+      if (range) windows.push(range);
+    };
+    for (const group of state.plan.groups) {
+      if (group.date < startDate || group.date > endDate) continue;
+      add(group.date, group.startMinuteOfDay, group.endMinuteOfDay);
+      for (const pkg of [group, ...group.functions]) {
+        for (const task of pkg.tasks ?? []) add(taskDate(group, task.startMinuteOfDay), task.startMinuteOfDay, task.endMinuteOfDay);
+      }
+    }
+    for (let date = startDate; date <= endDate; date = addDays(date, 1)) {
+      for (const task of state.plan.ungroupedFunctions.flatMap((fn) => fn.tasks ?? [])) {
+        if (startDate === endDate) add(date, task.startMinuteOfDay, task.endMinuteOfDay);
+      }
+      for (const rule of state.rules ?? []) {
+        if (rule.definition.type === "minimum_count") add(date, rule.definition.startMinuteOfDay, rule.definition.endMinuteOfDay);
+      }
+    }
+  }
+  const horizon = windows.reduce((until, range) => Math.max(until, range.end), end);
+  const edges = new Set([start, end, horizon]);
+  const addEdge = (edge: number) => { if (edge > start && edge < horizon) edges.add(edge); };
+  for (let date = startDate; date <= endDate; date = addDays(date, 1)) addEdge(localInstant(date, 0, timeZone));
+  for (const window of windows) { addEdge(window.start); addEdge(window.end); }
+  for (const edge of [...workEdges, ...(input.changeBoundaries ?? []).map(instant)]) addEdge(edge);
+  const sorted = [...edges].sort((left, right) => left - right);
+  return sorted.slice(1).map((boundary, index) => ({ start: sorted[index], end: boundary }));
+}
+
+function comparisonIntervals(input: ImpactInput) {
+  if (!input.before || !input.beforePeriod) {
+    const intervals = periodIntervals(input);
+    return { intervals, afterRange: extent(intervals), beforeRange: extent(intervals) };
+  }
+  const after = periodIntervals({ ...input, before: undefined });
+  const before = periodIntervals({ ...input, ...input.beforePeriod, after: input.before, before: undefined });
+  const afterRange = extent(after);
+  const beforeRange = extent(before);
+  const edges = [...new Set([...after, ...before].flatMap(({ start, end }) => [start, end]))].sort((left, right) => left - right);
+  const intervals = edges.slice(1).map((end, index) => ({ start: edges[index], end }))
+    .filter((interval) => (afterRange && covers(afterRange, interval)) || (beforeRange && covers(beforeRange, interval)));
+  return { intervals, afterRange, beforeRange };
+}
+
+function extent(intervals: Interval[]): Interval | undefined {
+  return intervals.length ? { start: intervals[0].start, end: intervals[intervals.length - 1].end } : undefined;
+}
+
+export function impactIntervals(input: ImpactInput): Interval[] {
+  return comparisonIntervals(input).intervals;
+}
+
+export function impactWorkFromBaseline(baseline: OrganizationPlanWorkloadBaseline | null): ImpactState["work"] {
+  if (!baseline) return undefined;
+  const start = localInstant(baseline.period.startDate, 0, baseline.period.timeZone);
+  const end = localInstant(addDays(baseline.period.endDate, 1), 0, baseline.period.timeZone);
+  return { intervals: baseline.intervals, ...(start < end ? { completeFor: { startAt: new Date(start).toISOString(), endAt: new Date(end).toISOString(),
+    personIds: [...new Set(baseline.intervals.map(({ personId }) => personId))] } } : {}) };
+}
+
+type Availability = "planned" | "not_planned" | "unknown";
+type Candidate = { id: string; name: string; suitability: ReturnType<typeof planTaskSuitability>; availability: Availability; otherAssignments: string[] };
+type Status = "gap" | "unknown" | "ok";
+type Entry = {
+  key: string; title: string; context?: string; date?: string; window: Interval | null; people: string[];
+  refs: string[]; groupId?: string; ref?: OrganizationContentRef; packageId: string; task?: boolean;
+  replacements: readonly ImpactReplacement[];
+};
+type Assessment = {
+  status: Status; title: string; context?: string; reason: string; required?: number; planned?: number; possible?: number;
+  triggerRequired?: number; triggerPlanned?: number; triggerPossible?: number; people?: string[]; candidates?: Candidate[];
+  replacements?: readonly ImpactReplacement[]; prerequisites?: string[];
+  untimed?: boolean;
+};
+export type ImpactFinding = Assessment & { key: string; interval?: Interval; change: "existing" | "new" | "continuing" | "closed" | "uncertain" | "changed"; previousPlanned?: number; previousPeople?: string[] };
+
+function refKey(ref: OrganizationRuleRef): string { return `${ref.kind}:${ref.id}`; }
+
+function prepare(state: ImpactState, input: ImpactInput) {
+  const entries: Entry[] = [];
+  const names = new Map(state.people.map(({ id, name }) => [id, name]));
+  const display = (ids: string[]) => ids.map((id) => names.get(id) ?? "Nicht auflösbare Planperson");
+  const work = new Map<string, Interval[]>();
+  const coveredPeople = state.work?.completeFor?.personIds && new Set(state.work.completeFor.personIds);
+  let complete = state.work?.completeFor ? { start: instant(state.work.completeFor.startAt), end: instant(state.work.completeFor.endAt) } : null;
+  for (const interval of state.work?.intervals ?? []) {
+    const range = { start: instant(interval.startAt), end: instant(interval.endAt) };
+    if (!(range.start < range.end)) { complete = null; continue; }
+    if (!work.has(interval.personId)) work.set(interval.personId, []);
+    work.get(interval.personId)!.push(range);
+  }
+  for (const [id, ranges] of work) {
+    const merged: Interval[] = [];
+    for (const range of ranges.sort((left, right) => left.start - right.start)) {
+      const last = merged.at(-1);
+      if (last && range.start <= last.end) last.end = Math.max(last.end, range.end);
+      else merged.push(range);
+    }
+    work.set(id, merged);
+  }
+  const availability = (id: string, interval?: Interval): Availability => {
+    if (!interval || !names.has(id)) return "unknown";
+    if (work.get(id)?.some((range) => covers(range, interval))) return "planned";
+    return complete && (!coveredPeople || coveredPeople.has(id)) && covers(complete, interval) ? "not_planned" : "unknown";
+  };
+  function addPackage(pkg: Pick<OrganizationPlanDraft["groups"][number], "id" | "content" | "tasks">, context: string, people: string[], refs: string[], window: Interval | null, date?: string, group?: OrganizationPlanDraft["groups"][number]) {
+    const replacements = state.replacements?.get(pkg.id) ?? [];
+    const groupId = group?.id;
+    entries.push({ key: `package:${pkg.id}`, title: context, date, window, people, refs, packageId: pkg.id, groupId, replacements: replacements.filter((rule) => !rule.task) });
+    const standard = new Set(pkg.content.map(contentKey));
+    const tasks = (pkg.tasks ?? []).filter((task) => !task.fromPackage || standard.has(contentKey(task.ref)));
+    for (const ref of pkg.content) {
+      if (!tasks.some((task) => task.fromPackage && contentKey(task.ref) === contentKey(ref))) {
+        tasks.push({ id: "", ref, context: "", fromPackage: true, assignedPersonId: null, startMinuteOfDay: null, endMinuteOfDay: null });
+      }
+    }
+    for (const task of tasks) {
+      const key = contentKey(task.ref);
+      const day = group ? taskDate(group, task.startMinuteOfDay) : date;
+      const taskWindow = day ? windowFor(day, task.startMinuteOfDay, task.endMinuteOfDay, input.timeZone) : null;
+      entries.push({ key: `task:${pkg.id}:${task.fromPackage ? key : task.id}`, task: true, ref: task.ref, refs: [...refs, key],
+        title: state.contentTitles?.get(key) ?? "Bibliotheksaufgabe", context: task.context ? `${context}: ${task.context}` : context,
+        date: day, window: taskWindow, groupId, packageId: pkg.id,
+        people: task.assignedPersonId ? [task.assignedPersonId] : task.replacementId ? [] : people,
+        replacements: replacements.filter((rule) => !rule.task || contentKey(rule.task) === key),
+      });
+    }
+  }
+  for (const group of state.plan.groups) {
+    if (group.date < input.startDate || group.date > input.endDate) continue;
+    const refs = [...group.areaIds.map((id) => `area:${id}`), ...(group.sourceGroupId ? [`group:${group.sourceGroupId}`] : [])];
+    const window = windowFor(group.date, group.startMinuteOfDay, group.endMinuteOfDay, input.timeZone);
+    const label = group.name;
+    const inherited = group.packagePersonId === undefined ? group.personIds : group.packagePersonId ? [group.packagePersonId] : [];
+    addPackage(group, label, inherited, refs, window, group.date, group);
+    entries.push({ key: `roster:${group.id}`, title: label, date: group.date, window, refs, people: group.personIds, packageId: group.id, groupId: group.id, replacements: [] });
+    for (const fn of group.functions) addPackage(fn, `${label} / ${fn.title}`, fn.assignedPersonId ? [fn.assignedPersonId] : [], refs, window, group.date, group);
+  }
+  for (const fn of state.plan.ungroupedFunctions) addPackage(fn, fn.title, fn.assignedPersonId ? [fn.assignedPersonId] : [], [], null, input.startDate === input.endDate ? input.startDate : undefined);
+  const byRef = new Map<string, Entry[]>();
+  const byPerson = new Map<string, Entry[]>();
+  for (const entry of entries) for (const key of entry.refs) {
+    if (!byRef.has(key)) byRef.set(key, []);
+    byRef.get(key)!.push(entry);
+  }
+  for (const entry of entries) for (const id of entry.people) {
+    if (!byPerson.has(id)) byPerson.set(id, []);
+    byPerson.get(id)!.push(entry);
+  }
+  const minimumWindows = new Map<string, { windows: Interval[]; unknownDates: Set<string> }>();
+  for (const rule of state.rules ?? []) {
+    const definition = rule.definition;
+    if (definition.type !== "minimum_count") continue;
+    const windows: Interval[] = [];
+    const unknownDates = new Set<string>();
+    for (let date = input.startDate; date <= input.endDate; date = addDays(date, 1)) {
+      const window = windowFor(date, definition.startMinuteOfDay, definition.endMinuteOfDay, input.timeZone);
+      if (window) windows.push(window);
+      else {
+        unknownDates.add(date);
+        if (definition.startMinuteOfDay !== null && definition.endMinuteOfDay !== null && definition.endMinuteOfDay < definition.startMinuteOfDay) unknownDates.add(addDays(date, 1));
+      }
+    }
+    minimumWindows.set(rule.id, { windows, unknownDates });
+  }
+  const prerequisites = (refs: string[]) => (state.rules ?? []).flatMap(({ definition }) =>
+    definition.type === "prerequisite_check" && (!definition.scope || refs.includes(refKey(definition.scope))) ? [definition.instruction] : []);
+  return { entries, byRef, byPerson, availability, display, prerequisites, minimumWindows };
+}
+
+function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interval: Interval, date: string) {
+  const result = new Map<string, Assessment>();
+  const { entries, availability, display, byRef, byPerson, minimumWindows, prerequisites } = prepared;
+  const active = entries.filter((entry) => entry.window && covers(entry.window, interval));
+  const groupsByPerson = new Map<string, Set<string>>();
+  for (const entry of active) {
+    if (!entry.groupId) continue;
+    for (const id of entry.people) {
+      if (!groupsByPerson.has(id)) groupsByPerson.set(id, new Set());
+      groupsByPerson.get(id)!.add(entry.groupId);
+    }
+  }
+  const conflict = (id: string) => (groupsByPerson.get(id)?.size ?? 0) > 1;
+  const candidates = (entry: Entry): Candidate[] => !entry.ref ? [] : state.people.filter(({ id }) => !entry.people.includes(id)).map(({ id, name }) => ({
+    id, name, suitability: planTaskSuitability(state.taskProfiles, id, entry.ref!), availability: availability(id, entry.window ? interval : undefined),
+    otherAssignments: [...new Set((byPerson.get(id) ?? []).filter((other) => other.key !== entry.key &&
+      (other.window ? covers(other.window, interval) : other.date === undefined || other.date === date) &&
+      (other.task || other.packageId !== entry.packageId)).map((other) => other.context ? `${other.title} (${other.context})` : other.title))],
+  }));
+  const count = (ref: OrganizationRuleRef) => {
+    const relevant = (byRef.get(refKey(ref)) ?? []).filter((entry) => !entry.task || (ref.kind !== "group" && ref.kind !== "area") || entry.window !== null);
+    const possible = new Set<string>();
+    const definite = new Set<string>();
+    for (const entry of relevant) {
+      const timed = entry.window ? covers(entry.window, interval) : false;
+      if (!timed && (entry.window || (entry.date !== undefined && entry.date !== date))) continue;
+      for (const id of entry.people) {
+        const available = availability(id, interval);
+        if (available === "not_planned") continue;
+        possible.add(id);
+        const ambiguousArea = ref.kind === "area" && entry.refs.filter((key) => key.startsWith("area:")).length > 1;
+        if (timed && available === "planned" && !conflict(id) && !ambiguousArea) definite.add(id);
+      }
+    }
+    return { planned: definite.size, possible: possible.size, people: display([...possible]), entries: relevant };
+  };
+  for (const rule of state.rules ?? []) {
+    const definition = rule.definition;
+    if (definition.type !== "minimum_count") continue;
+    const trigger = count(definition.trigger);
+    const target = count(definition.target);
+    const key = `rule:${rule.id}`;
+    const title = `${rule.referenceLabels.trigger ?? "Unbekannter Auslöser"}: ${rule.referenceLabels.target ?? "Unbekanntes Ziel"}`;
+    const timing = minimumWindows.get(rule.id);
+    const unresolved = [rule.referenceLabels.trigger, rule.referenceLabels.target].some((label) => !label || label === "Nicht mehr verfügbar") ||
+      [definition.trigger, definition.target].some((ref) => state.unresolvedRuleRefs?.has(refKey(ref)));
+    const inWindow = timing?.windows.some((window) => covers(window, interval));
+    const unresolvedTime = !inWindow && timing?.unknownDates.has(date);
+    if (!inWindow && !unresolvedTime) continue;
+    if (trigger.possible < definition.triggerCount && (!unresolved || trigger.entries.length === 0 && target.entries.length === 0)) continue;
+    const details = { title, triggerRequired: definition.triggerCount, triggerPlanned: trigger.planned, triggerPossible: trigger.possible,
+      required: definition.requiredCount, planned: target.planned, possible: target.possible, people: target.people,
+      replacements: [...new Set(target.entries.flatMap((entry) => entry.replacements))], prerequisites: prerequisites([refKey(definition.trigger), refKey(definition.target)]) };
+    if (unresolvedTime) {
+      result.set(key, { title, status: "unknown", untimed: true, reason: "Zeitliche Geltung der Regel nicht eindeutig.", triggerRequired: definition.triggerCount, required: definition.requiredCount });
+    } else if (unresolved || trigger.planned < definition.triggerCount) {
+      result.set(key, { ...details, status: "unknown", reason: unresolved ? "Regelbezug nicht auflösbar." : "Auslöseschwelle wegen fehlender Arbeitszeiten, Zeitfenster oder mehrdeutiger Zuordnungen nicht sicher prüfbar." });
+    } else if (target.possible < definition.requiredCount) {
+      result.set(key, { ...details, status: "gap", reason: "Die geplante Besetzung unterschreitet die Mindestbesetzung." });
+    } else if (target.planned < definition.requiredCount) {
+      result.set(key, { ...details, status: "unknown", reason: "Zielbesetzung wegen fehlender Arbeitszeiten, Zeitfenster oder mehrdeutiger Zuordnungen nicht sicher prüfbar." });
+    } else result.set(key, { ...details, status: "ok", reason: "Mindestbesetzung erreicht." });
+  }
+  for (const entry of active) {
+    if (entry.key.startsWith("roster:")) continue;
+    const risks = entry.people.map((id) => [availability(id, interval), conflict(id)] as const);
+    const confirmed = risks.some(([time, overlap]) => time === "planned" && !overlap);
+    const uncertain = risks.some(([time, overlap]) => time === "unknown" || (time === "planned" && overlap));
+    result.set(entry.key, {
+      title: entry.title, context: entry.context, status: confirmed ? "ok" : uncertain ? "unknown" : "gap",
+      reason: confirmed ? "Zuständigkeit zeitlich abgedeckt." : uncertain ? "Geplante Arbeitszeit oder überlappende Zuständigkeit nicht eindeutig." : entry.people.length ? "Keine zugeordnete Person ist in diesem Zeitraum eingeplant." : "Keine konkrete Zuständigkeit zugeordnet.",
+      people: display(entry.people), candidates: confirmed ? undefined : candidates(entry), replacements: entry.replacements, prerequisites: prerequisites(entry.refs),
+    });
+  }
+  return result;
+}
+
+export function analyzeOrganizationImpact(input: ImpactInput): { findings: ImpactFinding[]; manualChecks: { id: string; instruction: string; scope?: string; unresolved: boolean }[]; missing: string[] } {
+  const { intervals, beforeRange, afterRange } = comparisonIntervals(input);
+  const missing: string[] = [];
+  if (!afterRange) return { findings: [], manualChecks: [], missing: ["Der Planungszeitraum ist nicht eindeutig bestimmbar."] };
+  const after = prepare(input.after, input);
+  const before = beforeRange && input.before && prepare(input.before, { ...input, ...input.beforePeriod });
+  if (input.after.rules === undefined || (input.before && input.before.rules === undefined)) missing.push("Kein eingefrorener Regelstand für mindestens einen Planungsstand.");
+  if (input.after.taskProfiles === undefined || (input.before && input.before.taskProfiles === undefined)) missing.push("Kein eingefrorener Aufgabenprofilstand für mindestens einen Planungsstand.");
+  const incomplete = (work: ImpactState["work"], range?: Interval) => !work?.completeFor || !range ||
+    !covers({ start: instant(work.completeFor.startAt), end: instant(work.completeFor.endAt) }, range) ||
+    work.intervals.some((entry) => !(instant(entry.startAt) < instant(entry.endAt)));
+  if (incomplete(input.after.work, afterRange) || (input.before && incomplete(input.before.work, beforeRange))) missing.push("Geplante Arbeitszeiten fehlen oder decken den Zeitraum nicht vollständig ab.");
+  if ([input.after, ...(input.before ? [input.before] : [])].some(({ people, work }) => {
+    const covered = work?.completeFor?.personIds;
+    return covered && people.some(({ id }) => !covered.includes(id));
+  })) missing.push("Für einzelne Planpersonen ist keine vollständige Arbeitszeitabdeckung belegt.");
+  const manualChecks = (input.after.rules ?? []).flatMap(({ id, definition, referenceLabels }) => {
+    if (definition.type !== "prerequisite_check") return [];
+    const unresolved = !!definition.scope && (!referenceLabels.scope || referenceLabels.scope === "Nicht mehr verfügbar" || !!input.after.unresolvedRuleRefs?.has(refKey(definition.scope)));
+    return !definition.scope || unresolved || after.byRef.has(refKey(definition.scope))
+      ? [{ id, instruction: definition.instruction, scope: referenceLabels.scope ?? undefined, unresolved }] : [];
+  });
+  const findings: ImpactFinding[] = [];
+  const priorEntries = new Map(before?.entries.map((entry) => [entry.key, entry]));
+  const currentEntries = new Map(after.entries.map((entry) => [entry.key, entry]));
+  const lastByKey = new Map<string, ImpactFinding>();
+  const untimedKeys = new Set<string>();
+  function record(key: string, assessment: Assessment, change: ImpactFinding["change"], interval?: Interval, previousPlanned?: number, previousPeople?: string[]) {
+    const next = { ...assessment, key, change, interval: interval && { ...interval }, previousPlanned, previousPeople };
+    if (!interval && assessment.untimed) {
+      if (untimedKeys.has(key)) return;
+      untimedKeys.add(key);
+    }
+    const last = lastByKey.get(key);
+    if (last?.interval && interval && last.interval.end === interval.start &&
+      JSON.stringify({ ...last, interval: undefined }) === JSON.stringify({ ...next, interval: undefined })) last.interval.end = interval.end;
+    else { findings.push(next); lastByKey.set(key, next); }
+  }
+  for (const interval of intervals) {
+    const date = dateTimeInTimeZone(new Date(interval.start).toISOString(), input.timeZone).date;
+    const inAfter = covers(afterRange, interval);
+    const inBefore = !!beforeRange && covers(beforeRange, interval);
+    const current = inAfter ? assess(input.after, after, interval, date) : new Map<string, Assessment>();
+    const previous = inBefore && before && input.before ? assess(input.before, before, interval, date) : new Map<string, Assessment>();
+    for (const key of new Set([...current.keys(), ...previous.keys()])) {
+      const next = current.get(key);
+      const old = previous.get(key);
+      if (input.before && (!inAfter || !inBefore)) {
+        const only = next ?? old;
+        if (only && only.status !== "ok") record(key, { title: only.title, context: only.context, status: "unknown",
+          reason: `Nur im ${inAfter ? "Entwurfszeitraum" : "gespeicherten Zeitraum"} beurteilbar. ${only.reason}` }, "uncertain", interval);
+        continue;
+      }
+      const unknownRuleHistory = key.startsWith("rule:") && input.before && (input.before.rules === undefined || input.after.rules === undefined);
+      const priorUntimed = priorEntries.has(key) && !priorEntries.get(key)?.window;
+      const nextUntimed = currentEntries.has(key) && !currentEntries.get(key)?.window;
+      if (next?.status === "gap") record(key, next, !before ? "existing" : old?.status === "gap" ? "continuing" : old?.status === "unknown" || unknownRuleHistory || priorUntimed ? "uncertain" : "new", interval, old?.planned);
+      else if (next?.status === "unknown") record(key, next, "uncertain", next.untimed ? undefined : interval, next.untimed ? undefined : old?.planned);
+      else if (old?.status === "gap") record(key, next ?? { title: old.title, context: old.context, status: nextUntimed || unknownRuleHistory ? "unknown" : "ok",
+        reason: unknownRuleHistory ? "Regelstand im Entwurf nicht bekannt." : nextUntimed ? "Zeitliche Abdeckung im Entwurf nicht bestimmbar." : "Bedarf oder Aufgabe gilt in diesem Zeitraum im Entwurf nicht mehr." }, unknownRuleHistory || nextUntimed ? "uncertain" : "closed", interval, old.planned);
+      else if (next?.status === "ok" && old && (next.planned !== old.planned || JSON.stringify(next.people) !== JSON.stringify(old.people))) record(key, next, "changed", interval, old.planned);
+    }
+  }
+  for (const entry of [...after.entries, ...(before?.entries.filter((item) => !currentEntries.has(item.key)) ?? [])]) {
+    if (entry.key.startsWith("roster:") && !before) continue;
+    const prior = priorEntries.get(entry.key);
+    const removed = !currentEntries.has(entry.key);
+    const changed = before && (removed || !prior || JSON.stringify([prior.people, prior.refs, prior.window, prior.date]) !== JSON.stringify([entry.people, entry.refs, entry.window, entry.date]));
+    if (!changed && entry.window) continue;
+    if (!changed && !entry.task && !entry.people.length && !entry.replacements.length) continue;
+    const state = removed ? input.before! : input.after;
+    const prepared = removed ? before! : after;
+    record(`${entry.key}:assignment`, {
+      title: entry.title, context: entry.context, status: entry.window ? "ok" : "unknown",
+      reason: removed ? "Zuordnung im Entwurf entfernt." : !entry.window ? (changed ? "Zuordnung geändert; zeitliche Abdeckung nicht bestimmbar." : "Kein eindeutig bestimmbares Zeitfenster; zeitliche Abdeckung offen.") : "Konkrete Zuordnung oder Planzeit geändert.",
+      people: prepared.display(entry.people), replacements: entry.replacements, prerequisites: prepared.prerequisites(entry.refs),
+      candidates: entry.ref && !entry.window && !removed ? state.people.filter(({ id }) => !entry.people.includes(id)).map(({ id, name }) => ({
+        id, name, suitability: planTaskSuitability(state.taskProfiles, id, entry.ref!), availability: "unknown",
+        otherAssignments: [...new Set(prepared.entries.filter((other) => other.key !== entry.key && other.packageId !== entry.packageId && other.people.includes(id)).map((other) => other.title))],
+      })) : undefined,
+    }, changed ? "changed" : "uncertain", entry.window ?? undefined, undefined, changed && prior ? before?.display(prior.people) : undefined);
+  }
+  return { findings, manualChecks, missing };
+}

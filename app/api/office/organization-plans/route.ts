@@ -8,6 +8,7 @@ import { parseBaselineAction, parseNote, parseRange, parseTitle, readTemplate } 
 import { captureOrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanBaseline";
 import { buildOrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanBuilder";
 import { readPlanTaskProfiles } from "@/lib/office/planning/organizationPlanProfiles";
+import { readOrganizationPlanRuleSnapshots } from "@/lib/office/planning/organizationPlanRuleResolution";
 import { isOrganizationPlanSnapshot, parseOrganizationPlanDraft, validDateKey, type OrganizationPlanDraft } from "@/lib/office/planning/organizationPlanSnapshot";
 import { readOrganizationLibrary } from "@/lib/practiceOrganization/library";
 import { templateReplacements } from "@/lib/practiceOrganization/replacements";
@@ -39,6 +40,10 @@ export async function GET(request: NextRequest) {
         ...structures.flatMap(({ structure }) => structure?.ungroupedFunctions.flatMap((fn) => fn.blockIds.map((id) => ({ kind: "block" as const, id }))) ?? []),
       ];
       const library = await readOrganizationLibrary(practiceId, refs, true);
+      const [taskProfiles, organizationRules] = await Promise.all([
+        readPlanTaskProfiles(practiceId, people),
+        readOrganizationPlanRuleSnapshots(practiceId),
+      ]);
       const groupById = new Map(groups.map((group) => [group.id, group]));
       const libraryByKey = new Map(library.map((item) => [contentKey(item), item]));
       const templateOptions = structures.flatMap(({ template, structure }) => {
@@ -73,7 +78,8 @@ export async function GET(request: NextRequest) {
         timeZone: PLANNING_TIME_ZONE,
         canDelete: getCurrentPracticeRole(auth.account) === PracticeRole.OWNER,
         people: people.map(({ id, name, initials, color }) => ({ id, name, initials, color })),
-        taskProfiles: await readPlanTaskProfiles(practiceId, people),
+        taskProfiles,
+        organizationRules,
         areas,
         groups: groups.map((group) => ({ ...group, areaIds: group.area_memberships.map((item) => item.area_id), personIds: group.person_memberships.map((item) => item.person_id), area_memberships: undefined, person_memberships: undefined, content_refs: parseContentRefs(group.content_refs) ?? [] })),
         templates: templateOptions,
