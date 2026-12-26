@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import OrganizationPlansPanel from "@/components/office/OrganizationPlansPanel";
 import { getTodayDateInTimeZone, addDays, localDateTimeToInstant } from "@/lib/office/planning/dates";
-import { variantLocalChoices, variantWorkFromSchedule } from "@/lib/office/planning/organizationPlanVariant";
+import { removePersonFromPeriod, variantLocalChoices, variantWorkFromSchedule } from "@/lib/office/planning/organizationPlanVariant";
 import type { OrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
 import type { PlanningDataResult } from "@/lib/office/planning/types";
 
@@ -50,6 +50,81 @@ it("übernimmt nur einen passenden realen Abruf und nur ausdrücklich belegte Pe
   expect(variantWorkFromSchedule(schedule, period)).toEqual({ intervals: [shift], personCoverage: [proof] });
   expect(variantWorkFromSchedule(schedule, { ...period, startDate: "2026-12-25" })).toBeUndefined();
   expect(variantWorkFromSchedule({ ...schedule, sourceId: "other" }, period)).toBeUndefined();
+});
+
+it("entfernt eine Zeitraumabwesenheit lokal und erhält Intervalle außerhalb des Zeitraums", () => {
+  const intervals = [
+    { personId: "person-1", startAt: "2026-12-25T12:00:00.000Z", endAt: "2026-12-27T12:00:00.000Z" },
+    { personId: "person-2", startAt: "2026-12-26T08:00:00.000Z", endAt: "2026-12-26T12:00:00.000Z" },
+  ];
+  expect(removePersonFromPeriod(intervals, "person-1", "2026-12-26", "2026-12-26", "Europe/Berlin")).toEqual([
+    { personId: "person-1", startAt: "2026-12-25T12:00:00.000Z", endAt: "2026-12-25T23:00:00.000Z" },
+    { personId: "person-1", startAt: "2026-12-26T23:00:00.000Z", endAt: "2026-12-27T12:00:00.000Z" },
+    intervals[1],
+  ]);
+});
+
+it("öffnet freie Funktionen aus Befund und Personenansicht und wertet die manuelle Zuteilung ohne neuen Abruf aus", async () => {
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const originalFetch = globalThis.fetch;
+  const frame = jest.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { callback(0); return 0; });
+  const day = "2026-12-28";
+  const period = { startDate: day, endDate: day, timeZone: "Europe/Berlin" };
+  const dana = { id: "dana", name: "Dana", initials: "D", color: "#225588" };
+  const robin = { id: "robin", name: "Robin", initials: "R", color: "#225588" };
+  const people = [dana, robin];
+  const library = [
+    { id: "prepare", title: "Material vorbereiten" }, { id: "check", title: "Bestand prüfen" },
+  ].map((item) => ({ ...item, kind: "block", description: null, selectable: true, availableForPlan: true, notices: [] }));
+  const catalog = { ok: true, people, library, areas: [], groups: [], canDelete: false, timeZone: period.timeZone,
+    templates: [{ id: "free-template", title: "Freie Vorlage", selectable: true, notices: [], structure: { version: 3, groups: [],
+      ungroupedFunctions: [{ id: "free-slot", title: "Freie Funktion", sortOrder: 0, assignedPersonId: dana.id,
+        suggestedPersonId: null, blockIds: library.map(({ id }) => id) }] } }] };
+  const schedule = { status: "complete", provider: "GOOGLE_CALENDAR", sourceId: "fixture", period, people,
+    shifts: [{ personId: robin.id, sourceId: "fixture", startAt: `${day}T07:00:00Z`, endAt: `${day}T10:00:00Z` }],
+    coverage: { sourceKey: "a".repeat(64), people: people.map(({ id }) => ({ personId: id, status: "complete",
+      assignmentKey: "b".repeat(64), startAt: "2026-12-27T23:00:00Z", endAt: `${day}T23:00:00Z` })) } };
+  const fetchMock = jest.fn(async (path: string, _options?: RequestInit) => ({ ok: true, json: async () => path.includes("catalog=1") ? catalog
+    : path.startsWith("/api/office/organization-plans") ? { ok: true, plans: [] } : { ok: true, data: schedule } }));
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<OrganizationPlansPanel initialStartDate={day} initialEndDate={day} />));
+    await clickButton(container, "Freie Vorlage");
+    const index = container.querySelector(".organization-plan-assignment-index")!;
+    const danaTasks = detailsByTitle(index, "Dana (2)");
+    expect(danaTasks.textContent).toContain("Bestand prüfen");
+    expect(index.textContent).not.toContain("keine Aufgaben hinterlegt");
+    const editor = container.querySelector<HTMLDetailsElement>(".organization-plan-ungrouped .organization-plan-tasks")!;
+    await clickButton(danaTasks, "Im Editor öffnen");
+    expect(editor.open).toBe(true);
+    const task = [...editor.querySelectorAll("fieldset")].find((field) => field.querySelector("legend")?.textContent === "Material vorbereiten")!;
+    await enter(inputByLabel(task, "Beginn der Aufgabe")!, "08:00");
+    await enter(inputByLabel(task, "Ende der Aufgabe")!, "09:00");
+    await act(async () => { editor.open = false; editor.dispatchEvent(new Event("toggle")); });
+
+    const analysis = detailsByTitle(container, "Organisatorische Auswirkungsanalyse");
+    await openDetails(analysis);
+    const finding = [...analysis.querySelectorAll("details")].find((entry) => entry.querySelector("summary")?.textContent?.startsWith("Material vorbereiten"))!;
+    expect(finding.textContent).toContain("Keine zugeordnete Person ist in diesem Zeitraum eingeplant.");
+    await clickButton(finding, "Zuständigkeit manuell bearbeiten");
+    expect(editor.open).toBe(true);
+    await choose(editor.querySelector("fieldset select")!, robin.id);
+
+    expect(detailsByTitle(index, "Dana (1)").textContent).toContain("Bestand prüfen");
+    expect(detailsByTitle(index, "Robin (1)").textContent).toContain("Material vorbereiten");
+    expect(analysis.textContent).not.toContain("Keine zugeordnete Person ist in diesem Zeitraum eingeplant.");
+    expect(fetchMock.mock.calls.filter(([path]) => path.startsWith("/api/office/planning?"))).toHaveLength(1);
+    expect(fetchMock.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    frame.mockRestore();
+    globalThis.fetch = originalFetch;
+    delete environment.IS_REACT_ACT_ENVIRONMENT;
+  }
 });
 
 it("analysiert einen neuen Entwurf mit aktuellen Regeln und Aufgabenprofilen vor dem Speichern", async () => {
@@ -340,6 +415,59 @@ it("trennt Dienstplanabweichungen von einer ungespeicherten Teamänderung ohne S
     expect(fetchMock.mock.calls.filter(([path]) => path.startsWith("/api/office/planning?")).length).toBe(1);
     expect(fetchMock.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
     expect(JSON.stringify(snapshot)).toBe(saved);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    globalThis.fetch = originalFetch;
+    delete environment.IS_REACT_ACT_ENVIRONMENT;
+  }
+});
+
+it("wendet passende Standardtage an und vergleicht sie ohne gespeicherten Plan mit dem aktuellen Abruf", async () => {
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const originalFetch = globalThis.fetch;
+  const period = { startDate: "2026-12-28", endDate: "2026-12-28", timeZone: "Europe/Berlin" };
+  const doctor = { id: "doctor", name: "Dana", initials: "D", color: "#225588" };
+  const task = { kind: "block" as const, id: "intake-task" };
+  const group = { id: "team", name: "Ärzteteam", start_minute_of_day: 480, end_minute_of_day: 600,
+    sort_order: 0, archived_at: null, replacement_rules: [], content_refs: [task], areaIds: [], personIds: [doctor.id] };
+  const catalog = { ok: true, people: [doctor], areas: [], groups: [group], templates: [{ id: "weekday-template", title: "Montag",
+    description: null, selectable: true, notices: [], structure: { version: 3, standardWeekdays: [1], groups: [{ groupId: group.id,
+      sortOrder: 0, sharedBlockIds: [], functions: [] }], ungroupedFunctions: [] } }], library: [{ ...task, title: "Anmeldung vorbereiten", description: null, selectable: true, availableForPlan: true, notices: [] }], taskProfiles: [], organizationRules: [],
+    canDelete: false, timeZone: period.timeZone };
+  const schedule = { status: "complete", provider: "GOOGLE_CALENDAR", sourceId: "calendar", period, people: [doctor], shifts: [{
+    id: "shift-1", sourceId: "calendar", personId: doctor.id, startAt: "2026-12-28T07:00:00.000Z", endAt: "2026-12-28T08:00:00.000Z",
+    timeZone: period.timeZone, label: null, startDate: period.startDate, endDate: period.endDate, startTime: "08:00", endTime: "09:00",
+  }],
+    coverage: { sourceKey: "a".repeat(64), people: [{ personId: doctor.id, status: "complete", assignmentKey: "b".repeat(64),
+      startAt: "2026-12-27T23:00:00.000Z", endAt: "2026-12-28T23:00:00.000Z" }] } };
+  const fetchMock = jest.fn(async (path: string, _options?: RequestInit) => ({ ok: true, json: async () => path.includes("catalog=1") ? catalog
+    : path.startsWith("/api/office/organization-plans") ? { ok: true, plans: [] } : { ok: true, data: schedule } }));
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<OrganizationPlansPanel initialStartDate={period.startDate} initialEndDate={period.endDate} />));
+    expect(container.textContent).toContain("Ärzteteam");
+    expect(container.textContent).toContain("Aufgaben nach Person");
+    expect(container.textContent).toContain("Anmeldung vorbereiten");
+    expect(container.textContent).toContain("Dana (1)");
+    expect(fetchMock.mock.calls.some(([path]) => path === `/api/office/planning?start=${period.startDate}&end=${period.endDate}`)).toBe(true);
+    const analysis = detailsByTitle(container, "Organisatorische Auswirkungsanalyse");
+    await openDetails(analysis);
+    expect(analysis.textContent).toContain("Keine zugeordnete Person ist in diesem Zeitraum eingeplant.");
+    expect(buttonByName(analysis, "Zuständigkeit manuell bearbeiten")).toBeDefined();
+    await clickButton(analysis, "Zuständigkeit manuell bearbeiten");
+    expect(container.querySelector('[id^="organization-plan-group-"] legend button')?.getAttribute("aria-expanded")).toBe("true");
+    expect(fetchMock.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
+    await clickButton(container, "Aktualisieren");
+    expect(fetchMock.mock.calls.filter(([path]) => path.startsWith("/api/office/planning?")).length).toBe(2);
+    await clickButton(container, "Planungsvariante ausprobieren");
+    const variant = container.querySelector('[aria-label="Temporäre Planungsvariante"]')!;
+    expect(variant.textContent).toContain("Ungespeicherter Planentwurf");
+    expect(variant.textContent).toContain("Vorhandener externer Abruf");
+    expect(buttonByName(variant, "Person im Zeitraum nicht einplanen")).toBeDefined();
   } finally {
     await act(async () => root.unmount());
     container.remove();

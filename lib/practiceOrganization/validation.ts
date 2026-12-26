@@ -109,6 +109,7 @@ export type OrganizationFunctionSlot = {
   title: string;
   blockIds: string[];
   suggestedPersonId: string | null;
+  assignedPersonId?: string | null;
   sortOrder: number;
   replacements?: OrganizationReplacement[];
 };
@@ -123,7 +124,8 @@ export type OrganizationTemplateGroup = {
 };
 
 export type OrganizationTemplateStructure = {
-  version: 1 | 2;
+  version: 1 | 2 | 3;
+  standardWeekdays?: number[];
   groups: OrganizationTemplateGroup[];
   ungroupedFunctions: OrganizationFunctionSlot[];
 };
@@ -172,10 +174,12 @@ export function formatClockTime(value: number | null): string {
 }
 
 export function validateTemplateStructure(value: unknown): OrganizationTemplateStructure | null {
-  if (!isRecord(value) || (value.version !== 1 && value.version !== 2) || !Array.isArray(value.groups) || !Array.isArray(value.ungroupedFunctions)) {
+  if (!isRecord(value) || (value.version !== 1 && value.version !== 2 && value.version !== 3) || !Array.isArray(value.groups) || !Array.isArray(value.ungroupedFunctions)) {
     return null;
   }
   if (value.groups.length > 50 || value.ungroupedFunctions.length > 100) return null;
+  const standardWeekdays = value.version === 3 ? parseWeekdays(value.standardWeekdays ?? []) : undefined;
+  if (value.version === 3 && !standardWeekdays) return null;
 
   const groupIds = new Set<string>();
   const functionIds = new Set<string>();
@@ -189,7 +193,7 @@ export function validateTemplateStructure(value: unknown): OrganizationTemplateS
     const functions = validateFunctionSlots(entry.functions, functionIds);
     if (sortOrder === null || !sharedBlockIds || !functions) return null;
     const placement: OrganizationTemplateGroup = { groupId: entry.groupId, sortOrder, sharedBlockIds, functions };
-    if (value.version === 2) {
+    if (value.version >= 2) {
       const additionalContent = parseContentRefs(entry.additionalContent ?? []);
       const omittedContent = parseContentRefs(entry.omittedContent ?? []);
       if (!additionalContent || !omittedContent) return null;
@@ -201,7 +205,12 @@ export function validateTemplateStructure(value: unknown): OrganizationTemplateS
 
   const ungroupedFunctions = validateFunctionSlots(value.ungroupedFunctions, functionIds);
   if (!ungroupedFunctions) return null;
-  return { version: value.version, groups, ungroupedFunctions };
+  return { version: value.version, ...(standardWeekdays ? { standardWeekdays } : {}), groups, ungroupedFunctions };
+}
+
+function parseWeekdays(value: unknown): number[] | null {
+  if (!Array.isArray(value) || value.length > 7 || value.some((day) => !Number.isInteger(day) || day < 0 || day > 6) || new Set(value).size !== value.length) return null;
+  return value as number[];
 }
 
 export function resolveGroupContent(defaults: OrganizationContentRef[], placement: OrganizationTemplateGroup): OrganizationContentRef[] {
@@ -231,10 +240,15 @@ function validateFunctionSlots(
       : typeof entry.suggestedPersonId === "string" && entry.suggestedPersonId.length <= 191
         ? entry.suggestedPersonId
         : undefined;
-    if (!title || !blockIds || sortOrder === null || suggestedPersonId === undefined) return null;
+    const assignedPersonId = entry.assignedPersonId === null || entry.assignedPersonId === undefined || entry.assignedPersonId === ""
+      ? null
+      : typeof entry.assignedPersonId === "string" && entry.assignedPersonId.length <= 191
+        ? entry.assignedPersonId
+        : undefined;
+    if (!title || !blockIds || sortOrder === null || suggestedPersonId === undefined || assignedPersonId === undefined) return null;
     const replacements = entry.replacements === undefined ? undefined : parseReplacements(entry.replacements);
     if (replacements === null || replacements?.some(({ task }) => task && (task.kind !== "block" || !blockIds.includes(task.id)))) return null;
-    functions.push({ id: entry.id, title, blockIds, suggestedPersonId, sortOrder, ...(replacements ? { replacements } : {}) });
+    functions.push({ id: entry.id, title, blockIds, suggestedPersonId, ...(entry.assignedPersonId === undefined ? {} : { assignedPersonId }), sortOrder, ...(replacements ? { replacements } : {}) });
   }
   return functions;
 }

@@ -398,7 +398,7 @@ async function hasTemplateReferences(practiceId: string, structure: Organization
     ...group.functions.flatMap((slot) => slot.blockIds),
   ]).concat(structure.ungroupedFunctions.flatMap((slot) => slot.blockIds)))];
   const personIds = [...new Set([...structure.groups.flatMap((group) => group.functions), ...structure.ungroupedFunctions]
-    .flatMap((slot) => slot.suggestedPersonId ? [slot.suggestedPersonId] : []))];
+    .flatMap((slot) => [slot.suggestedPersonId, slot.assignedPersonId].filter((id): id is string => Boolean(id))))];
   const [groups, blocks, people] = await Promise.all([
     groupIds.length ? prisma.practiceOrganizationGroup.findMany({ where: { practice_id: practiceId, id: { in: groupIds } }, select: { id: true } }) : [],
     blockIds.length ? prisma.practiceOrganizationBlock.findMany({ where: { practice_id: practiceId, id: { in: blockIds } }, select: { id: true } }) : [],
@@ -410,13 +410,14 @@ async function hasTemplateReferences(practiceId: string, structure: Organization
 function templateSuggestsPerson(value: unknown, personId: string): boolean {
   const structure = validateTemplateStructure(value);
   return Boolean(structure && [...structure.groups.flatMap((group) => group.functions), ...structure.ungroupedFunctions]
-    .some((slot) => slot.suggestedPersonId === personId));
+    .some((slot) => slot.suggestedPersonId === personId || slot.assignedPersonId === personId));
 }
 
 function cloneTemplateStructure(structure: OrganizationTemplateStructure): OrganizationTemplateStructure {
   const cloneFunctions = (functions: OrganizationFunctionSlot[]) => functions.map((slot) => ({ ...slot, id: randomUUID() }));
   return {
     version: structure.version,
+    ...(structure.standardWeekdays ? { standardWeekdays: [...structure.standardWeekdays] } : {}),
     groups: structure.groups.map((group) => ({ ...group, functions: cloneFunctions(group.functions) })),
     ungroupedFunctions: cloneFunctions(structure.ungroupedFunctions),
   };

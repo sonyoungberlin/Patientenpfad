@@ -20,7 +20,8 @@ function timeValue(value: string) {
   return hours * 60 + minutes;
 }
 
-export default function OrganizationPlanTasks({ content, entries, inheritedIds, people, profiles, library, replacements, onChange }: {
+export default function OrganizationPlanTasks({ id, content, entries, inheritedIds, people, profiles, library, replacements, onChange }: {
+  id?: string;
   content: OrganizationContentRef[];
   entries: OrganizationPlanTaskInput[] | undefined;
   inheritedIds: string[];
@@ -47,7 +48,7 @@ export default function OrganizationPlanTasks({ content, entries, inheritedIds, 
     onChange(next.map((task) => task.id ? task : { ...task, id: crypto.randomUUID() }));
   }
 
-  return <details className="organization-plan-tasks" onToggle={(event) => setOpen(event.currentTarget.open)}>
+  return <details id={id ? `organization-plan-tasks-${id}` : undefined} className="organization-plan-tasks" onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>Einzelaufgaben ({tasks.length}){deviations > 0 && ` · ${deviations} einzeln zugeordnet`}{review > 0 && ` · ${review} mit Profilhinweis`}{applicableRules.length > 0 && ` · ${applicableRules.length} Ersatzvorgaben`}</summary>
     {open && <>
     {tasks.map((task, index) => {

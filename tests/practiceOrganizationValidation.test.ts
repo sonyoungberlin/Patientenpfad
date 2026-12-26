@@ -99,4 +99,40 @@ describe("Organisationsgrundlagen-Validierung", () => {
       ungroupedFunctions: [],
     })).toBeNull();
   });
+
+  it("bewahrt V1/V2-Kompatibilität und validiert V3-Standardtage sowie getrennte Personenzuweisungen", () => {
+    const legacy = {
+      groups: [],
+      ungroupedFunctions: [{
+        id: "slot-1",
+        title: "Telefon",
+        blockIds: [],
+        suggestedPersonId: "person-suggested",
+        sortOrder: 0,
+      }],
+    };
+    expect(validateTemplateStructure({ ...legacy, version: 1 })).toMatchObject({ version: 1, ungroupedFunctions: [{ suggestedPersonId: "person-suggested" }] });
+    expect(validateTemplateStructure({ ...legacy, version: 2 })).toMatchObject({ version: 2 });
+
+    const version3 = validateTemplateStructure({
+      ...legacy,
+      version: 3,
+      standardWeekdays: [1, 3, 5],
+      ungroupedFunctions: [{ ...legacy.ungroupedFunctions[0], assignedPersonId: "person-assigned" }],
+    });
+    expect(version3).toMatchObject({
+      version: 3,
+      standardWeekdays: [1, 3, 5],
+      ungroupedFunctions: [{ suggestedPersonId: "person-suggested", assignedPersonId: "person-assigned" }],
+    });
+    expect(validateTemplateStructure({ ...legacy, version: 3, standardWeekdays: [1, 1] })).toBeNull();
+    expect(validateTemplateStructure({ ...legacy, version: 3, standardWeekdays: [7] })).toBeNull();
+    expect(validateTemplateStructure({ ...legacy, version: 3, standardWeekdays: ["1"] })).toBeNull();
+    expect(validateTemplateStructure({
+      ...legacy,
+      version: 3,
+      standardWeekdays: [],
+      ungroupedFunctions: [{ ...legacy.ungroupedFunctions[0], assignedPersonId: { id: "person-1" } }],
+    })).toBeNull();
+  });
 });

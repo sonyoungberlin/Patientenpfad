@@ -2,7 +2,7 @@ import { Prisma, PracticeRole } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentPracticeRole } from "@/lib/authz";
-import { PLANNING_TIME_ZONE } from "@/lib/office/planning/dates";
+import { addDays, PLANNING_TIME_ZONE } from "@/lib/office/planning/dates";
 import { requireOrganizationPlanAccess } from "@/lib/office/planning/organizationPlanAccess";
 import { parseBaselineAction, parseNote, parseRange, parseTitle, readTemplate } from "@/lib/office/planning/organizationPlanApi";
 import { captureOrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanBaseline";
@@ -121,17 +121,28 @@ export async function POST(request: NextRequest) {
     if (typeof body.copyFromId === "string") {
       const source = await prisma.practiceOrganizationPlan.findFirst({ where: { id: body.copyFromId, practice_id: practiceId } });
       if (!source || !isOrganizationPlanSnapshot(source.snapshot)) return notFound();
+      const sourceStart = source.start_date.toISOString().slice(0, 10);
+      const targetRange = body.startDate === undefined && body.endDate === undefined
+        ? { start: source.start_date, end: source.end_date }
+        : parseRange(body.startDate, body.endDate);
+      if (!targetRange) return invalidInput();
+      const targetStart = targetRange.start.toISOString().slice(0, 10);
+      const targetEnd = targetRange.end.toISOString().slice(0, 10);
+      const shift = (Date.parse(`${targetStart}T00:00:00Z`) - Date.parse(`${sourceStart}T00:00:00Z`)) / 86_400_000;
+      const groups = source.snapshot.groups.map((group) => ({ ...group, date: addDays(group.date, shift) }));
+      if (groups.some((group) => group.date < targetStart || group.date > targetEnd)) return invalidInput();
+      const snapshot = { ...source.snapshot, workloadBaseline: null, groups };
       const title = parseTitle(body.title) ?? `${source.title} (Kopie)`;
       const created = await prisma.practiceOrganizationPlan.create({ data: {
         practice_id: practiceId,
         title,
-        start_date: source.start_date,
-        end_date: source.end_date,
+        start_date: targetRange.start,
+        end_date: targetRange.end,
         time_zone: source.time_zone,
         note: source.note,
         source_template_id: source.source_template_id,
         source_template_title: source.source_template_title,
-        snapshot: source.snapshot as Prisma.InputJsonValue,
+        snapshot: snapshot as Prisma.InputJsonValue,
       } });
       return NextResponse.json({ ok: true, plan: created }, { status: 201 });
     }

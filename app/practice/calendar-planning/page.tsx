@@ -26,8 +26,8 @@ export default async function GoogleCalendarPlanningSettingsPage({
 
   return (
     <main className="practice-page" style={{ maxWidth: "72rem", width: "100%", marginInline: "auto" }}>
-      <h1>Kalenderplanung</h1>
-      <p className="text-muted">Praxisbezogene Google-Kalender für die Schichtübersicht.</p>
+      <h1>Dienstplananbindung</h1>
+      <p className="text-muted">Externe Dienstplanquellen für den lesenden Organisationsabgleich.</p>
       <GoogleCalendarPlanningSettings connected={connected} errorCode={errorCode} />
     </main>
   );

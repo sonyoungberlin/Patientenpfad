@@ -278,6 +278,7 @@ function ColumnOrderControls({
 export default function PlanningClient({ initialDate, initialData, organizationPlanningEnabled = false }: PlanningClientProps) {
   const [selectedDate, setSelectedDate] = useState(initialDate);
   const [view, setView] = useState<PlanningView>("day");
+  const [lastScheduleView, setLastScheduleView] = useState<"day" | "week">("day");
   const [planningData, setPlanningData] = useState<PlanningDataResult>(() => initialData ?? {
     status: "demo",
     provider: null,
@@ -306,6 +307,8 @@ export default function PlanningClient({ initialDate, initialData, organizationP
     ? selectedPersonId
     : people[0]?.id ?? "";
   const weekDates = getWeekDateKeys(selectedDate);
+  const organizationStartDate = lastScheduleView === "week" ? weekDates[0] : selectedDate;
+  const organizationEndDate = lastScheduleView === "week" ? weekDates[6] : selectedDate;
   const rangeKey = `${weekDates[0]}:${weekDates[6]}`;
   const initialWeekDates = getWeekDateKeys(initialDate);
   const [loadedRangeKey, setLoadedRangeKey] = useState(
@@ -371,18 +374,19 @@ export default function PlanningClient({ initialDate, initialData, organizationP
       </header>
 
       <nav className="planning-tabs" aria-label="Planungsbereiche">
-        <button type="button" aria-pressed={view === "day" || view === "week"} onClick={() => setView("day")}>Schichtübersicht</button>
-        {organizationPlanningEnabled && <button type="button" aria-pressed={view === "plans"} onClick={() => setView("plans")}>Organisationspläne</button>}
+        <button type="button" aria-pressed={view === "day" || view === "week"} onClick={() => setView(lastScheduleView)}>Schichtübersicht</button>
+        {organizationPlanningEnabled && <button type="button" aria-pressed={view === "plans"} onClick={() => setView("plans")}>Direkter Organisationsabgleich</button>}
       </nav>
 
-      {view === "plans" && organizationPlanningEnabled ? (
-        <OrganizationPlansPanel />
-      ) : (
+      {organizationPlanningEnabled && <div hidden={view !== "plans"}>
+        <OrganizationPlansPanel active={view === "plans"} initialStartDate={organizationStartDate} initialEndDate={organizationEndDate} />
+      </div>}
+      {view !== "plans" && (
         <section className="planning-schedule" aria-labelledby="planning-date-heading">
           <div className="planning-toolbar">
             <div className="planning-view-switch" aria-label="Ansicht wählen">
-              <button type="button" aria-pressed={view === "day"} onClick={() => setView("day")}>Tag</button>
-              <button type="button" aria-pressed={view === "week"} onClick={() => setView("week")}>Woche</button>
+              <button type="button" aria-pressed={view === "day"} onClick={() => { setLastScheduleView("day"); setView("day"); }}>Tag</button>
+              <button type="button" aria-pressed={view === "week"} onClick={() => { setLastScheduleView("week"); setView("week"); }}>Woche</button>
             </div>
             <div className="planning-date-controls">
               <button type="button" aria-label={view === "day" ? "Vorheriger Tag" : "Vorherige Woche"} title={view === "day" ? "Vorheriger Tag" : "Vorherige Woche"} onClick={() => setSelectedDate((date) => addDays(date, view === "day" ? -1 : -7))}>←</button>

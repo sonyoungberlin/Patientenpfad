@@ -13,8 +13,8 @@ const sections: { title: string; changes: ImpactFinding["change"][] }[] = [
 const suitability = { included: "Im Aufgabenprofil bestätigt", excluded: "Im Aufgabenprofil ausgeschlossen", unknown: "Eignung unbekannt" };
 const availability = { planned: "zeitlich eingeplant", not_planned: "zeitlich nicht eingeplant", unknown: "zeitliche Verfügbarkeit unbekannt" };
 
-export default function OrganizationPlanImpact({ input, provisional = false, title = "Organisatorische Auswirkungsanalyse" }: {
-  input: () => ImpactInput; provisional?: boolean; title?: string;
+export default function OrganizationPlanImpact({ input, provisional = false, title = "Organisatorische Auswirkungsanalyse", onNavigate }: {
+  input: () => ImpactInput; provisional?: boolean; title?: string; onNavigate?: (groupId: string | undefined, packageId?: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const model = open ? input() : null;
@@ -32,6 +32,7 @@ export default function OrganizationPlanImpact({ input, provisional = false, tit
           {findings.map((entry) => <details key={`${entry.key}:${entry.interval?.start ?? "untimed"}`}>
             <summary>{entry.title}{entry.context && ` (${entry.context})`}{entry.interval && time && `: ${time.format(entry.interval.start)} bis ${time.format(entry.interval.end)}`}</summary>
             <p>{entry.reason}</p>
+            {(entry.groupId || entry.packageId) && onNavigate && <button type="button" onClick={() => onNavigate(entry.groupId, entry.packageId)}>Zuständigkeit manuell bearbeiten</button>}
             {entry.previousPeople && <p>Vorher zugeordnet: {entry.previousPeople.join(", ") || "niemand"}</p>}
             {entry.triggerRequired !== undefined && entry.triggerPlanned !== undefined && <p>Auslöser: mindestens {entry.triggerRequired}; {count(entry.triggerPlanned, entry.triggerPossible)}.</p>}
             {entry.required !== undefined && entry.planned !== undefined && <p>Besetzung: mindestens {entry.required} erforderlich; {count(entry.planned, entry.possible)}{entry.previousPlanned === undefined ? "" : `, vorher ${entry.previousPlanned} zeitlich belegt`}.</p>}

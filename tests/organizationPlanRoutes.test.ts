@@ -164,6 +164,28 @@ describe("Organisationsplan-Routen", () => {
     expect(mockCaptureBaseline).not.toHaveBeenCalled();
   });
 
+  it("verschiebt Gruppentage relativ zur Zielwoche und bestätigt keine alte Baseline erneut", async () => {
+    const sourcePeriod = { startDate: "2026-12-28", endDate: "2027-01-03", timeZone: "Europe/Berlin" };
+    const snapshot = { snapshotVersion: 2, workloadBaseline: { baselineVersion: 1, completeness: "complete",
+      capturedAt: "2026-12-28T12:00:00.000Z", source: { provider: "GOOGLE_CALENDAR", id: "calendar" }, period: sourcePeriod,
+      intervals: [] }, groups: [{ id: "group-1", sourceGroupId: null, date: "2026-12-30", name: "Mittwoch", sortOrder: 0,
+      startMinuteOfDay: 480, endMinuteOfDay: 600, areaIds: [], areaNames: [], people: [], note: "", content: [], functions: [] }],
+      ungroupedFunctions: [] };
+    const source = { id: "source-plan", practice_id: "practice-1", title: "Woche", start_date: new Date("2026-12-28T00:00:00.000Z"),
+      end_date: new Date("2027-01-03T00:00:00.000Z"), time_zone: "Europe/Berlin", note: null,
+      source_template_id: null, source_template_title: null, snapshot };
+    mockPlanFindFirst.mockResolvedValue(source);
+    const response = await createPlan(request("https://patientenpfad.teamwork.contact/api/office/organization-plans", "POST", {
+      copyFromId: source.id, startDate: "2027-01-11", endDate: "2027-01-17",
+    }));
+    expect(response.status).toBe(201);
+    expect(mockPlanCreate).toHaveBeenCalledWith({ data: expect.objectContaining({
+      start_date: new Date("2027-01-11T00:00:00.000Z"), end_date: new Date("2027-01-17T00:00:00.000Z"),
+      snapshot: expect.objectContaining({ workloadBaseline: null, groups: [expect.objectContaining({ date: "2027-01-13" })] }),
+    }) });
+    expect(mockCaptureBaseline).not.toHaveBeenCalled();
+  });
+
   it("lässt Vorlagen mit einzelnen archivierten Inhalten offen und kennzeichnet die manuelle Bereinigung", async () => {
     mockGroupsFindMany.mockResolvedValue([{ id: "group-1", name: "Team", archived_at: null, content_refs: [], area_memberships: [], person_memberships: [] }]);
     mockTemplatesFindMany.mockResolvedValue([{ id: "template-1", title: "Tagesstart", description: null, structure: {

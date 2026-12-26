@@ -154,7 +154,7 @@ type Assessment = {
   status: Status; title: string; context?: string; reason: string; required?: number; planned?: number; possible?: number;
   triggerRequired?: number; triggerPlanned?: number; triggerPossible?: number; people?: string[]; candidates?: Candidate[];
   replacements?: readonly ImpactReplacement[]; prerequisites?: string[];
-  untimed?: boolean;
+  untimed?: boolean; groupId?: string; packageId?: string;
 };
 export type ImpactFinding = Assessment & { key: string; interval?: Interval; change: "existing" | "new" | "continuing" | "closed" | "uncertain" | "changed"; previousPlanned?: number; previousPeople?: string[] };
 
@@ -313,6 +313,7 @@ function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interv
     if (trigger.possible < definition.triggerCount && (!unresolved || trigger.entries.length === 0 && target.entries.length === 0)) continue;
     const details = { title, triggerRequired: definition.triggerCount, triggerPlanned: trigger.planned, triggerPossible: trigger.possible,
       required: definition.requiredCount, planned: target.planned, possible: target.possible, people: target.people,
+      groupId: target.entries.find((entry) => entry.groupId)?.groupId, packageId: target.entries.find((entry) => entry.groupId)?.packageId,
       replacements: [...new Set(target.entries.flatMap((entry) => entry.replacements))], prerequisites: prerequisites([refKey(definition.trigger), refKey(definition.target)]) };
     if (unresolvedTime) {
       result.set(key, { title, status: "unknown", untimed: true, reason: "Zeitliche Geltung der Regel nicht eindeutig.", triggerRequired: definition.triggerCount, required: definition.requiredCount });
@@ -333,6 +334,7 @@ function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interv
       title: entry.title, context: entry.context, status: confirmed ? "ok" : uncertain ? "unknown" : "gap",
       reason: confirmed ? "Zuständigkeit zeitlich abgedeckt." : uncertain ? "Geplante Arbeitszeit oder überlappende Zuständigkeit nicht eindeutig." : entry.people.length ? "Keine zugeordnete Person ist in diesem Zeitraum eingeplant." : "Keine konkrete Zuständigkeit zugeordnet.",
       people: display(entry.people), candidates: confirmed ? undefined : candidates(entry), replacements: entry.replacements, prerequisites: prerequisites(entry.refs),
+      groupId: entry.groupId, packageId: entry.packageId,
     });
   }
   return result;
@@ -413,6 +415,7 @@ export function analyzeOrganizationImpact(input: ImpactInput): { findings: Impac
     record(`${entry.key}:assignment`, {
       title: entry.title, context: entry.context, status: entry.window ? "ok" : "unknown",
       reason: removed ? "Zuordnung im Entwurf entfernt." : !entry.window ? (changed ? "Zuordnung geändert; zeitliche Abdeckung nicht bestimmbar." : "Kein eindeutig bestimmbares Zeitfenster; zeitliche Abdeckung offen.") : "Konkrete Zuordnung oder Planzeit geändert.",
+      groupId: entry.groupId, packageId: entry.packageId,
       people: prepared.display(entry.people), replacements: entry.replacements, prerequisites: prepared.prerequisites(entry.refs),
       candidates: entry.ref && !entry.window && !removed ? state.people.filter(({ id }) => !entry.people.includes(id)).map(({ id, name }) => ({
         id, name, suitability: planTaskSuitability(state.taskProfiles, id, entry.ref!), availability: "unknown",

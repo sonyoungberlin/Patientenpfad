@@ -14,6 +14,7 @@ import { variantWork, variantWorkFromSchedule } from "@/lib/office/planning/orga
 import OrganizationPlanVariantControls, { type VariantPerson } from "./OrganizationPlanVariantControls";
 import { selectOrganizationPlanRules } from "@/lib/office/planning/organizationPlanRuleSelection";
 import type { OrganizationPlanRuleSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
+import { materializeStandardOrganization } from "@/lib/office/planning/organizationPlanTemplateApplication";
 
 type Person = { id: string; name: string; initials: string; color: string };
 type Area = { id: string; name: string };
@@ -38,8 +39,8 @@ function formatBaselineInstant(value: string, timeZone: string): string {
   return new Intl.DateTimeFormat("de-DE", { timeZone, weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date(value));
 }
 const emptyFunction = (order: number): FunctionDraft => ({ id: newId(), title: "Neue Funktion", sortOrder: order, assignedPersonId: null, suggestedPersonId: null, note: "", content: [] });
-const emptyDraft = (date: string): DraftPlan => ({
-  title: "Neuer Organisationsplan", startDate: date, endDate: date, note: "", sourceTemplateId: null,
+const emptyDraft = (date: string, endDate = date): DraftPlan => ({
+  title: "Direkter Organisationsabgleich", startDate: date, endDate, note: "", sourceTemplateId: null,
   workloadBaselineAction: "preserve", savedWorkloadBaseline: null,
   snapshot: { snapshotVersion: ORGANIZATION_PLAN_SNAPSHOT_VERSION, groups: [], ungroupedFunctions: [] },
 });
@@ -75,6 +76,7 @@ function snapshotToDraft(snapshot: OrganizationPlanSnapshot): OrganizationPlanDr
         functions: group.functions.map((fn) => ({
           id: fn.id, title: fn.title, sortOrder: fn.sortOrder, assignedPersonId: fn.assignedPerson?.id ?? null,
           suggestedPersonId: fn.suggestedPerson?.id ?? null, note: fn.note,
+          originTemplate: fn.originTemplate,
           content: fn.content.map(({ kind, id }) => ({ kind, id })),
           tasks: fn.tasks?.map(taskDraft),
         })),
@@ -82,6 +84,7 @@ function snapshotToDraft(snapshot: OrganizationPlanSnapshot): OrganizationPlanDr
       ungroupedFunctions: snapshot.ungroupedFunctions.map((fn) => ({
         id: fn.id, title: fn.title, sortOrder: fn.sortOrder, assignedPersonId: fn.assignedPerson?.id ?? null,
         suggestedPersonId: fn.suggestedPerson?.id ?? null, note: fn.note,
+        originTemplate: fn.originTemplate,
         content: fn.content.map(({ kind, id }) => ({ kind, id })),
         tasks: fn.tasks?.map(taskDraft),
       })),
@@ -94,9 +97,11 @@ function templateDraft(template: Template, catalog: Catalog, date: string): Draf
     if (!source) return [];
     const shared = resolveGroupContent(source.content_refs, placement);
     const functions = placement.functions.map((slot) => ({
-      id: slot.id, title: slot.title, sortOrder: slot.sortOrder, assignedPersonId: null,
+      id: newId(), title: slot.title, sortOrder: slot.sortOrder,
+      assignedPersonId: slot.assignedPersonId && catalog.people.some((person) => person.id === slot.assignedPersonId) ? slot.assignedPersonId : null,
       suggestedPersonId: catalog.people.some((person) => person.id === slot.suggestedPersonId) ? slot.suggestedPersonId : null, note: "",
       content: slot.blockIds.map((id) => ({ kind: "block" as const, id })),
+      originTemplate: { templateId: template.id, slotId: slot.id },
     }));
     return [{
       id: newId(), sourceGroupId: source.id, date, name: source.name, sortOrder: placement.sortOrder,
@@ -118,18 +123,24 @@ function templateDraft(template: Template, catalog: Catalog, date: string): Draf
       snapshotVersion: ORGANIZATION_PLAN_SNAPSHOT_VERSION,
       groups,
       ungroupedFunctions: template.structure.ungroupedFunctions.map((slot) => ({
-        id: slot.id, title: slot.title, sortOrder: slot.sortOrder, assignedPersonId: null,
+        id: newId(), title: slot.title, sortOrder: slot.sortOrder,
+        assignedPersonId: slot.assignedPersonId && catalog.people.some((person) => person.id === slot.assignedPersonId) ? slot.assignedPersonId : null,
         suggestedPersonId: catalog.people.some((person) => person.id === slot.suggestedPersonId) ? slot.suggestedPersonId : null, note: "",
         content: slot.blockIds.map((id) => ({ kind: "block" as const, id })),
+        originTemplate: { templateId: template.id, slotId: slot.id },
       })),
     },
   };
 }
 
-export default function OrganizationPlansPanel() {
+export default function OrganizationPlansPanel({ initialStartDate = today(), initialEndDate = initialStartDate, active = true }: {
+  initialStartDate?: string;
+  initialEndDate?: string;
+  active?: boolean;
+}) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [plans, setPlans] = useState<PlanRecord[]>([]);
-  const [regularDraft, setDraft] = useState<DraftPlan>(() => emptyDraft(today()));
+  const [regularDraft, setDraft] = useState<DraftPlan>(() => emptyDraft(initialStartDate, initialEndDate));
   const [variant, setVariant] = useState<Variant | null>(null);
   const [variantReset, setVariantReset] = useState(0);
   const draft = variant?.draft ?? regularDraft;
@@ -141,10 +152,28 @@ export default function OrganizationPlansPanel() {
   const [error, setError] = useState("");
   const [versionConflict, setVersionConflict] = useState(false);
   const [baselineFeedback, setBaselineFeedback] = useState("");
+  const [copyTarget, setCopyTarget] = useState<{ startDate: string; endDate: string } | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState("");
   const [templateWarning, setTemplateWarning] = useState("");
   const [expandedGroups, setExpandedGroups] = useState<string[]>([]);
   const [schedule, setSchedule] = useState<PlanningDataResult | null>(null);
   const [scheduleLoading, setScheduleLoading] = useState(false);
+  const [scheduleRefresh, setScheduleRefresh] = useState(0);
+
+  function currentStandardDraft(nextCatalog: Catalog, startDate: string, endDate: string): DraftPlan {
+    const standard = materializeStandardOrganization({
+      startDate, endDate,
+      templates: nextCatalog.templates.filter((template) => template.selectable),
+      groups: nextCatalog.groups.map((group) => ({ id: group.id, name: group.name,
+        startMinuteOfDay: group.start_minute_of_day, endMinuteOfDay: group.end_minute_of_day,
+        content: group.content_refs, areaIds: group.areaIds, personIds: group.personIds })),
+      areas: nextCatalog.areas,
+      people: nextCatalog.people,
+    });
+    const next = emptyDraft(startDate, endDate);
+    if (standard) next.snapshot = standard;
+    return next;
+  }
 
   async function loadPlans(from = draft.startDate, until = draft.endDate) {
     const response = await fetch(`/api/office/organization-plans?from=${from}&until=${until}`, { cache: "no-store" });
@@ -170,6 +199,7 @@ export default function OrganizationPlansPanel() {
       if (!active) return;
       setCatalog(nextCatalog);
       setPlans(nextPlans);
+      setDraft(currentStandardDraft(nextCatalog, initialStartDate, initialEndDate));
       setLoading(false);
     }).catch((reason: unknown) => {
       if (!active) return;
@@ -178,6 +208,11 @@ export default function OrganizationPlansPanel() {
     });
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (!active || !catalog || dirty || selectedId || variant) return;
+    setDraft(currentStandardDraft(catalog, initialStartDate, initialEndDate));
+  }, [active, catalog, dirty, initialEndDate, initialStartDate, selectedId, variant]);
 
   useEffect(() => {
     if (!dirty && !variant) return;
@@ -190,21 +225,22 @@ export default function OrganizationPlansPanel() {
     const from = regularDraft.startDate;
     const end = regularDraft.endDate;
     const days = (Date.parse(`${end}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000;
+    if (!active) return;
     if (days < 0 || days > 6) { setSchedule(null); return; }
-    let active = true;
+    let requestActive = true;
     setScheduleLoading(true);
     void fetch(`/api/office/planning?start=${from}&end=${end}`, { cache: "no-store" })
       .then(async (response) => {
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error ?? "Schichtkontext nicht verfügbar.");
-        if (active) setSchedule(result.data as PlanningDataResult);
+        if (requestActive) setSchedule(result.data as PlanningDataResult);
       })
       .catch((reason: unknown) => {
-        if (active) setSchedule({ status: "error", provider: null, people: [], shifts: [], error: reason instanceof Error ? reason.message : "Schichtkontext nicht verfügbar." });
+        if (requestActive) setSchedule({ status: "error", provider: null, people: [], shifts: [], error: reason instanceof Error ? reason.message : "Schichtkontext nicht verfügbar." });
       })
-      .finally(() => { if (active) setScheduleLoading(false); });
-    return () => { active = false; };
-  }, [regularDraft.startDate, regularDraft.endDate]);
+      .finally(() => { if (requestActive) setScheduleLoading(false); });
+    return () => { requestActive = false; };
+  }, [active, regularDraft.startDate, regularDraft.endDate, scheduleRefresh]);
 
   const filteredPlans = useMemo(() => plans.filter((plan) => plan.end_date.slice(0, 10) >= draft.startDate && plan.start_date.slice(0, 10) <= draft.endDate), [plans, draft.startDate, draft.endDate]);
   const savedPackages = new Map([
@@ -248,13 +284,13 @@ export default function OrganizationPlansPanel() {
   const planPeople = [...peopleById.values(), ...(variant?.people ?? [])];
   function packageReplacements(pkg: GroupDraft | FunctionDraft, sourceGroupId: string | null): PlanReplacementOption[] {
     const saved = savedPackages.get(pkg.id);
-    const template = !draft.baseSnapshot && catalog?.templates.find((item) => item.id === draft.sourceTemplateId);
+    const template = !draft.baseSnapshot && catalog?.templates.find((item) => item.id === ("originTemplate" in pkg ? pkg.originTemplate?.templateId : null) || item.id === draft.sourceTemplateId);
     const captured = variant?.before.replacements?.get(pkg.id);
     if (captured) return captured as PlanReplacementOption[];
     const rules = saved?.replacements ?? (saved || (variant && draft.baseSnapshot) ? [] : "sourceGroupId" in pkg
       ? parseReplacements(catalog?.groups.find((group) => group.id === sourceGroupId)?.replacement_rules) ?? []
       : (template ? (sourceGroupId ? template.structure.groups.find((group) => group.groupId === sourceGroupId)?.functions : template.structure.ungroupedFunctions)
-        ?.find((slot) => slot.id === pkg.id)?.replacements ?? [] : []));
+        ?.find((slot) => slot.id === ("originTemplate" in pkg ? pkg.originTemplate?.slotId : pkg.id))?.replacements ?? [] : []));
     return rules.map((rule) => ({ ...rule,
       available: "content" in rule ? Boolean(rule.content) : undefined,
       groupName: "groupName" in rule ? rule.groupName as string | null : catalog?.groups.find((group) => group.id === rule.groupId)?.name ?? null,
@@ -298,7 +334,7 @@ export default function OrganizationPlansPanel() {
     if (variant || saving) return;
     if (dirty && !window.confirm("Ungespeicherte Änderungen verwerfen?")) return;
     if (!id) {
-      setSelectedId(null); setVersion(null); setDraft(emptyDraft(today())); setDirty(false); setError(""); setVersionConflict(false); setExpandedGroups([]);
+      setSelectedId(null); setVersion(null); setDraft(catalog ? currentStandardDraft(catalog, regularDraft.startDate, regularDraft.endDate) : emptyDraft(regularDraft.startDate, regularDraft.endDate)); setDirty(false); setError(""); setVersionConflict(false); setExpandedGroups([]); setCopyTarget(null); setCopyFeedback("");
       return;
     }
     const plan = plans.find((item) => item.id === id);
@@ -306,6 +342,14 @@ export default function OrganizationPlansPanel() {
     setSelectedId(plan.id); setVersion(plan.version); setDraft(planToDraft(plan)); setDirty(false); setError(""); setVersionConflict(false);
     setExpandedGroups(plan.snapshot.groups.map((group) => group.id));
     void loadPlans(plan.start_date.slice(0, 10), plan.end_date.slice(0, 10)).catch(() => undefined);
+  }
+
+  function applyCurrentStandards() {
+    if (variant || saving || selectedId || !catalog) return;
+    if (dirty && !window.confirm("Ungespeicherte Änderungen durch die Standardorganisation für diesen Zeitraum ersetzen?")) return;
+    setDraft(currentStandardDraft(catalog, regularDraft.startDate, regularDraft.endDate));
+    setDirty(true);
+    setError("");
   }
 
   function updateDraft(update: (current: DraftPlan) => DraftPlan) {
@@ -328,6 +372,21 @@ export default function OrganizationPlansPanel() {
         ? { ...current.snapshot, groups: current.snapshot.groups.map((group) => group.id === groupId ? { ...group, functions: group.functions.map((fn) => fn.id === functionId ? update(fn) : fn) } : group) }
         : { ...current.snapshot, ungroupedFunctions: current.snapshot.ungroupedFunctions.map((fn) => fn.id === functionId ? update(fn) : fn) },
     }));
+  }
+
+  function navigateToFinding(groupId: string | undefined, packageId?: string) {
+    if (groupId) setExpandedGroups((current) => current.includes(groupId) ? current : [...current, groupId]);
+    requestAnimationFrame(() => {
+      const tasks = packageId ? document.getElementById(`organization-plan-tasks-${packageId}`) as HTMLDetailsElement | null : null;
+      if (tasks && !tasks.open) {
+        tasks.open = true;
+        tasks.dispatchEvent(new Event("toggle"));
+      }
+      const target = tasks ?? (packageId ? document.getElementById(`organization-plan-function-${packageId}`) : null) ??
+        (groupId ? document.getElementById(`organization-plan-group-${groupId}`) : null);
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    });
   }
 
   function addGroup() {
@@ -410,14 +469,18 @@ export default function OrganizationPlansPanel() {
   }
 
   async function copyPlan() {
-    if (variant || saving || !selectedId) return;
+    if (variant || saving || !selectedId || !copyTarget) return;
+    if (dirty && !window.confirm("Die Kopie basiert auf dem gespeicherten Stand. Der aktuelle ungespeicherte Entwurf bleibt geöffnet und unverändert.")) return;
     setSaving(true); setError("");
     try {
-      const response = await fetch("/api/office/organization-plans", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ copyFromId: selectedId }) });
+      const response = await fetch("/api/office/organization-plans", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ copyFromId: selectedId, startDate: copyTarget.startDate, endDate: copyTarget.endDate }) });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error ?? "Kopie konnte nicht angelegt werden.");
       const plan = result.plan as PlanRecord;
-      setPlans((current) => [plan, ...current]); setSelectedId(plan.id); setVersion(plan.version); setDraft(planToDraft(plan)); setDirty(false);
+      setPlans((current) => [plan, ...current]);
+      if (dirty) setCopyFeedback("Kopie aus dem gespeicherten Stand erstellt. Der aktuelle Entwurf blieb unverändert.");
+      else { setSelectedId(plan.id); setVersion(plan.version); setDraft(planToDraft(plan)); setDirty(false); }
+      setCopyTarget(null);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Kopie konnte nicht angelegt werden."); }
     finally { setSaving(false); }
   }
@@ -444,7 +507,7 @@ export default function OrganizationPlansPanel() {
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error ?? "Plan konnte nicht gelöscht werden.");
       setPlans((current) => current.filter((plan) => plan.id !== selectedId));
-      setSelectedId(null); setVersion(null); setDraft(emptyDraft(today())); setDirty(false);
+      setSelectedId(null); setVersion(null); setDraft(catalog ? currentStandardDraft(catalog, regularDraft.startDate, regularDraft.endDate) : emptyDraft(regularDraft.startDate, regularDraft.endDate)); setDirty(false);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Plan konnte nicht gelöscht werden."); }
     finally { setSaving(false); }
   }
@@ -452,6 +515,33 @@ export default function OrganizationPlansPanel() {
   const timeZone = draft.basePeriod?.timeZone ?? catalog?.timeZone ?? PLANNING_TIME_ZONE;
   const period = { startDate: draft.startDate, endDate: draft.endDate, timeZone };
   const duration = Date.parse(draft.endDate) - Date.parse(draft.startDate);
+
+  function assignedTasksFor(personId: string) {
+    const functionPackage = (fn: FunctionDraft, groupId?: string, groupName = fn.title) => ({
+      id: fn.id, groupId, groupName, content: fn.content, tasks: fn.tasks,
+      assignees: fn.assignedPersonId ? [fn.assignedPersonId] : [],
+    });
+    const packages = draft.snapshot.groups.flatMap((group) => {
+      const groupAssignees = group.packagePersonId === undefined ? group.personIds : group.packagePersonId ? [group.packagePersonId] : [];
+      return [
+        { id: group.id, groupId: group.id, groupName: group.name, content: group.content, tasks: group.tasks, assignees: groupAssignees },
+        ...group.functions.map((fn) => functionPackage(fn, group.id, group.name)),
+      ];
+    });
+    return [...packages, ...draft.snapshot.ungroupedFunctions.map((fn) => functionPackage(fn))].flatMap((pkg) => {
+      const explicit = pkg.tasks ?? [];
+      const present = new Set(explicit.filter((task) => task.fromPackage).map((task) => `${task.ref.kind}:${task.ref.id}`));
+      const tasks: Pick<OrganizationPlanTaskInput, "ref" | "context" | "assignedPersonId" | "replacementId">[] = [
+        ...explicit,
+        ...pkg.content.filter((ref) => !present.has(`${ref.kind}:${ref.id}`))
+          .map((ref) => ({ ref, context: "", assignedPersonId: null })),
+      ];
+      return tasks.filter((task) => (task.assignedPersonId ? [task.assignedPersonId] : task.replacementId ? [] : pkg.assignees).includes(personId))
+        .map((task) => ({ groupId: pkg.groupId, packageId: pkg.id, groupName: pkg.groupName,
+          title: planLibrary.find((item) => item.kind === task.ref.kind && item.id === task.ref.id)?.title ?? task.ref.id,
+          context: task.context }));
+    });
+  }
 
   function editorImpact(work: ImpactState["work"]): ImpactState {
     return {
@@ -501,14 +591,24 @@ export default function OrganizationPlansPanel() {
   return (
     <section className="organization-plans" aria-labelledby="organization-plans-heading">
       <header className="organization-plans-header">
-        <div><h2 id="organization-plans-heading">Organisationspläne</h2><p>Gespeicherte Momentaufnahmen für Team, Aufgaben und Abläufe.</p></div>
+        <div><h2 id="organization-plans-heading">Direkter Organisationsabgleich</h2><p>Wochentagsstandards mit dem aktuell abgerufenen Dienstplan vergleichen.</p></div>
         {!variant && <div className="organization-plan-actions">
-          <button type="button" onClick={() => switchPlan(null)}>Neuer Plan</button>
-          {selectedId && <button type="button" onClick={() => void copyPlan()} disabled={saving}>Kopie erstellen</button>}
+          {!selectedId && <button type="button" onClick={applyCurrentStandards} disabled={saving}>Standardorganisation anwenden</button>}
+          <button type="button" onClick={() => switchPlan(null)}>Direkten Abgleich öffnen</button>
+          {selectedId && <button type="button" onClick={() => { setCopyFeedback(""); setCopyTarget({ startDate: addDays(regularDraft.startDate, 7), endDate: addDays(regularDraft.endDate, 7) }); }} disabled={saving}>Wochenkopie</button>}
           {selectedId && catalog.canDelete && <button type="button" className="button-danger" onClick={() => void deletePlan()} disabled={saving}>Löschen</button>}
           <button type="button" onClick={startVariant} disabled={saving || !(duration >= 0 && duration <= 6 * 86_400_000)}>Planungsvariante ausprobieren</button>
         </div>}
       </header>
+
+      {!variant && selectedId && copyTarget && <section className="organization-plan-context" aria-label="Zielzeitraum der Kopie">
+        <strong>Zielzeitraum der Kopie</strong>
+        <label>Von <input type="date" value={copyTarget.startDate} onChange={(event) => setCopyTarget({ ...copyTarget, startDate: event.target.value })} /></label>
+        <label>Bis <input type="date" min={copyTarget.startDate} max={addDays(copyTarget.startDate, 6)} value={copyTarget.endDate} onChange={(event) => setCopyTarget({ ...copyTarget, endDate: event.target.value })} /></label>
+        <button type="button" onClick={() => void copyPlan()} disabled={saving || copyTarget.endDate < copyTarget.startDate || Date.parse(`${copyTarget.endDate}T00:00:00Z`) - Date.parse(`${copyTarget.startDate}T00:00:00Z`) > 6 * 86_400_000}>Kopie im Zielzeitraum erstellen</button>
+        <button type="button" className="button-subtle" onClick={() => setCopyTarget(null)} disabled={saving}>Abbrechen</button>
+      </section>}
+      {!variant && copyFeedback && <p role="status">{copyFeedback}</p>}
 
       <div className={variant ? undefined : "organization-plan-layout"}>
         {!variant && <aside className="organization-plan-list" aria-label="Gespeicherte Pläne">
@@ -537,9 +637,10 @@ export default function OrganizationPlansPanel() {
             <label>Bis<input type="date" value={draft.endDate} min={draft.startDate} max={addDays(draft.startDate, 6)} onChange={(event) => updateDraft((current) => ({ ...current, endDate: event.target.value }))} /></label>
           </div>
           <div className="organization-plan-context" role="status">
-            <strong>Schichtkontext</strong>
+            <strong>Aktueller externer Dienstplan</strong>
             {scheduleLoading ? <span>wird geladen …</span> : schedule?.status === "demo" ? <span>Beispieldaten, keine reale Besetzung</span> : schedule && (schedule.status === "complete" || schedule.status === "empty") ? <span>Nur Leseansicht · {schedule.shifts.length} Schichten verfügbar</span> : <span>{schedule?.error ?? "Keine bestätigten Schichtdaten"}</span>}
-            <small>Schichtdaten werden nicht als Organisationsplan-Zuteilung übernommen.</small>
+            <button type="button" onClick={() => setScheduleRefresh((count) => count + 1)} disabled={scheduleLoading}>Aktualisieren</button>
+            <small>Schichtdaten bleiben eine externe Vergleichsquelle und werden nicht als feste Zuteilung übernommen.</small>
           </div>
           {schedule && schedule.status !== "demo" && schedule.status !== "complete" && schedule.status !== "empty" && <p className="organization-plan-warning">{schedule.error ?? "Der Schichtabruf ist unvollständig oder nicht eingerichtet. Daraus wird keine Abwesenheit abgeleitet."}</p>}
 
@@ -567,9 +668,20 @@ export default function OrganizationPlansPanel() {
           </details>}
 
           {!variant && templateWarning && <p className="organization-plan-warning" role="alert">{templateWarning} Nicht verfügbare Inhalte können in den jeweiligen Inhaltslisten entfernt werden.<button type="button" className="button-subtle" onClick={() => setTemplateWarning("")}>Hinweis schließen</button></p>}
+          {!variant && <section className="organization-plan-assignment-index">
+            <h3>Aufgaben nach Person</h3>
+            {planPeople.map((person) => {
+              const tasks = assignedTasksFor(person.id);
+              return tasks.length > 0 && <details key={person.id}><summary>{person.name} ({tasks.length})</summary><ul>{tasks.map((task, index) => <li key={`${task.packageId}-${index}`}>
+                {task.title}{task.context && ` · ${task.context}`} · {task.groupName} <button type="button" onClick={() => navigateToFinding(task.groupId, task.packageId)}>Im Editor öffnen</button>
+              </li>)}</ul></details>;
+            })}
+            {![...draft.snapshot.groups.flatMap((group) => [group, ...group.functions]), ...draft.snapshot.ungroupedFunctions]
+              .some((pkg) => pkg.content.length > 0 || pkg.tasks?.length) && <p>Für den Zeitraum sind keine Aufgaben hinterlegt.</p>}
+          </section>}
           <div className="organization-plan-groups-heading"><h3>Gruppen und Funktionen</h3><div className="organization-plan-actions"><select aria-label="Bestehende Gruppe hinzufügen" value="" onChange={(event) => { if (event.target.value) addExistingGroup(event.target.value); }}><option value="">Bestehende Gruppe hinzufügen …</option>{catalog.groups.filter((group) => !group.archived_at).map((group) => <option value={group.id} key={group.id}>{group.name}</option>)}</select><button type="button" onClick={addGroup}>Leere Gruppe hinzufügen</button></div></div>
           {draft.snapshot.groups.map((group, groupIndex) => (
-            <fieldset className="organization-plan-group" key={group.id}>
+            <fieldset className="organization-plan-group" id={`organization-plan-group-${group.id}`} key={group.id} tabIndex={-1}>
               <legend><button type="button" aria-expanded={expandedGroups.includes(group.id)} onClick={() => setExpandedGroups((current) => current.includes(group.id) ? current.filter((id) => id !== group.id) : [...current, group.id])}>{expandedGroups.includes(group.id) ? "▾" : "▸"} {group.name || `Gruppe ${groupIndex + 1}`}</button></legend>
               {expandedGroups.includes(group.id) && <>
                 <div className="organization-plan-fields">
@@ -588,7 +700,7 @@ export default function OrganizationPlansPanel() {
                 </select></label>
                 <label className="organization-plan-note">Gruppennotiz<textarea maxLength={1000} value={group.note} onChange={(event) => updateGroup(group.id, (current) => ({ ...current, note: event.target.value }))} /></label>
                 <ContentPicker items={planLibrary} selected={group.content} onChange={(content) => updateGroup(group.id, (current) => ({ ...current, content }))} label="Gemeinsame Inhalte" />
-                <OrganizationPlanTasks content={group.content} entries={group.tasks} inheritedIds={group.packagePersonId === undefined ? group.personIds : group.packagePersonId ? [group.packagePersonId] : []} people={planPeople} profiles={planProfiles} library={planLibrary}
+                <OrganizationPlanTasks id={group.id} content={group.content} entries={group.tasks} inheritedIds={group.packagePersonId === undefined ? group.personIds : group.packagePersonId ? [group.packagePersonId] : []} people={planPeople} profiles={planProfiles} library={planLibrary}
                   replacements={packageReplacements(group, group.sourceGroupId)} onChange={(tasks) => updateGroup(group.id, (current) => ({ ...current, tasks }))} />
                 <div className="organization-plan-functions-heading"><strong>Funktionen</strong><button type="button" onClick={() => updateGroup(group.id, (current) => ({ ...current, functions: [...current.functions, emptyFunction(current.functions.length)] }))}>Funktion hinzufügen</button></div>
                 {group.functions.map((fn) => <FunctionEditor key={fn.id} fn={fn} people={planPeople} items={planLibrary} profiles={planProfiles} replacements={packageReplacements(fn, group.sourceGroupId)} onChange={(next) => updateFunction(group.id, fn.id, () => next)} onRemove={() => updateGroup(group.id, (current) => ({ ...current, functions: current.functions.filter((item) => item.id !== fn.id) }))} />)}
@@ -601,8 +713,9 @@ export default function OrganizationPlansPanel() {
             {draft.snapshot.ungroupedFunctions.map((fn) => <FunctionEditor key={fn.id} fn={fn} people={planPeople} items={planLibrary} profiles={planProfiles} replacements={packageReplacements(fn, null)} onChange={(next) => updateFunction(null, fn.id, () => next)} onRemove={() => updateDraft((current) => ({ ...current, snapshot: { ...current.snapshot, ungroupedFunctions: current.snapshot.ungroupedFunctions.filter((item) => item.id !== fn.id) } }))} />)}
           </section>
 
-          <OrganizationPlanImpact key={variant ? `variant-${variantReset}` : "regular"} title={variant ? "Organisatorische Auswirkungen der Planungsvariante" : undefined} input={() => {
+          <OrganizationPlanImpact key={variant ? `variant-${variantReset}` : "regular"} title={variant ? "Organisatorische Auswirkungen der Planungsvariante" : undefined} onNavigate={navigateToFinding} input={() => {
             if (variant) return { ...period, before: variant.before, after: editorImpact(variantWork(variant.before.work, variant.intervals)) };
+            if (!selectedId) return { ...period, after: editorImpact(scheduleLoading ? undefined : variantWorkFromSchedule(schedule, period)) };
             const base = draft.baseSnapshot;
             const before = base && frozenImpact(base);
             const after = editorImpact(draft.workloadBaselineAction === "clear" ? undefined : before?.work);
@@ -623,13 +736,13 @@ export default function OrganizationPlansPanel() {
 }
 
 function FunctionEditor({ fn, people, items, profiles, replacements, onChange, onRemove }: { fn: FunctionDraft; people: Person[]; items: LibraryItem[]; profiles: OrganizationPlanTaskProfile[] | undefined; replacements: PlanReplacementOption[]; onChange: (fn: FunctionDraft) => void; onRemove: () => void }) {
-  return <div className="organization-plan-function">
+  return <div className="organization-plan-function" id={`organization-plan-function-${fn.id}`} tabIndex={-1}>
     <label>Funktion<input maxLength={100} value={fn.title} onChange={(event) => onChange({ ...fn, title: event.target.value })} /></label>
     <label>Manuelle Zuteilung<select value={fn.assignedPersonId ?? ""} onChange={(event) => onChange({ ...fn, assignedPersonId: event.target.value || null })}><option value="">Unbesetzt</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
     <label>Vorgeschlagene Person<select value={fn.suggestedPersonId ?? ""} onChange={(event) => onChange({ ...fn, suggestedPersonId: event.target.value || null })}><option value="">Keine Vorgabe</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
     <label>Funktionsnotiz<input maxLength={1000} value={fn.note} onChange={(event) => onChange({ ...fn, note: event.target.value })} /></label>
     <ContentPicker items={items} selected={fn.content} onChange={(content) => onChange({ ...fn, content })} label="Inhalte" />
-    <OrganizationPlanTasks content={fn.content} entries={fn.tasks} inheritedIds={fn.assignedPersonId ? [fn.assignedPersonId] : []} people={people}
+    <OrganizationPlanTasks id={fn.id} content={fn.content} entries={fn.tasks} inheritedIds={fn.assignedPersonId ? [fn.assignedPersonId] : []} people={people}
       profiles={profiles} library={items} replacements={replacements} onChange={(tasks) => onChange({ ...fn, tasks })} />
     <button type="button" className="button-subtle" onClick={onRemove}>Entfernen</button>
   </div>;

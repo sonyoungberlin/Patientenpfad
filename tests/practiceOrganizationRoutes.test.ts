@@ -458,7 +458,8 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
       kind: "template",
       title: "Standard-Montag",
       structure: {
-        version: 1,
+        version: 3,
+        standardWeekdays: [1, 3, 5],
         groups: [{
           groupId: "group-1",
           sortOrder: 0,
@@ -537,12 +538,13 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
       description: null,
       sort_order: 0,
       structure: {
-        version: 1,
+        version: 3,
+        standardWeekdays: [1, 3, 5],
         groups: [{
           groupId: "group-1",
           sortOrder: 0,
           sharedBlockIds: ["block-1"],
-          functions: [{ id: "slot-original", title: "Labor", blockIds: ["block-1"], suggestedPersonId: null, sortOrder: 0 }],
+          functions: [{ id: "slot-original", title: "Labor", blockIds: ["block-1"], suggestedPersonId: null, assignedPersonId: "person-1", sortOrder: 0 }],
         }],
         ungroupedFunctions: [],
       },
@@ -558,6 +560,7 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     }));
     const createdStructure = db.practiceOrganizationTemplate.create.mock.calls[0][0].data.structure;
     expect(createdStructure.groups[0].functions[0].id).not.toBe("slot-original");
+    expect(createdStructure).toMatchObject({ version: 3, standardWeekdays: [1, 3, 5], groups: [{ functions: [{ assignedPersonId: "person-1" }] }] });
     expect(payload.ok).toBe(true);
   });
 });

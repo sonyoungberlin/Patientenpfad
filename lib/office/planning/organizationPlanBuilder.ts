@@ -74,11 +74,14 @@ export async function buildOrganizationPlanSnapshot(input: {
       .flatMap((fn) => [fn.assignedPersonId, fn.suggestedPersonId].filter((id): id is string => Boolean(id))),
     packages.flatMap((pkg) => (pkg.tasks ?? []).flatMap((task) => task.assignedPersonId ? [task.assignedPersonId] : [])),
   ))];
+  const templateIds = [...new Set([input.sourceTemplateId, ...[
+    ...groupsInput.flatMap((group) => group.functions), ...input.draft.ungroupedFunctions,
+  ].flatMap((fn) => fn.originTemplate?.templateId ?? [])].filter((id): id is string => Boolean(id)))];
   const refs = [...groupsInput.flatMap((group) => group.content),
     ...groupsInput.flatMap((group) => group.functions.flatMap((fn) => fn.content)),
     ...input.draft.ungroupedFunctions.flatMap((fn) => fn.content),
     ...packages.flatMap((pkg) => (pkg.tasks ?? []).map((task) => task.ref))];
-  const [groups, areas, people, template] = await Promise.all([
+  const [groups, areas, people, templates] = await Promise.all([
     groupIds.length ? prisma.practiceOrganizationGroup.findMany({
       where: { practice_id: input.practiceId, id: { in: groupIds } }, select: { id: true, archived_at: true, replacement_rules: true },
     }) : [],
@@ -89,17 +92,27 @@ export async function buildOrganizationPlanSnapshot(input: {
       where: { practice_id: input.practiceId, id: { in: personIds } },
       select: { id: true, name: true, initials: true, color: true, task_profile: true },
     }) : [],
-    !previous && input.sourceTemplateId ? prisma.practiceOrganizationTemplate.findFirst({
-      where: { id: input.sourceTemplateId, practice_id: input.practiceId, archived_at: null }, select: { structure: true },
-    }) : null,
+    !previous && templateIds.length > 0
+      ? templateIds.length > 1 || templateIds[0] !== input.sourceTemplateId
+        ? prisma.practiceOrganizationTemplate.findMany({
+          where: { id: { in: templateIds }, practice_id: input.practiceId, archived_at: null }, select: { id: true, structure: true },
+        })
+        : prisma.practiceOrganizationTemplate.findFirst({
+          where: { id: input.sourceTemplateId, practice_id: input.practiceId, archived_at: null }, select: { id: true, structure: true },
+        }).then((template) => template ? [template] : [])
+      : [],
   ]);
   const planRefKeys = organizationPlanRuleReferenceKeys(input.draft);
   const organizationRules = previous ? undefined : await readOrganizationPlanRuleSnapshots(input.practiceId, planRefKeys);
-  const templateStructure = validateTemplateStructure(template?.structure);
-  const slotRules = new Map<string, { rules: OrganizationReplacement[] | undefined; groupId: string | null }>([
-    ...(templateStructure?.groups.flatMap((placement) => placement.functions.map((slot) => [slot.id, { rules: slot.replacements, groupId: placement.groupId }] as const)) ?? []),
-    ...(templateStructure?.ungroupedFunctions.map((slot) => [slot.id, { rules: slot.replacements, groupId: null }] as const) ?? []),
-  ]);
+  const slotRules = new Map<string, { rules: OrganizationReplacement[] | undefined; groupId: string | null }>();
+  for (const template of templates) {
+    const structure = validateTemplateStructure(template.structure);
+    const prefix = `${template.id}:`;
+    for (const placement of structure?.groups ?? []) {
+      for (const slot of placement.functions) slotRules.set(`${prefix}${slot.id}`, { rules: slot.replacements, groupId: placement.groupId });
+    }
+    for (const slot of structure?.ungroupedFunctions ?? []) slotRules.set(`${prefix}${slot.id}`, { rules: slot.replacements, groupId: null });
+  }
   const rulesByGroup = new Map(groups.map((group) => [group.id, parseReplacements(group.replacement_rules) ?? []]));
   const candidates = new Map<string, OrganizationReplacement[]>();
   function prepare(id: string, rules: OrganizationReplacement[] | undefined) {
@@ -107,7 +120,7 @@ export async function buildOrganizationPlanSnapshot(input: {
     candidates.set(id, rules);
   }
   function prepareSlot(fn: OrganizationPlanDraftFunctionInput, sourceGroupId: string | null) {
-    const source = slotRules.get(fn.id);
+    const source = slotRules.get(`${fn.originTemplate?.templateId ?? input.sourceTemplateId ?? ""}:${fn.originTemplate?.slotId ?? fn.id}`);
     if (source?.groupId === sourceGroupId) prepare(fn.id, source.rules);
   }
   for (const group of groupsInput) {
@@ -170,6 +183,7 @@ export async function buildOrganizationPlanSnapshot(input: {
     if (!content || tasks === null) return null;
     return {
       id: fn.id,
+      ...(fn.originTemplate ? { originTemplate: fn.originTemplate } : {}),
       title: fn.title,
       sortOrder: fn.sortOrder,
       assignedPerson: fn.assignedPersonId ? peopleById.get(fn.assignedPersonId) ?? null : null,

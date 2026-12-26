@@ -21,7 +21,7 @@ describe("Office-Planung Vorschau", () => {
 
     expect(html).toContain("07:00–13:00");
     expect(html).toContain("Schichtübersicht");
-    expect(html).toContain("Organisationspläne");
+    expect(html).toContain("Direkter Organisationsabgleich");
     expect(html).toContain("type=\"date\"");
   });
 
@@ -30,6 +30,7 @@ describe("Office-Planung Vorschau", () => {
 
     expect(html).toContain("Personal- und Organisationsplanung");
     expect((html.match(/class=\"planning-person-heading\"/g) ?? [])).toHaveLength(8);
-    expect(html).not.toContain("Organisationspläne");
+    expect(html).not.toContain("Direkter Organisationsabgleich");
   });
+
 });

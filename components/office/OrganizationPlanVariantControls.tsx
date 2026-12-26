@@ -2,7 +2,7 @@ import { useState } from "react";
 import { addDays, dateTimeInTimeZone } from "@/lib/office/planning/dates";
 import type { ImpactWorkInterval } from "@/lib/office/planning/impactAnalysis";
 import type { OrganizationPlanTaskProfile } from "@/lib/office/planning/organizationPlanSnapshot";
-import { variantLocalChoices } from "@/lib/office/planning/organizationPlanVariant";
+import { removePersonFromPeriod, variantLocalChoices } from "@/lib/office/planning/organizationPlanVariant";
 import { contentKey, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
 import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
 
@@ -19,10 +19,13 @@ type Props = {
 };
 
 export default function OrganizationPlanVariantControls({ title, origin, source, period, sourceIntervals, intervals, people, temporaryPeople, areas, library, profiles, onIntervals, onPeople, onReset, onEnd }: Props) {
+  const { startDate, endDate, timeZone } = period;
   const [edit, setEdit] = useState<{ index: number | null; personId: string; start: string; end: string; startAt: string; endAt: string } | null>(null);
   const [personName, setPersonName] = useState("");
   const [message, setMessage] = useState("");
-  const { startDate, endDate, timeZone } = period;
+  const [absencePersonId, setAbsencePersonId] = useState(people[0]?.id ?? "");
+  const [absenceStartDate, setAbsenceStartDate] = useState(startDate);
+  const [absenceEndDate, setAbsenceEndDate] = useState(endDate);
   const formatter = new Intl.DateTimeFormat("de-DE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", timeZoneName: "shortOffset" });
   const offsetFormatter = new Intl.DateTimeFormat("de-DE", { timeZone, hour: "2-digit", minute: "2-digit", timeZoneName: "shortOffset" });
   const personLabel = (id: string) => people.find((person) => person.id === id)?.name ?? "Nicht auflösbare Planperson";
@@ -82,6 +85,16 @@ export default function OrganizationPlanVariantControls({ title, origin, source,
       <button type="button" aria-label={`Intervall entfernen: ${text(interval)}`} onClick={() => { setEdit(null); setMessage(""); onIntervals(intervals.filter((_, position) => position !== index)); }}>Entfernen</button>
     </li>)}</ul>
     <button type="button" disabled={!people.length} onClick={() => { setMessage(""); setEdit({ index: null, personId: people[0]?.id ?? "", start: `${startDate}T08:00`, end: `${startDate}T12:00`, startAt: "", endAt: "" }); }}>Arbeitsintervall hinzufügen</button>
+    <fieldset className="organization-plan-group">
+      <legend>Abwesenheit als Planungsannahme</legend>
+      <label>Person <select value={absencePersonId} onChange={(event) => setAbsencePersonId(event.target.value)}>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
+      <div className="organization-plan-fields">
+        <label>Von <input type="date" min={startDate} max={endDate} value={absenceStartDate} onChange={(event) => setAbsenceStartDate(event.target.value)} /></label>
+        <label>Bis <input type="date" min={startDate} max={endDate} value={absenceEndDate} onChange={(event) => setAbsenceEndDate(event.target.value)} /></label>
+      </div>
+      <button type="button" disabled={!absencePersonId || absenceStartDate < startDate || absenceEndDate > endDate || absenceEndDate < absenceStartDate}
+        onClick={() => onIntervals(removePersonFromPeriod(intervals, absencePersonId, absenceStartDate, absenceEndDate, timeZone))}>Person im Zeitraum nicht einplanen</button>
+    </fieldset>
     {edit && <fieldset className="organization-plan-group"><legend>Arbeitsintervall der Variante</legend>
       <label>Person <select value={edit.personId} onChange={(event) => setEdit({ ...edit, personId: event.target.value })}>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
       <div className="organization-plan-fields">{(["start", "end"] as const).map((edge) => {

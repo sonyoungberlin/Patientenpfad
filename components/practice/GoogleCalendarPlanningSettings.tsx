@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 
 type Person = {
   id: string;
   name: string;
   initials: string;
   color: string;
-  position: number;
 };
 
 type Calendar = {
@@ -47,7 +46,6 @@ export default function GoogleCalendarPlanningSettings({
   errorCode?: string;
 }) {
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [newPersonName, setNewPersonName] = useState("");
   const [message, setMessage] = useState(
     connected ? "Google Kalender wurde verbunden." : errorCode ? OAUTH_ERRORS[errorCode] ?? "Google-Autorisierung fehlgeschlagen." : "",
   );
@@ -88,60 +86,6 @@ export default function GoogleCalendarPlanningSettings({
     setSettings(payload as unknown as Settings);
   }
 
-  async function addPerson(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true);
-    setMessage("");
-    try {
-      await readResponse(await fetch("/api/practice/google-calendar/people", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name: newPersonName }),
-      }));
-      setNewPersonName("");
-      await reloadSettings();
-      setMessage("Planperson angelegt.");
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Planperson konnte nicht angelegt werden.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function savePerson(person: Person) {
-    setBusy(true);
-    setMessage("");
-    try {
-      await readResponse(await fetch(`/api/practice/google-calendar/people/${encodeURIComponent(person.id)}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name: person.name, color: person.color, position: person.position }),
-      }));
-      await reloadSettings();
-      setMessage("Planperson gespeichert.");
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Planperson konnte nicht gespeichert werden.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function deletePerson(person: Person) {
-    setBusy(true);
-    setMessage("");
-    try {
-      await readResponse(await fetch(`/api/practice/google-calendar/people/${encodeURIComponent(person.id)}`, {
-        method: "DELETE",
-      }));
-      await reloadSettings();
-      setMessage("Planperson gelöscht.");
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Planperson konnte nicht gelöscht werden.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function saveCalendars() {
     if (!settings) return;
     setBusy(true);
@@ -166,13 +110,13 @@ export default function GoogleCalendarPlanningSettings({
   }
 
   async function disconnect() {
-    if (!window.confirm("Google-Kalenderverbindung für diese Praxis trennen?")) return;
+    if (!window.confirm("Dienstplananbindung für diese Praxis trennen?")) return;
     setBusy(true);
     setMessage("");
     try {
       await readResponse(await fetch("/api/practice/google-calendar/connection", { method: "DELETE" }));
       await reloadSettings();
-      setMessage("Google-Kalenderverbindung getrennt.");
+      setMessage("Dienstplananbindung getrennt.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Verbindung konnte nicht getrennt werden.");
     } finally {
@@ -188,7 +132,7 @@ export default function GoogleCalendarPlanningSettings({
       ) : (
         <>
           <section aria-labelledby="google-calendar-connection-heading">
-            <h2 id="google-calendar-connection-heading">Google-Verbindung</h2>
+            <h2 id="google-calendar-connection-heading">Dienstplananbindung</h2>
             <p>
               Status: {settings.connection?.status === "CONNECTED"
                 ? "Verbunden"
@@ -202,7 +146,7 @@ export default function GoogleCalendarPlanningSettings({
                 {settings.connection ? "Google erneut autorisieren" : "Google Kalender verbinden"}
               </a>
             ) : (
-              <p>Die erforderlichen Vercel-Umgebungsvariablen sind noch nicht eingerichtet.</p>
+              <p>Eine externe Anbindung ist derzeit nicht verfügbar. Die Planung kann weiterhin manuell im Office geführt werden. Zur Einrichtung wenden Sie sich an eine Person mit Zugriff auf die Organisationsgrundlagen.</p>
             )}
             {settings.connection && (
               <button type="button" onClick={disconnect} disabled={busy}>
@@ -212,67 +156,14 @@ export default function GoogleCalendarPlanningSettings({
           </section>
 
           <section aria-labelledby="planning-people-heading">
-            <h2 id="planning-people-heading">Planpersonen</h2>
-            <form onSubmit={addPerson}>
-              <label htmlFor="google-planning-person-name">Name</label>
-              <input
-                id="google-planning-person-name"
-                value={newPersonName}
-                maxLength={80}
-                onChange={(event) => setNewPersonName(event.target.value)}
-                required
-              />
-              <button type="submit" disabled={busy}>Person hinzufügen</button>
-            </form>
-            {settings.people.length > 0 && (
-              <div className="practice-google-calendar-people">
-                {settings.people.map((person) => (
-                  <div className="practice-google-calendar-person" key={person.id}>
-                    <label>
-                      <span>Name</span>
-                      <input
-                        value={person.name}
-                        maxLength={80}
-                        onChange={(event) => setSettings({
-                          ...settings,
-                          people: settings.people.map((item) => item.id === person.id ? { ...item, name: event.target.value } : item),
-                        })}
-                      />
-                    </label>
-                    <label>
-                      <span>Farbe</span>
-                      <input
-                        type="color"
-                        value={person.color}
-                        onChange={(event) => setSettings({
-                          ...settings,
-                          people: settings.people.map((item) => item.id === person.id ? { ...item, color: event.target.value } : item),
-                        })}
-                      />
-                    </label>
-                    <label>
-                      <span>Reihenfolge</span>
-                      <input
-                        type="number"
-                        min={0}
-                        value={person.position}
-                        onChange={(event) => setSettings({
-                          ...settings,
-                          people: settings.people.map((item) => item.id === person.id ? { ...item, position: Number(event.target.value) } : item),
-                        })}
-                      />
-                    </label>
-                    <button type="button" onClick={() => savePerson(person)} disabled={busy}>Speichern</button>
-                    <button type="button" onClick={() => deletePerson(person)} disabled={busy}>Löschen</button>
-                  </div>
-                ))}
-              </div>
-            )}
+            <h2 id="planning-people-heading">Personenzuordnung</h2>
+            <p>Planpersonen, Bereiche und Aufgabenprofile werden zentral in den <a href="/practice/organization">Organisationsgrundlagen</a> verwaltet.</p>
+            {settings.people.length === 0 && <p>Es sind noch keine Planpersonen angelegt. Die Übersicht kann manuell genutzt werden.</p>}
           </section>
 
           {settings.connection?.status === "CONNECTED" && (
             <section aria-labelledby="google-calendar-mapping-heading">
-              <h2 id="google-calendar-mapping-heading">Kalender und Zuordnung</h2>
+              <h2 id="google-calendar-mapping-heading">Google-Kalender und Personenzuordnung</h2>
               {settings.calendars.length === 0 ? (
                 <p>Für dieses Google-Konto wurden keine Kalender gefunden.</p>
               ) : (

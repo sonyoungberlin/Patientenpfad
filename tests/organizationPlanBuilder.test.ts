@@ -11,8 +11,10 @@ jest.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 jest.mock("@/lib/practiceOrganization/library", () => ({ readOrganizationLibrary: mockReadLibrary }));
 
 import { buildOrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanBuilder";
+import { materializeStandardOrganization } from "@/lib/office/planning/organizationPlanTemplateApplication";
 import { isOrganizationPlanSnapshot, parseOrganizationPlanDraft, planTaskSuitability, type OrganizationPlanDraft } from "@/lib/office/planning/organizationPlanSnapshot";
 import { emptyTaskProfile } from "@/lib/practiceOrganization/taskProfile";
+import { validateTemplateStructure } from "@/lib/practiceOrganization/validation";
 import { prisma } from "@/lib/prisma";
 
 const db = prisma as unknown as typeof mockPrisma;
@@ -44,6 +46,37 @@ beforeEach(() => {
 });
 
 describe("Organisationsplan-Snapshotbuilder", () => {
+  it("materialisiert nur ausdrücklich gesetzte Standardtage mit eindeutigen Instanzen und erhaltener Slot-Herkunft", () => {
+    let id = 0;
+    const group = { id: "group-1", name: "Früh", startMinuteOfDay: 480, endMinuteOfDay: 720,
+      content: [ref], areaIds: ["area-1"], personIds: ["person-1"] };
+    const template = {
+      id: "template-1", title: "Frühteam", description: null,
+      structure: { version: 3 as const, standardWeekdays: [1, 3, 5], groups: [{ groupId: group.id, sortOrder: 0,
+        sharedBlockIds: [], additionalContent: [action], omittedContent: [ref], functions: [{ id: "slot-1", title: "Anmeldung",
+          blockIds: [ref.id], suggestedPersonId: "person-1", assignedPersonId: "person-2", sortOrder: 0 }] }],
+        ungroupedFunctions: [{ id: "slot-2", title: "Telefon", blockIds: [], suggestedPersonId: null, sortOrder: 0 }] },
+    };
+    const secondTemplate = { ...template, id: "template-2", title: "Zusatz", structure: { ...template.structure,
+      standardWeekdays: [1], groups: template.structure.groups, ungroupedFunctions: [] } };
+    const materialized = materializeStandardOrganization({ startDate: "2026-01-05", endDate: "2026-01-11",
+      templates: [template, secondTemplate, template], groups: [group], areas: [{ id: "area-1" }],
+      people: [{ id: "person-1" }], createId: () => `instance-${++id}` });
+    expect(materialized?.groups.map(({ date, name }) => [date, name])).toEqual([
+      ["2026-01-05", "Früh"], ["2026-01-05", "Frühteam · Weitere Funktionen"], ["2026-01-05", "Früh"],
+      ["2026-01-07", "Früh"], ["2026-01-07", "Frühteam · Weitere Funktionen"],
+      ["2026-01-09", "Früh"], ["2026-01-09", "Frühteam · Weitere Funktionen"],
+    ]);
+    const functions = materialized?.groups.flatMap((entry) => entry.functions) ?? [];
+    expect(new Set(materialized?.groups.map((entry) => entry.id)).size).toBe(materialized?.groups.length);
+    expect(new Set(functions.map((entry) => entry.id)).size).toBe(functions.length);
+    expect(functions[0]).toMatchObject({ assignedPersonId: null, suggestedPersonId: "person-1", originTemplate: { templateId: "template-1", slotId: "slot-1" } });
+    expect(materialized?.groups[0].content).toEqual([action]);
+    expect(materializeStandardOrganization({ startDate: "2026-01-05", endDate: "2026-01-05",
+      templates: [{ ...template, structure: { ...template.structure, version: 2 as const, standardWeekdays: undefined } }],
+      groups: [group], areas: [], people: [], createId: () => "legacy" })?.groups).toEqual([]);
+  });
+
   it("löst Praxisreferenzen auf und hält Vorschläge von manueller Besetzung getrennt", async () => {
     const result = await buildOrganizationPlanSnapshot({ practiceId: "practice-1", startDate: "2026-12-28", endDate: "2026-12-28", draft, workloadBaseline: null });
     expect(result?.groups[0]).toMatchObject({ areaNames: ["Empfang"], people: [{ name: "Alex Team" }] });
@@ -141,7 +174,7 @@ describe("Organisationsplan-Snapshotbuilder", () => {
     const forFunction = { id: "slot-rule", action: null, task: null, groupId: "alternative", areaId: null };
     db.practiceOrganizationGroup.findMany.mockResolvedValueOnce([{ id: "source-group", archived_at: null, replacement_rules: [forPackage, forTask] }])
       .mockResolvedValueOnce([{ id: "alternative", name: "Ersatzteam" }]);
-    db.practiceOrganizationTemplate.findFirst.mockResolvedValue({ structure: { version: 2, groups: [{ groupId: "source-group", sortOrder: 0,
+    db.practiceOrganizationTemplate.findFirst.mockResolvedValue({ id: "template-1", structure: { version: 2, groups: [{ groupId: "source-group", sortOrder: 0,
       sharedBlockIds: [], functions: [{ id: "function-1", title: "Anmeldung", sortOrder: 0, blockIds: [], replacements: [forFunction] }] }], ungroupedFunctions: [] } });
     db.practicePlanningPerson.findMany.mockResolvedValue([alex, robin]);
     mockReadLibrary.mockResolvedValue([ref, action, secondAction].map((item) => ({ ...item, title: item.id, description: null, notices: [], availableForPlan: true })));
@@ -171,6 +204,32 @@ describe("Organisationsplan-Snapshotbuilder", () => {
     expect(adopted?.groups[0].replacements).toEqual(first?.groups[0].replacements);
     expect(mockReadLibrary).not.toHaveBeenCalled();
     expect(await build({ ...draft, groups: [{ ...group, tasks: [...group.tasks, { ...manual[1], replacesTaskId: "missing" }] }] }, { previous: first })).toBeNull();
+  });
+
+  it("löst bei wiederholten Funktionsinstanzen die Regeln über jede konkrete Vorlagenherkunft auf", async () => {
+    const replacement = (id: string) => ({ id, action: null, task: null, groupId: "alternative", areaId: null });
+    db.practiceOrganizationGroup.findMany.mockResolvedValueOnce([{ id: "source-group", archived_at: null, replacement_rules: [] }])
+      .mockResolvedValueOnce([{ id: "alternative", name: "Ersatzteam" }]);
+    db.practiceOrganizationTemplate.findMany.mockResolvedValue([
+      { id: "template-1", structure: { version: 3, standardWeekdays: [1], groups: [{ groupId: "source-group", sortOrder: 0,
+        sharedBlockIds: [], functions: [{ id: "slot-1", title: "Telefon", blockIds: [], sortOrder: 0, replacements: [replacement("rule-1")] }] }], ungroupedFunctions: [] } },
+      { id: "template-2", structure: { version: 3, standardWeekdays: [1], groups: [{ groupId: "source-group", sortOrder: 0,
+        sharedBlockIds: [], functions: [{ id: "slot-1", title: "Anmeldung", blockIds: [], sortOrder: 0, replacements: [replacement("rule-2")] }] }], ungroupedFunctions: [] } },
+    ]);
+    const repeated = { ...draft, groups: [{ ...draft.groups[0], sourceGroupId: "source-group", areaIds: [],
+      functions: [
+        { ...draft.groups[0].functions[0], id: "instance-1", originTemplate: { templateId: "template-1", slotId: "slot-1" } },
+        { ...draft.groups[0].functions[0], id: "instance-2", originTemplate: { templateId: "template-2", slotId: "slot-1" } },
+      ] }] };
+    const result = await build(repeated);
+    expect(db.practiceOrganizationTemplate.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: { in: ["template-1", "template-2"] } }) }));
+    const templates = await db.practiceOrganizationTemplate.findMany.mock.results[0].value;
+    expect(validateTemplateStructure(templates[0].structure)?.groups[0].functions[0].replacements).toEqual([replacement("rule-1")]);
+    expect(result?.groups[0].functions.map(({ id, originTemplate, replacements }) => ({ id, originTemplate, rules: replacements?.map((rule) => rule.id) }))).toEqual([
+      { id: "instance-1", originTemplate: { templateId: "template-1", slotId: "slot-1" }, rules: ["rule-1"] },
+      { id: "instance-2", originTemplate: { templateId: "template-2", slotId: "slot-1" }, rules: ["rule-2"] },
+    ]);
+    expect(isOrganizationPlanSnapshot(JSON.parse(JSON.stringify(result)))).toBe(true);
   });
 
   it("prüft eindeutige Aufgabeninstanzen und belässt ein historisches Profil unbekannt", async () => {

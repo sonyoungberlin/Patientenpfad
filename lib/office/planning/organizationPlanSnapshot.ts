@@ -46,6 +46,7 @@ export type OrganizationPlanTask = Omit<OrganizationPlanTaskInput, "ref" | "assi
 
 export type OrganizationPlanFunction = {
   id: string;
+  originTemplate?: { templateId: string; slotId: string };
   title: string;
   sortOrder: number;
   assignedPerson: OrganizationPlanPersonSnapshot | null;
@@ -115,6 +116,7 @@ export type OrganizationPlanDraftFunction = Omit<OrganizationPlanFunction, "cont
 export type OrganizationPlanDraftFunctionInput = Omit<OrganizationPlanDraftFunction, "assignedPerson" | "suggestedPerson"> & {
   assignedPersonId: string | null;
   suggestedPersonId: string | null;
+  originTemplate?: { templateId: string; slotId: string };
 };
 export type OrganizationPlanDraftGroup = Omit<OrganizationPlanGroupSnapshot, "areaNames" | "people" | "packagePerson" | "content" | "functions" | "tasks" | "replacements"> & {
   areaIds: string[];
@@ -207,7 +209,7 @@ function isFunctionSnapshot(value: unknown, ids: Set<string>): value is Organiza
   if (!isRecord(value) || !validId(value.id) || ids.has(value.id) || !validText(value.title, 100, false) ||
     !validOrder(value.sortOrder) || !(value.assignedPerson === null || isPersonSnapshot(value.assignedPerson)) ||
     !(value.suggestedPerson === null || isPersonSnapshot(value.suggestedPerson)) || !validText(value.note, 1000, true) ||
-    !validContentSnapshots(value.content)) return false;
+    !validContentSnapshots(value.content) || (value.originTemplate !== undefined && !isTemplateOrigin(value.originTemplate))) return false;
   ids.add(value.id);
   return validTasks(value.tasks, ids, true) && validReplacements(value.replacements);
 }
@@ -310,12 +312,17 @@ function parseFunctions(value: unknown[], ids: Set<string>): OrganizationPlanDra
   for (const raw of value) {
     if (!isRecord(raw) || !validId(raw.id) || ids.has(raw.id) || !validText(raw.title, 100, false) ||
       !validOrder(raw.sortOrder) || !validNullableId(raw.assignedPersonId) || !validNullableId(raw.suggestedPersonId) ||
-      !validText(raw.note, 1000, true) || !validContentRefs(raw.content)) return null;
+      !validText(raw.note, 1000, true) || !validContentRefs(raw.content) ||
+      (raw.originTemplate !== undefined && !isTemplateOrigin(raw.originTemplate))) return null;
     ids.add(raw.id);
     if (!validTasks(raw.tasks, ids, false)) return null;
     functions.push({ ...raw, title: raw.title.trim(), note: raw.note.trim() } as OrganizationPlanDraftFunctionInput);
   }
   return functions;
+}
+
+function isTemplateOrigin(value: unknown): value is { templateId: string; slotId: string } {
+  return isRecord(value) && validId(value.templateId) && validId(value.slotId);
 }
 
 function validTaskProfiles(value: unknown): boolean {

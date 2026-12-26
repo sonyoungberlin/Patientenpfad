@@ -8,10 +8,14 @@ import type { OrganizationRuleDefinition } from "@/lib/practiceOrganization/vali
 
 type RuleFixture = { id: string; is_active: boolean; definition: OrganizationRuleDefinition | null };
 let ruleOverride: RuleFixture[] | null = null;
+let profileOverride: Record<string, TaskProfile | null> = {};
 
 const settings = {
   ok: true,
-  people: [{ id: "person-1", name: "Alex", initials: "A", color: "#246b8e", position: 0, areaIds: [], groupIds: [] }],
+  people: [
+    { id: "person-1", name: "Alex", initials: "A", color: "#246b8e", position: 0, areaIds: [], groupIds: [] },
+    { id: "person-2", name: "Robin", initials: "R", color: "#246b8e", position: 1, areaIds: [], groupIds: [] },
+  ],
   areas: [
     { id: "area-1", name: "Labor", sort_order: 0, archived_at: null },
     { id: "area-archived", name: "Altbereich", sort_order: 1, archived_at: "2026-01-01" },
@@ -64,13 +68,13 @@ describe("Organisationsverwaltung im DOM", () => {
   beforeEach(async () => {
     actEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
     ruleOverride = null;
-    let taskProfile: TaskProfile | null = null;
+    profileOverride = {};
     fetchMock = jest.fn(async (path, options) => {
-      if (options.method === "PATCH" && path === "/api/practice/organization/task-profile/person-1") {
-        taskProfile = JSON.parse(options.body);
+      if (options.method === "PATCH" && path.startsWith("/api/practice/organization/task-profile/")) {
+        profileOverride[path.split("/").at(-1)!] = JSON.parse(options.body);
       }
       return { ok: true, json: async () => options.method ? { ok: true } : {
-        ...settings, rules: ruleOverride ?? settings.rules, people: settings.people.map((person) => ({ ...person, taskProfile })),
+        ...settings, rules: ruleOverride ?? settings.rules, people: settings.people.map((person) => ({ ...person, taskProfile: profileOverride[person.id] ?? null })),
       } };
     });
     globalThis.fetch = fetchMock;
@@ -85,6 +89,7 @@ describe("Organisationsverwaltung im DOM", () => {
     container.remove();
     globalThis.fetch = originalFetch;
     ruleOverride = null;
+    profileOverride = {};
     delete actEnvironment.IS_REACT_ACT_ENVIRONMENT;
   });
 
@@ -96,6 +101,64 @@ describe("Organisationsverwaltung im DOM", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/practice/organization/person/person-1", expect.objectContaining({
       method: "PATCH", body: expect.stringContaining('"areaIds":["area-1"]'),
     }));
+  });
+
+  it("vereinheitlicht nur Gruppen und Vorlagen und erhält persönliche Profileinträge", async () => {
+    profileOverride = {
+      "person-1": { version: 1, groupIds: [], templateIds: [], confirmed: [{ ref: { kind: "process", id: "process-1" }, sourceIds: ["old"] }], excluded: [{ kind: "block", id: "block-1" }], added: [{ kind: "block", id: "block-2" }] },
+      "person-2": { version: 1, groupIds: ["desk"], templateIds: [], confirmed: [], excluded: [], added: [] },
+    };
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await act(async () => root.render(<OrganizationSettingsClient />));
+    const confirm = jest.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      await act(async () => select(container.querySelector<HTMLSelectElement>('select[name="bulkProfilePeople"]')!, "person-1"));
+      const people = container.querySelector<HTMLSelectElement>('select[name="bulkProfilePeople"]')!;
+      await act(async () => {
+        people.options[0].selected = true;
+        people.options[1].selected = true;
+        people.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await act(async () => select(container.querySelector<HTMLSelectElement>('select[name="bulkProfileGroups"]')!, "labor"));
+      await act(async () => select(container.querySelector<HTMLSelectElement>('select[name="bulkProfileTemplates"]')!, "template-1"));
+      expect(container.textContent).toContain("Standardbasis weicht ab und wird ersetzt.");
+      const apply = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Gemeinsame Basis übernehmen")!;
+      await act(async () => apply.click());
+    } finally { confirm.mockRestore(); }
+    const writes = fetchMock.mock.calls.filter(([path, options]) => path.includes("task-profile") && options.method === "PATCH");
+    expect(writes).toHaveLength(2);
+    for (const [, options] of writes) expect(JSON.parse(options.body)).toMatchObject({ groupIds: ["labor"], templateIds: ["template-1"] });
+    expect(JSON.parse(writes[0][1].body)).toMatchObject({ confirmed: [{ ref: { kind: "process", id: "process-1" }, sourceIds: ["old"] }], excluded: [{ kind: "block", id: "block-1" }], added: [{ kind: "block", id: "block-2" }] });
+    expect(container.textContent).toContain("Standardbasis für 2 Personen gespeichert.");
+  });
+
+  it("meldet einen Netzwerkfehler pro Person und fährt mit den übrigen Profilen fort", async () => {
+    const originalImplementation = fetchMock.getMockImplementation()!;
+    let failAlex = true;
+    fetchMock.mockImplementation(async (path, options) => {
+      if (failAlex && path.endsWith("/task-profile/person-1")) throw new Error("network unavailable");
+      return originalImplementation(path, options);
+    });
+    const confirm = jest.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      const people = container.querySelector<HTMLSelectElement>('select[name="bulkProfilePeople"]')!;
+      await act(async () => {
+        people.options[0].selected = true;
+        people.options[1].selected = true;
+        people.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await act(async () => select(container.querySelector<HTMLSelectElement>('select[name="bulkProfileGroups"]')!, "labor"));
+      const apply = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Gemeinsame Basis übernehmen")!;
+      await act(async () => apply.click());
+      expect(profileOverride["person-2"]).toMatchObject({ groupIds: ["labor"] });
+      expect(container.textContent).toContain("Standardbasis für 1 von 2 Personen gespeichert. Nicht gespeichert: Alex.");
+      expect(container.textContent).toContain("Robin: Standardbasis bereits gleich.");
+      failAlex = false;
+      await act(async () => apply.click());
+    } finally { confirm.mockRestore(); }
+    expect(profileOverride["person-1"]).toMatchObject({ groupIds: ["labor"] });
+    expect(fetchMock.mock.calls.filter(([path]) => path.endsWith("/task-profile/person-2"))).toHaveLength(1);
   });
 
   it("sendet eine neue Mindestbesetzungsregel mit ihren Referenzen", async () => {
@@ -175,9 +238,13 @@ describe("Organisationsverwaltung im DOM", () => {
     const form = container.querySelector<HTMLFormElement>(".practice-organization-template-editor")!;
     const title = form.querySelector<HTMLInputElement>("input[name=title]")!;
     const draft = Array.from(form.querySelectorAll("label")).find((label) => label.textContent === "Funktionsplatz ")!.querySelector("input")!;
+    const monday = Array.from(form.querySelectorAll("label")).find((label) => label.textContent?.trim() === "Montag")!.querySelector<HTMLInputElement>("input")!;
+    const assigned = Array.from(form.querySelectorAll("label")).find((label) => label.textContent?.startsWith("Feste Wunschzuständigkeit"))!.querySelector<HTMLSelectElement>("select")!;
     await act(async () => {
       setInput(title, "Vormittag");
       setInput(draft, "Labor");
+      monday.click();
+      select(assigned, "person-1");
     });
     const add = Array.from(form.querySelectorAll("button")).find((button) => button.textContent === "Funktionsplatz hinzufügen")!;
     await act(async () => add.click());
@@ -187,6 +254,8 @@ describe("Organisationsverwaltung im DOM", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/practice/organization", expect.objectContaining({
       method: "POST", body: expect.stringContaining('"title":"Labor"'),
     }));
+    const body = JSON.parse(fetchMock.mock.calls.find(([path, options]) => path === "/api/practice/organization" && options.method === "POST")[1].body);
+    expect(body.structure).toMatchObject({ version: 3, standardWeekdays: [1], ungroupedFunctions: [{ assignedPersonId: "person-1", suggestedPersonId: null }] });
   });
 
   it("filtert verfügbare Quellen und sendet die geänderte Reihenfolge ohne entfernten Inhalt", async () => {

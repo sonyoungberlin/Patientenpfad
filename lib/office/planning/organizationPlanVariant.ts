@@ -1,7 +1,8 @@
-import { dateTimeInTimeZone, localDateTimeToInstant } from "./dates";
+import { addDays, dateTimeInTimeZone, localDateTimeToInstant } from "./dates";
 import type { ImpactWork, ImpactWorkInterval } from "./impactAnalysis";
 import type { PlanningDataResult } from "./types";
 import { subtractPlanningIntervals } from "./workloadComparison";
+import { validDateKey } from "./organizationPlanSnapshot";
 
 type Period = { startDate: string; endDate: string; timeZone: string };
 
@@ -18,6 +19,20 @@ export function variantWorkFromSchedule(schedule: PlanningDataResult | null, per
 
 export function variantWork(base: ImpactWork | undefined, intervals: readonly ImpactWorkInterval[]): ImpactWork {
   return { ...base, intervals, assumedNotPlanned: subtractPlanningIntervals(base?.intervals ?? [], intervals) };
+}
+
+export function removePersonFromPeriod(intervals: readonly ImpactWorkInterval[], personId: string, startDate: string, endDate: string, timeZone: string): ImpactWorkInterval[] {
+  if (!personId || !validDateKey(startDate) || !validDateKey(endDate) || endDate < startDate) return [...intervals];
+  try {
+    const absence = {
+      personId,
+      startAt: localDateTimeToInstant(startDate, "00:00", timeZone),
+      endAt: localDateTimeToInstant(addDays(endDate, 1), "00:00", timeZone),
+    };
+    return subtractPlanningIntervals(intervals, [absence]);
+  } catch {
+    return [...intervals];
+  }
 }
 
 export function variantLocalChoices(value: string, timeZone: string): string[] {

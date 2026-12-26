@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { contentKey, parseReplacements, type OrganizationContentRef, type OrganizationFunctionSlot, type OrganizationReplacement, type OrganizationRuleDefinition, type OrganizationRuleRef, type OrganizationTemplateGroup, type OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
 import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
-import type { TaskProfile } from "@/lib/practiceOrganization/taskProfile";
+import { emptyTaskProfile, type TaskProfile } from "@/lib/practiceOrganization/taskProfile";
 import OrganizationContentPicker, { OrganizationContentPreview } from "./OrganizationContentPicker";
 import TaskProfileEditor from "./TaskProfileEditor";
 import OrganizationReplacementEditor from "./OrganizationReplacementEditor";
@@ -36,7 +36,8 @@ type OrganizationRule = { id: string; is_active: boolean; definition: Organizati
 type RuleOption = { value: string; label: string; ref: OrganizationRuleRef; selectable: boolean };
 type Settings = { people: Person[]; areas: Area[]; groups: Group[]; blocks: Block[]; templates: Template[]; rules: OrganizationRule[]; library: OrganizationLibraryItem[] };
 
-const EMPTY_STRUCTURE: OrganizationTemplateStructure = { version: 1, groups: [], ungroupedFunctions: [] };
+const WEEKDAYS = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
+const EMPTY_STRUCTURE: OrganizationTemplateStructure = { version: 3, standardWeekdays: [], groups: [], ungroupedFunctions: [] };
 
 export default function OrganizationSettingsClient() {
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -48,6 +49,9 @@ export default function OrganizationSettingsClient() {
   const [groupContentEdits, setGroupContentEdits] = useState<Record<string, OrganizationContentRef[]>>({});
   const [newGroupReplacements, setNewGroupReplacements] = useState<OrganizationReplacement[]>([]);
   const [groupReplacementEdits, setGroupReplacementEdits] = useState<Record<string, OrganizationReplacement[]>>({});
+  const [bulkProfilePersonIds, setBulkProfilePersonIds] = useState<string[]>([]);
+  const [bulkProfileGroupIds, setBulkProfileGroupIds] = useState<string[]>([]);
+  const [bulkProfileTemplateIds, setBulkProfileTemplateIds] = useState<string[]>([]);
 
   async function loadSettings() {
     const response = await fetch("/api/practice/organization", { cache: "no-store" });
@@ -115,6 +119,48 @@ export default function OrganizationSettingsClient() {
     updateEntity(kind, item, { ...data, archived });
   }
 
+  const selectedProfiles = (settings?.people ?? [])
+    .filter((person) => bulkProfilePersonIds.includes(person.id))
+    .map((person) => {
+      const profile = person.taskProfile ?? emptyTaskProfile();
+      return {
+        person, profile,
+        groupsChanged: JSON.stringify([...profile.groupIds].sort()) !== JSON.stringify([...bulkProfileGroupIds].sort()),
+        templatesChanged: JSON.stringify([...profile.templateIds].sort()) !== JSON.stringify([...bulkProfileTemplateIds].sort()),
+      };
+    });
+
+  async function applySharedProfileBasis() {
+    if (busy || !selectedProfiles.length) return;
+    const changed = selectedProfiles.filter(({ groupsChanged, templatesChanged }) => groupsChanged || templatesChanged);
+    if (!changed.length) { setMessage("Die gewählte Standardbasis ist für alle ausgewählten Personen bereits übernommen."); return; }
+    const differences = changed.map(({ person }) => person.name).join(", ");
+    if (!window.confirm(`Für ${differences} weicht die Standardbasis ab. Nur Gruppen und Vorlagen werden ersetzt; persönliche Bestätigungen, Ausschlüsse und Ergänzungen bleiben erhalten. Fortfahren?`)) return;
+    setBusy(true);
+    setMessage("");
+    const succeeded: string[] = [];
+    const failed: string[] = [];
+    for (const { person, profile } of changed) {
+      try {
+        const response = await fetch(`/api/practice/organization/task-profile/${encodeURIComponent(person.id)}`, {
+          method: "PATCH", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...profile, groupIds: bulkProfileGroupIds, templateIds: bulkProfileTemplateIds }),
+        });
+        const payload: unknown = await response.json().catch(() => null);
+        if (response.ok && isRecord(payload) && payload.ok === true) succeeded.push(person.name);
+        else failed.push(person.name);
+      } catch {
+        failed.push(person.name);
+      }
+    }
+    let refreshWarning = "";
+    try { await loadSettings(); } catch { refreshWarning = " Die Anzeige konnte nicht aktualisiert werden. Bitte Seite neu laden, bevor Sie es erneut versuchen."; }
+    setMessage((failed.length
+      ? `Standardbasis für ${succeeded.length} von ${changed.length} Personen gespeichert. Nicht gespeichert: ${failed.join(", ")}.`
+      : `Standardbasis für ${succeeded.length === 1 ? "eine Person" : `${succeeded.length} Personen`} gespeichert. Persönliche Bestätigungen, Ausschlüsse und Ergänzungen blieben erhalten.`) + refreshWarning);
+    setBusy(false);
+  }
+
   if (!settings) {
     return <div className="practice-organization-settings">
       {message && <p role="alert">{message}</p>}
@@ -146,6 +192,25 @@ export default function OrganizationSettingsClient() {
           <label>Name <input name="name" maxLength={80} required disabled={busy} /></label>
           <button type="submit" disabled={busy}>Planperson hinzufügen</button>
         </form>
+        <details className="practice-organization-bulk-profile">
+          <summary>Gemeinsame Standardbasis für mehrere Personen</summary>
+          <p>Nur Gruppen und Vorlagen werden vereinheitlicht. Persönliche Bestätigungen, Ausschlüsse und Ergänzungen bleiben pro Person erhalten.</p>
+          <MultiSelect label="Personen auswählen" name="bulkProfilePeople" options={settings.people.map((person) => ({ id: person.id, label: person.name }))}
+            selected={bulkProfilePersonIds} disabled={busy} onChange={setBulkProfilePersonIds} />
+          <MultiSelect label="Gemeinsame Organisationsgruppen" name="bulkProfileGroups" options={settings.groups.map((group) => ({ id: group.id, label: `${group.name}${group.archived_at ? " (archiviert)" : ""}` }))}
+            selected={bulkProfileGroupIds} disabled={busy} onChange={setBulkProfileGroupIds} />
+          <MultiSelect label="Gemeinsame Organisationsvorlagen" name="bulkProfileTemplates" options={settings.templates.map((template) => ({ id: template.id, label: `${template.title}${template.archived_at ? " (archiviert)" : ""}` }))}
+            selected={bulkProfileTemplateIds} disabled={busy} onChange={setBulkProfileTemplateIds} />
+          {selectedProfiles.map(({ person, profile, groupsChanged, templatesChanged }) => {
+            const groupNames = (ids: string[]) => ids.map((id) => settings.groups.find((group) => group.id === id)?.name ?? "Archivierte Gruppe").join(", ") || "keine";
+            const templateNames = (ids: string[]) => ids.map((id) => settings.templates.find((template) => template.id === id)?.title ?? "Archivierte Vorlage").join(", ") || "keine";
+            return <p key={person.id}>{person.name}: {groupsChanged || templatesChanged ? "Standardbasis weicht ab und wird ersetzt." : "Standardbasis bereits gleich."}
+              {groupsChanged && ` Gruppen: ${groupNames(profile.groupIds)} → ${groupNames(bulkProfileGroupIds)}.`}
+              {templatesChanged && ` Vorlagen: ${templateNames(profile.templateIds)} → ${templateNames(bulkProfileTemplateIds)}.`}
+              {" Persönliche Aufgabenregeln bleiben bestehen."}</p>;
+          })}
+          <button type="button" onClick={() => void applySharedProfileBasis()} disabled={busy || !bulkProfilePersonIds.length}>Gemeinsame Basis übernehmen</button>
+        </details>
         <div className="practice-organization-list">
           {settings.people.map((person) => (
             <details key={person.id}>
@@ -524,13 +589,24 @@ function TemplateEditor({ template, groups, areas, library, blocks, people, busy
   const [newFunctionTitle, setNewFunctionTitle] = useState("");
   const [newFunctionBlockIds, setNewFunctionBlockIds] = useState<string[]>([]);
   const [newSuggestedPersonId, setNewSuggestedPersonId] = useState("");
+  const [newAssignedPersonId, setNewAssignedPersonId] = useState("");
   const availableGroups = groups.filter((group) => !group.archived_at);
   const blockOptions = blocks.map((block) => ({ id: block.id, label: `${block.title}${block.archived_at ? " (archiviert)" : ""}` }));
   const libraryByKey = new Map(library.map((item) => [contentKey(item), item]));
 
   function changeContent(groupId: string, update: Pick<OrganizationTemplateGroup, "additionalContent" | "omittedContent">) {
-    setStructure((current) => ({ ...current, version: 2, groups: current.groups.map((group) =>
+    setStructure((current) => ({ ...current, version: current.version < 2 ? 2 : current.version, groups: current.groups.map((group) =>
       group.groupId === groupId ? { ...group, ...update } : group),
+    }));
+  }
+
+  function changeWeekday(day: number, checked: boolean) {
+    setStructure((current) => ({
+      ...current,
+      version: 3,
+      standardWeekdays: checked
+        ? [...new Set([...(current.standardWeekdays ?? []), day])].sort((left, right) => left - right)
+        : (current.standardWeekdays ?? []).filter((value) => value !== day),
     }));
   }
 
@@ -552,23 +628,33 @@ function TemplateEditor({ template, groups, areas, library, blocks, people, busy
       title,
       blockIds: newFunctionBlockIds,
       suggestedPersonId: newSuggestedPersonId || null,
+      ...(newAssignedPersonId ? { assignedPersonId: newAssignedPersonId } : {}),
       sortOrder: targetGroupId
         ? (structure.groups.find((group) => group.groupId === targetGroupId)?.functions.length ?? 0)
         : structure.ungroupedFunctions.length,
     };
-    setStructure((current) => targetGroupId
-      ? { ...current, groups: current.groups.map((group) => group.groupId === targetGroupId ? { ...group, functions: [...group.functions, slot] } : group) }
-      : { ...current, ungroupedFunctions: [...current.ungroupedFunctions, slot] });
+    setStructure((current) => ({
+      ...current,
+      ...(newAssignedPersonId ? { version: 3 as const } : {}),
+      ...(targetGroupId
+        ? { groups: current.groups.map((group) => group.groupId === targetGroupId ? { ...group, functions: [...group.functions, slot] } : group) }
+        : { ungroupedFunctions: [...current.ungroupedFunctions, slot] }),
+    }));
     setNewFunctionTitle("");
     setNewFunctionBlockIds([]);
     setNewSuggestedPersonId("");
+    setNewAssignedPersonId("");
     setTargetGroupId("");
   }
 
   function changeSlot(groupId: string | null, slotId: string, update: Partial<OrganizationFunctionSlot>) {
-    setStructure((current) => groupId
-      ? { ...current, groups: current.groups.map((group) => group.groupId === groupId ? { ...group, functions: group.functions.map((slot) => slot.id === slotId ? { ...slot, ...update } : slot) } : group) }
-      : { ...current, ungroupedFunctions: current.ungroupedFunctions.map((slot) => slot.id === slotId ? { ...slot, ...update } : slot) });
+    setStructure((current) => ({
+      ...current,
+      ...(Object.hasOwn(update, "assignedPersonId") ? { version: 3 as const } : {}),
+      ...(groupId
+        ? { groups: current.groups.map((group) => group.groupId === groupId ? { ...group, functions: group.functions.map((slot) => slot.id === slotId ? { ...slot, ...update } : slot) } : group) }
+        : { ungroupedFunctions: current.ungroupedFunctions.map((slot) => slot.id === slotId ? { ...slot, ...update } : slot) }),
+    }));
   }
 
   function removeSlot(groupId: string | null, slotId: string) {
@@ -587,6 +673,12 @@ function TemplateEditor({ template, groups, areas, library, blocks, people, busy
       <label>Optionale Personenvorgabe
         <select value={slot.suggestedPersonId ?? ""} onChange={(event) => changeSlot(groupId, slot.id, { suggestedPersonId: event.target.value || null })} disabled={busy}>
           <option value="">Keine Vorgabe</option>
+          {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+        </select>
+      </label>
+      <label>Feste Wunschzuständigkeit
+        <select value={slot.assignedPersonId ?? ""} onChange={(event) => changeSlot(groupId, slot.id, { assignedPersonId: event.target.value || null })} disabled={busy}>
+          <option value="">Keine feste Person</option>
           {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
         </select>
       </label>
@@ -616,6 +708,13 @@ function TemplateEditor({ template, groups, areas, library, blocks, people, busy
     <label>Titel <input name="title" defaultValue={template?.title ?? ""} maxLength={100} required disabled={busy} /></label>
     <label>Beschreibung (optional) <textarea name="description" defaultValue={template?.description ?? ""} maxLength={2000} rows={2} disabled={busy} /></label>
     <label>Reihenfolge <input name="sortOrder" type="number" min={0} defaultValue={template?.sort_order ?? 0} disabled={busy} /></label>
+    <fieldset>
+      <legend>Als Standardorganisation an Wochentagen verwenden</legend>
+      <p className="text-muted">Ohne Auswahl wird diese Vorlage nicht automatisch angewendet.</p>
+      {WEEKDAYS.map((day, index) => <label key={day} className="practice-organization-check">
+        <input type="checkbox" checked={(structure.standardWeekdays ?? []).includes(index)} onChange={(event) => changeWeekday(index, event.target.checked)} disabled={busy} />{day}
+      </label>)}
+    </fieldset>
     <fieldset>
       <legend>Organisationsgruppen</legend>
       {availableGroups.length === 0 ? <p className="text-muted">Legen Sie zuerst eine aktive Gruppe an.</p> : availableGroups.map((group) => (
@@ -682,6 +781,12 @@ function TemplateEditor({ template, groups, areas, library, blocks, people, busy
         <label>Optionale Personenvorgabe
           <select value={newSuggestedPersonId} onChange={(event) => setNewSuggestedPersonId(event.target.value)} disabled={busy}>
             <option value="">Keine Vorgabe</option>
+            {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+          </select>
+        </label>
+        <label>Feste Wunschzuständigkeit
+          <select value={newAssignedPersonId} onChange={(event) => setNewAssignedPersonId(event.target.value)} disabled={busy}>
+            <option value="">Keine feste Person</option>
             {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
           </select>
         </label>

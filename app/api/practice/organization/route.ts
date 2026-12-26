@@ -269,7 +269,7 @@ async function hasTemplateReferences(practiceId: string, structure: NonNullable<
     ...group.functions.flatMap((slot) => slot.blockIds),
   ]).concat(structure.ungroupedFunctions.flatMap((slot) => slot.blockIds)))];
   const personIds = [...new Set([...structure.groups.flatMap((group) => group.functions), ...structure.ungroupedFunctions]
-    .flatMap((slot) => slot.suggestedPersonId ? [slot.suggestedPersonId] : []))];
+    .flatMap((slot) => [slot.suggestedPersonId, slot.assignedPersonId].filter((id): id is string => Boolean(id))))];
   const [groups, blocks, people] = await Promise.all([
     groupIds.length ? prisma.practiceOrganizationGroup.findMany({ where: { practice_id: practiceId, id: { in: groupIds } }, select: { id: true } }) : [],
     blockIds.length ? prisma.practiceOrganizationBlock.findMany({ where: { practice_id: practiceId, id: { in: blockIds } }, select: { id: true } }) : [],
