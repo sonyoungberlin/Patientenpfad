@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requirePracticeOrganizationOwner } from "@/lib/practiceOrganization/access";
+import { parseTaskProfile } from "@/lib/practiceOrganization/taskProfile";
 import { canAddOrganizationContent, readOrganizationLibrary, templateContentRefs, validateTemplateContent } from "@/lib/practiceOrganization/library";
 import {
   parseContentRefs,
@@ -31,6 +32,7 @@ export async function GET(request: NextRequest) {
           initials: true,
           color: true,
           position: true,
+          task_profile: true,
           area_memberships: true,
           group_memberships: true,
         },
@@ -49,19 +51,22 @@ export async function GET(request: NextRequest) {
       }),
     ]);
 
+    const profiles = people.map((person) => parseTaskProfile(person.task_profile));
     const library = await readOrganizationLibrary(practiceId, [
       ...groups.flatMap((group) => parseContentRefs(group.content_refs) ?? []),
       ...templates.flatMap((template) => templateContentRefs(validateTemplateStructure(template.structure))),
+      ...profiles.flatMap((profile) => profile ? [...profile.confirmed.map(({ ref }) => ref), ...profile.excluded, ...profile.added] : []),
     ], true);
     return NextResponse.json({
       ok: true,
       library,
-      people: people.map((person) => ({
+      people: people.map((person, index) => ({
         id: person.id,
         name: person.name,
         initials: person.initials,
         color: person.color,
         position: person.position,
+        taskProfile: profiles[index],
         areaIds: person.area_memberships.map((membership) => membership.area_id),
         groupIds: person.group_memberships.map((membership) => membership.group_id),
       })),

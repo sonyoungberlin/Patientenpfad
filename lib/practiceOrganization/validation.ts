@@ -4,8 +4,8 @@ export function contentKey(ref: OrganizationContentRef): string {
   return `${ref.kind}:${ref.id}`;
 }
 
-export function parseContentRefs(value: unknown): OrganizationContentRef[] | null {
-  if (!Array.isArray(value) || value.length > 100) return null;
+export function parseContentRefs(value: unknown, maximum = 100): OrganizationContentRef[] | null {
+  if (!Array.isArray(value) || value.length > maximum) return null;
   const keys = new Set<string>();
   const refs: OrganizationContentRef[] = [];
   for (const entry of value) {
@@ -152,6 +152,6 @@ function validateFunctionSlots(
   return functions;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

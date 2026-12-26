@@ -1,0 +1,1 @@
+ALTER TABLE "PracticePlanningPerson" ADD COLUMN "task_profile" JSONB;

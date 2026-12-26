@@ -43,6 +43,7 @@ jest.mock("@/lib/authz", () => ({
 import { NextRequest } from "next/server";
 import { PracticeRole } from "@prisma/client";
 import { requirePracticeRole } from "@/lib/authz";
+import { emptyTaskProfile } from "@/lib/practiceOrganization/taskProfile";
 import { prisma } from "@/lib/prisma";
 import { GET, POST } from "@/app/api/practice/organization/route";
 import { DELETE, PATCH, POST as duplicateEntry } from "@/app/api/practice/organization/[kind]/[id]/route";
@@ -110,6 +111,57 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     db.googleCalendarSelection.count.mockResolvedValue(0);
     db.practiceCatalogEntry.findMany.mockResolvedValue([]);
     db.practiceCaseChain.findMany.mockResolvedValue([]);
+  });
+
+  it("liefert null für bestehende Planpersonen und speichert ein Profil ohne übrige Personendaten zu ändern", async () => {
+    const person = { id: "person-1", area_memberships: [], group_memberships: [], task_profile: null };
+    db.practicePlanningPerson.findMany.mockResolvedValue([person]);
+    expect((await (await GET(request("GET"))).json()).people[0].taskProfile).toBeNull();
+
+    const group = { id: "labor", name: "Labor", archived_at: null, content_refs: [processRef] };
+    db.practiceOrganizationGroup.findMany.mockResolvedValue([{ ...group, area_memberships: [], person_memberships: [] }]);
+    db.practiceCatalogEntry.findMany.mockResolvedValue([processEntry]);
+    const profile = { ...emptyTaskProfile(), groupIds: [group.id], confirmed: [{ ref: processRef, sourceIds: ['["group","labor"]'] }] };
+    const response = await PATCH(request("PATCH", profile), params("task-profile", person.id));
+    expect(response.status).toBe(200);
+    expect(db.practicePlanningPerson.updateMany).toHaveBeenCalledWith({
+      where: { id: person.id, practice_id: "practice-1" }, data: { task_profile: profile },
+    });
+    db.practicePlanningPerson.findMany.mockResolvedValue([{ ...person, task_profile: profile }]);
+    expect((await (await GET(request("GET"))).json()).people[0].taskProfile).toEqual(profile);
+  });
+
+  it("verweigert Profiländerungen für USER sowie für praxisfremde Personen, Grundlagen und Inhalte", async () => {
+    const routeParams = params("task-profile", "person-1");
+    const profile = emptyTaskProfile();
+    mockState.role = "USER";
+    expect((await PATCH(request("PATCH", profile), routeParams)).status).toBe(403);
+    expect(db.practicePlanningPerson.findFirst).not.toHaveBeenCalled();
+    mockState.role = "OWNER";
+    db.practicePlanningPerson.findFirst.mockResolvedValueOnce(null);
+    expect((await PATCH(request("PATCH", profile), routeParams)).status).toBe(404);
+    expect(db.practicePlanningPerson.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "person-1", practice_id: "practice-1" } }));
+    expect((await PATCH(request("PATCH", { ...profile, groupIds: ["other-group"] }), routeParams)).status).toBe(422);
+    expect((await PATCH(request("PATCH", { ...profile, templateIds: ["other-template"] }), routeParams)).status).toBe(422);
+    expect((await PATCH(request("PATCH", { ...profile, added: [blockRef] }), routeParams)).status).toBe(422);
+    for (const model of [db.practiceOrganizationGroup, db.practiceOrganizationTemplate, db.practiceOrganizationBlock]) {
+      expect(model.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ practice_id: "practice-1" }) }));
+    }
+    expect(db.practicePlanningPerson.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("weist veraltete Bestätigungen und neue Zuordnungen nicht auswählbarer Fassungen ab", async () => {
+    const routeParams = params("task-profile", "person-1");
+    const profile = { ...emptyTaskProfile(), groupIds: ["labor"], confirmed: [{ ref: processRef, sourceIds: ['["group","labor"]'] }] };
+    db.practiceOrganizationGroup.findMany.mockResolvedValue([{ id: "labor", name: "Labor", archived_at: null, content_refs: [] }]);
+    expect((await PATCH(request("PATCH", profile), routeParams)).status).toBe(409);
+
+    db.practiceCatalogEntry.findMany.mockResolvedValue([{ ...processEntry, is_current_version: false }]);
+    db.practiceOrganizationBlock.findMany.mockResolvedValue([{ id: blockRef.id, title: "Archiv", archived_at: new Date() }]);
+    for (const ref of [processRef, blockRef]) {
+      expect((await PATCH(request("PATCH", { ...emptyTaskProfile(), added: [ref] }), routeParams)).status).toBe(422);
+    }
+    expect(db.practicePlanningPerson.updateMany).not.toHaveBeenCalled();
   });
 
   it("speichert alle drei Inhaltsarten in Reihenfolge und löst nur praxisgebundene Fassungen auf", async () => {

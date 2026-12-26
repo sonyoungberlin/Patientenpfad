@@ -3,7 +3,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { contentKey, type OrganizationContentRef, type OrganizationFunctionSlot, type OrganizationTemplateGroup, type OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
 import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
+import type { TaskProfile } from "@/lib/practiceOrganization/taskProfile";
 import OrganizationContentPicker, { OrganizationContentPreview } from "./OrganizationContentPicker";
+import TaskProfileEditor from "./TaskProfileEditor";
 
 type Area = { id: string; name: string; sort_order: number; archived_at: string | null };
 type Group = {
@@ -17,7 +19,7 @@ type Group = {
   personIds: string[];
   content_refs: OrganizationContentRef[];
 };
-type Person = { id: string; name: string; initials: string; color: string; position: number; areaIds: string[]; groupIds: string[] };
+type Person = { id: string; name: string; initials: string; color: string; position: number; areaIds: string[]; groupIds: string[]; taskProfile: TaskProfile | null };
 type Block = { id: string; title: string; description: string | null; sort_order: number; archived_at: string | null };
 type Template = {
   id: string;
@@ -166,6 +168,8 @@ export default function OrganizationSettingsClient() {
                   }
                 }}>Planperson entfernen</button>
               </form>
+              <TaskProfileEditor saved={person.taskProfile} groups={settings.groups} templates={settings.templates} library={library} busy={busy}
+                onSave={(profile) => mutate(`/api/practice/organization/task-profile/${encodeURIComponent(person.id)}`, "PATCH", profile)} />
             </details>
           ))}
         </div>
