@@ -1,10 +1,37 @@
 import {
+  parseOrganizationRuleDefinition,
   parseTimeWindow,
   resolveGroupContent,
   validateTemplateStructure,
 } from "@/lib/practiceOrganization/validation";
 
 describe("Organisationsgrundlagen-Validierung", () => {
+  it("validiert die beiden Organisationsregeltypen und optionale Zeitfenster", () => {
+    expect(parseOrganizationRuleDefinition({
+      type: "minimum_count",
+      trigger: { kind: "process", id: "process-1" },
+      triggerCount: 2,
+      target: { kind: "group", id: "group-1" },
+      requiredCount: 3,
+      startTime: "22:00",
+      endTime: "06:00",
+    })).toMatchObject({ type: "minimum_count", triggerCount: 2, requiredCount: 3, startMinuteOfDay: 1320, endMinuteOfDay: 360 });
+    expect(parseOrganizationRuleDefinition({
+      type: "prerequisite_check", instruction: "Gerät freigegeben", scope: { kind: "area", id: "area-1" },
+    })).toEqual({ type: "prerequisite_check", instruction: "Gerät freigegeben", scope: { kind: "area", id: "area-1" } });
+    expect(parseOrganizationRuleDefinition({
+      type: "minimum_count", trigger: { kind: "unknown", id: "x" }, triggerCount: 1,
+      target: { kind: "group", id: "group-1" }, requiredCount: 1,
+    })).toBeNull();
+    expect(parseOrganizationRuleDefinition({
+      type: "minimum_count", trigger: { kind: "block", id: "block-1" }, triggerCount: 0,
+      target: { kind: "area", id: "area-1" }, requiredCount: 1,
+    })).toBeNull();
+    expect(parseOrganizationRuleDefinition({
+      type: "prerequisite_check", instruction: " ", scope: null,
+    })).toBeNull();
+  });
+
   it("kombiniert aktuelle Gruppenstandards, alte Bausteine und V2-Ergänzungen ohne Duplikate", () => {
     const process = { kind: "process", id: "process-1" } as const;
     const block = { kind: "block", id: "block-1" } as const;

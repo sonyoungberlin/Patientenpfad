@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requirePracticeOrganizationOwner } from "@/lib/practiceOrganization/access";
 import { parseTaskProfile } from "@/lib/practiceOrganization/taskProfile";
 import { templateReplacements, validateReplacementReferences } from "@/lib/practiceOrganization/replacements";
-import { contentKey, parseReplacements, replacementActions } from "@/lib/practiceOrganization/validation";
+import { contentKey, parseOrganizationRuleDefinition, parseReplacements, replacementActions, type OrganizationRuleRef } from "@/lib/practiceOrganization/validation";
 import { canAddOrganizationContent, readOrganizationLibrary, templateContentRefs, validateTemplateContent } from "@/lib/practiceOrganization/library";
 import {
   parseContentRefs,
@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
   const practiceId = auth.account.current_practice!.id;
 
   try {
-    const [people, areas, groups, blocks, templates] = await Promise.all([
+    const [people, areas, groups, blocks, templates, rules] = await Promise.all([
       prisma.practicePlanningPerson.findMany({
         where: { practice_id: practiceId },
         orderBy: [{ position: "asc" }, { name: "asc" }],
@@ -51,15 +51,18 @@ export async function GET(request: NextRequest) {
         orderBy: [{ sort_order: "asc" }, { title: "asc" }],
         include: { groups: { orderBy: { sort_order: "asc" }, select: { group_id: true } } },
       }),
+      prisma.practiceOrganizationRule.findMany({ where: { practice_id: practiceId }, orderBy: { created_at: "asc" } }),
     ]);
 
     const profiles = people.map((person) => parseTaskProfile(person.task_profile));
+    const parsedRules = rules.map((rule) => ({ ...rule, definition: parseOrganizationRuleDefinition(rule.definition) }));
     const library = await readOrganizationLibrary(practiceId, [
       ...groups.flatMap((group) => parseContentRefs(group.content_refs) ?? []),
       ...groups.flatMap((group) => replacementActions(parseReplacements(group.replacement_rules) ?? [])),
       ...templates.flatMap((template) => replacementActions(templateReplacements(validateTemplateStructure(template.structure)))),
       ...templates.flatMap((template) => templateContentRefs(validateTemplateStructure(template.structure))),
       ...profiles.flatMap((profile) => profile ? [...profile.confirmed.map(({ ref }) => ref), ...profile.excluded, ...profile.added] : []),
+      ...parsedRules.flatMap(({ definition }) => definition ? ruleContentRefs(definition) : []),
     ], true);
     return NextResponse.json({
       ok: true,
@@ -88,6 +91,7 @@ export async function GET(request: NextRequest) {
         groupIds: template.groups.map((membership) => membership.group_id),
         groups: undefined,
       })),
+      rules: parsedRules,
     });
   } catch {
     return NextResponse.json({ ok: false, error: "Organisationsgrundlagen konnten nicht geladen werden." }, { status: 503 });
@@ -194,6 +198,16 @@ export async function POST(request: NextRequest) {
         });
         return NextResponse.json({ ok: true, template }, { status: 201 });
       }
+      case "rule": {
+        const definition = parseOrganizationRuleDefinition(body.definition);
+        const isActive = body.isActive === undefined ? true : body.isActive;
+        if (!definition || typeof isActive !== "boolean") return invalidInput();
+        if (!(await hasOrganizationRuleReferences(practiceId, definition))) return invalidReferences();
+        const rule = await prisma.practiceOrganizationRule.create({
+          data: { practice_id: practiceId, definition: definition as Prisma.InputJsonValue, is_active: isActive },
+        });
+        return NextResponse.json({ ok: true, rule }, { status: 201 });
+      }
       default:
         return NextResponse.json({ ok: false, error: "Unbekannte Organisationsart." }, { status: 400 });
     }
@@ -218,6 +232,34 @@ async function hasPeople(practiceId: string, ids: string[]): Promise<boolean> {
   if (!ids.length) return true;
   const found = await prisma.practicePlanningPerson.findMany({ where: { practice_id: practiceId, id: { in: ids } }, select: { id: true } });
   return found.length === ids.length;
+}
+
+async function hasOrganizationRuleReferences(
+  practiceId: string,
+  definition: NonNullable<ReturnType<typeof parseOrganizationRuleDefinition>>,
+): Promise<boolean> {
+  const refs = definition.type === "minimum_count"
+    ? [definition.trigger, definition.target]
+    : definition.scope ? [definition.scope] : [];
+  const areaIds = [...new Set(refs.flatMap((ref) => ref.kind === "area" ? [ref.id] : []))];
+  const groupIds = [...new Set(refs.flatMap((ref) => ref.kind === "group" ? [ref.id] : []))];
+  const contentRefs = refs.filter((ref): ref is Extract<OrganizationRuleRef, { kind: "process" | "chain" | "block" }> =>
+    ref.kind === "process" || ref.kind === "chain" || ref.kind === "block");
+  const [areas, groups, library] = await Promise.all([
+    areaIds.length ? prisma.practicePlanningArea.findMany({ where: { practice_id: practiceId, id: { in: areaIds }, archived_at: null }, select: { id: true } }) : [],
+    groupIds.length ? prisma.practiceOrganizationGroup.findMany({ where: { practice_id: practiceId, id: { in: groupIds }, archived_at: null }, select: { id: true } }) : [],
+    contentRefs.length ? readOrganizationLibrary(practiceId, contentRefs, true) : [],
+  ]);
+  return areas.length === areaIds.length && groups.length === groupIds.length &&
+    contentRefs.every((ref) => library.some((item) => item.kind === ref.kind && item.id === ref.id && item.selectable));
+}
+
+function ruleContentRefs(definition: NonNullable<ReturnType<typeof parseOrganizationRuleDefinition>>) {
+  const refs = definition.type === "minimum_count"
+    ? [definition.trigger, definition.target]
+    : definition.scope ? [definition.scope] : [];
+  return refs.filter((ref): ref is Extract<OrganizationRuleRef, { kind: "process" | "chain" | "block" }> =>
+    ref.kind === "process" || ref.kind === "chain" || ref.kind === "block");
 }
 
 async function hasTemplateReferences(practiceId: string, structure: NonNullable<ReturnType<typeof validateTemplateStructure>>): Promise<boolean> {

@@ -3,6 +3,7 @@ const mockPrisma = {
   practicePlanningArea: { findMany: jest.fn() },
   practicePlanningPerson: { findMany: jest.fn() },
   practiceOrganizationTemplate: { findFirst: jest.fn(), findMany: jest.fn() },
+  practiceOrganizationRule: { findMany: jest.fn() },
 };
 const mockReadLibrary = jest.fn();
 
@@ -38,6 +39,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   db.practicePlanningArea.findMany.mockResolvedValue([{ id: "area-1", name: "Empfang" }]);
   db.practicePlanningPerson.findMany.mockResolvedValue([{ id: "person-1", name: "Alex Team", initials: "AT", color: "#246b8e" }]);
+  db.practiceOrganizationRule.findMany.mockResolvedValue([]);
   mockReadLibrary.mockResolvedValue([{ ...ref, title: "Kurzinfo", description: null, version: undefined, notices: [], availableForPlan: true }]);
 });
 
@@ -50,6 +52,37 @@ describe("Organisationsplan-Snapshotbuilder", () => {
     expect(db.practicePlanningArea.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ practice_id: "practice-1" }) }));
     expect(db.practicePlanningPerson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ practice_id: "practice-1" }) }));
     expect(mockReadLibrary).toHaveBeenCalledWith("practice-1", [ref]);
+  });
+
+  it("friert aktive relevante Regeln bei neuen Plänen ein und bewahrt sie bei Bearbeitung", async () => {
+    const definition = {
+      type: "minimum_count", trigger: ref, triggerCount: 2, target: { kind: "area", id: "area-1" },
+      requiredCount: 3, startMinuteOfDay: 480, endMinuteOfDay: 720,
+    };
+    db.practiceOrganizationRule.findMany.mockResolvedValue([{ id: "rule-1", definition }]);
+    const created = await build(draft);
+    expect(created?.organizationRules).toEqual([{
+      id: "rule-1", definition,
+      referenceLabels: { trigger: "Kurzinfo", target: "Empfang" },
+    }]);
+    db.practiceOrganizationRule.findMany.mockResolvedValue([{ id: "rule-2", definition: { type: "prerequisite_check", instruction: "Neu", scope: null } }]);
+    const edited = await build(draft, { previous: created! });
+    expect(edited?.organizationRules).toEqual(created?.organizationRules);
+    expect(db.practiceOrganizationRule.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("bewahrt archivierte Regelreferenzen in einem bestehenden Plansnapshot unverändert", async () => {
+    const snapshot = await build(draft);
+    const frozenRules = [{
+      id: "rule-frozen",
+      definition: { type: "minimum_count" as const, trigger: ref, triggerCount: 1, target: { kind: "group" as const, id: "group-archived" }, requiredCount: 2, startMinuteOfDay: null, endMinuteOfDay: null },
+      referenceLabels: { trigger: "Frühere Aufgabe", target: "Archivierte Gruppe" },
+    }];
+    const previous = { ...snapshot!, organizationRules: frozenRules };
+    db.practiceOrganizationRule.findMany.mockClear();
+    const edited = await build(draft, { previous });
+    expect(edited?.organizationRules).toEqual(frozenRules);
+    expect(db.practiceOrganizationRule.findMany).not.toHaveBeenCalled();
   });
 
   it("behält eingefrorene Personen-, Bereichs- und Bibliotheksnamen trotz späterer Archivierung bei", async () => {

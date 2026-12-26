@@ -1,5 +1,59 @@
 export type OrganizationContentRef = { kind: "process" | "chain" | "block"; id: string };
 
+export type OrganizationRuleRef = OrganizationContentRef | { kind: "area" | "group"; id: string };
+export type OrganizationRuleDefinition =
+  | {
+      type: "minimum_count";
+      trigger: OrganizationRuleRef;
+      triggerCount: number;
+      target: OrganizationRuleRef;
+      requiredCount: number;
+      startMinuteOfDay: number | null;
+      endMinuteOfDay: number | null;
+    }
+  | { type: "prerequisite_check"; instruction: string; scope: OrganizationRuleRef | null };
+
+export function parseOrganizationRuleDefinition(value: unknown): OrganizationRuleDefinition | null {
+  if (!isRecord(value)) return null;
+  if (value.type === "minimum_count") {
+    const trigger = parseOrganizationRuleRef(value.trigger);
+    const target = parseOrganizationRuleRef(value.target);
+    const window = value.startMinuteOfDay !== undefined || value.endMinuteOfDay !== undefined
+      ? parseMinuteWindow(value.startMinuteOfDay, value.endMinuteOfDay)
+      : parseTimeWindow(value.startTime ?? null, value.endTime ?? null);
+    if (!trigger || !target || !isPositiveCount(value.triggerCount) || !isPositiveCount(value.requiredCount) || window === undefined) return null;
+    return {
+      type: "minimum_count", trigger, triggerCount: value.triggerCount, target, requiredCount: value.requiredCount,
+      startMinuteOfDay: window?.startMinuteOfDay ?? null, endMinuteOfDay: window?.endMinuteOfDay ?? null,
+    };
+  }
+  if (value.type === "prerequisite_check") {
+    const instruction = parseLabel(value.instruction, 500);
+    const scope = value.scope === null || value.scope === undefined ? null : parseOrganizationRuleRef(value.scope);
+    if (!instruction || (value.scope !== null && value.scope !== undefined && !scope)) return null;
+    return { type: "prerequisite_check", instruction, scope };
+  }
+  return null;
+}
+
+export function parseOrganizationRuleRef(value: unknown): OrganizationRuleRef | null {
+  if (!isRecord(value) || typeof value.id !== "string" || !parseIdList([value.id])) return null;
+  if (value.kind === "area" || value.kind === "group") return { kind: value.kind, id: value.id };
+  const content = parseContentRefs([value]);
+  return content?.[0] ?? null;
+}
+
+function isPositiveCount(value: unknown): value is number {
+  return Number.isInteger(value) && typeof value === "number" && value > 0 && value <= 1000;
+}
+
+function parseMinuteWindow(start: unknown, end: unknown): { startMinuteOfDay: number; endMinuteOfDay: number } | null | undefined {
+  if (start === null && end === null) return null;
+  if (typeof start !== "number" || typeof end !== "number" || !Number.isInteger(start) || !Number.isInteger(end) ||
+    start < 0 || start >= 1440 || end < 0 || end >= 1440 || start === end) return undefined;
+  return { startMinuteOfDay: start, endMinuteOfDay: end };
+}
+
 export function contentKey(ref: OrganizationContentRef): string {
   return `${ref.kind}:${ref.id}`;
 }

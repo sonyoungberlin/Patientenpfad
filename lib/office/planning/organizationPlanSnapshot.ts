@@ -1,4 +1,4 @@
-import { contentKey, parseReplacements, type OrganizationContentRef, type OrganizationReplacement } from "@/lib/practiceOrganization/validation";
+import { contentKey, parseOrganizationRuleDefinition, parseReplacements, type OrganizationContentRef, type OrganizationReplacement, type OrganizationRuleDefinition } from "@/lib/practiceOrganization/validation";
 
 export const ORGANIZATION_PLAN_SNAPSHOT_VERSION = 2 as const;
 export type OrganizationPlanBaselineAction = "preserve" | "capture" | "clear";
@@ -88,12 +88,19 @@ export type OrganizationPlanSnapshot = {
   groups: OrganizationPlanGroupSnapshot[];
   ungroupedFunctions: OrganizationPlanFunction[];
   taskProfiles?: OrganizationPlanTaskProfile[];
+  organizationRules?: OrganizationPlanRuleSnapshot[];
 };
 
 export type OrganizationPlanTaskProfile = {
   personId: string;
   included: OrganizationContentRef[];
   excluded: OrganizationContentRef[];
+};
+
+export type OrganizationPlanRuleSnapshot = {
+  id: string;
+  definition: OrganizationRuleDefinition;
+  referenceLabels: { trigger?: string; target?: string; scope?: string | null };
 };
 
 export function planTaskSuitability(profiles: OrganizationPlanTaskProfile[] | undefined, personId: string, ref: OrganizationContentRef) {
@@ -158,7 +165,7 @@ export function isOrganizationPlanSnapshot(value: unknown): value is Organizatio
   if (!withinSizeLimit(value) || !isRecord(value) || value.snapshotVersion !== ORGANIZATION_PLAN_SNAPSHOT_VERSION ||
     !(value.workloadBaseline === null || isWorkloadBaseline(value.workloadBaseline)) ||
     !Array.isArray(value.groups) || value.groups.length > 100 || !Array.isArray(value.ungroupedFunctions) ||
-    value.ungroupedFunctions.length > 200 || !validTaskProfiles(value.taskProfiles)) return false;
+    value.ungroupedFunctions.length > 200 || !validTaskProfiles(value.taskProfiles) || !validOrganizationRules(value.organizationRules)) return false;
   const ids = new Set<string>();
   for (const group of value.groups) {
     if (!isRecord(group) || !validId(group.id) || ids.has(group.id) || !validNullableId(group.sourceGroupId) ||
@@ -176,6 +183,24 @@ export function isOrganizationPlanSnapshot(value: unknown): value is Organizatio
     if (!group.functions.every((fn) => isFunctionSnapshot(fn, ids))) return false;
   }
   return value.ungroupedFunctions.every((fn) => isFunctionSnapshot(fn, ids));
+}
+
+function validOrganizationRules(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!Array.isArray(value) || value.length > 500) return false;
+  const ids = new Set<string>();
+  return value.every((entry) => {
+    if (!isRecord(entry) || !validId(entry.id) || ids.has(entry.id) || !isRecord(entry.referenceLabels)) return false;
+    const definition = parseOrganizationRuleDefinition(entry.definition);
+    if (!definition) return false;
+    ids.add(entry.id);
+    if (definition.type === "minimum_count") {
+      return validText(entry.referenceLabels.trigger, 300, false) && validText(entry.referenceLabels.target, 300, false);
+    }
+    return definition.scope === null
+      ? entry.referenceLabels.scope === null
+      : validText(entry.referenceLabels.scope, 300, false);
+  });
 }
 
 function isFunctionSnapshot(value: unknown, ids: Set<string>): value is OrganizationPlanFunction {

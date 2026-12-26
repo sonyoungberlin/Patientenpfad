@@ -11,6 +11,7 @@ const mockAreasFindMany = jest.fn();
 const mockGroupsFindMany = jest.fn();
 const mockTemplatesFindMany = jest.fn();
 const mockBlocksFindMany = jest.fn();
+const mockRulesFindMany = jest.fn();
 const mockReadLibrary = jest.fn();
 
 jest.mock("@/lib/prisma", () => ({ prisma: {
@@ -20,6 +21,7 @@ jest.mock("@/lib/prisma", () => ({ prisma: {
   practiceOrganizationGroup: { findMany: mockGroupsFindMany },
   practiceOrganizationTemplate: { findMany: mockTemplatesFindMany },
   practiceOrganizationBlock: { findMany: mockBlocksFindMany },
+  practiceOrganizationRule: { findMany: mockRulesFindMany },
 } }));
 jest.mock("@/lib/office/planning/organizationPlanBaseline", () => ({ captureOrganizationPlanWorkloadBaseline: mockCaptureBaseline }));
 jest.mock("@/lib/practiceOrganization/library", () => ({ readOrganizationLibrary: mockReadLibrary }));
@@ -53,6 +55,7 @@ describe("Organisationsplan-Routen", () => {
     mockGroupsFindMany.mockReset().mockResolvedValue([]);
     mockTemplatesFindMany.mockReset().mockResolvedValue([]);
     mockBlocksFindMany.mockReset().mockResolvedValue([]);
+    mockRulesFindMany.mockReset().mockResolvedValue([]);
     mockReadLibrary.mockReset().mockResolvedValue([]);
   });
 
@@ -84,6 +87,7 @@ describe("Organisationsplan-Routen", () => {
     }));
     expect(response.status).toBe(201);
     expect(mockPlanCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ practice_id: "practice-1", snapshot: expect.objectContaining({ workloadBaseline: null }) }) }));
+    expect(mockPlanCreate.mock.calls[0][0].data.snapshot.organizationRules).toEqual([]);
     expect(mockCaptureBaseline).not.toHaveBeenCalled();
   });
 

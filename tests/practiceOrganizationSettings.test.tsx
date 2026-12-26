@@ -4,23 +4,33 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import OrganizationSettingsClient from "@/components/practice/OrganizationSettingsClient";
 import type { TaskProfile } from "@/lib/practiceOrganization/taskProfile";
+import type { OrganizationRuleDefinition } from "@/lib/practiceOrganization/validation";
+
+type RuleFixture = { id: string; is_active: boolean; definition: OrganizationRuleDefinition | null };
+let ruleOverride: RuleFixture[] | null = null;
 
 const settings = {
   ok: true,
   people: [{ id: "person-1", name: "Alex", initials: "A", color: "#246b8e", position: 0, areaIds: [], groupIds: [] }],
-  areas: [{ id: "area-1", name: "Labor", sort_order: 0, archived_at: null }],
+  areas: [
+    { id: "area-1", name: "Labor", sort_order: 0, archived_at: null },
+    { id: "area-archived", name: "Altbereich", sort_order: 1, archived_at: "2026-01-01" },
+  ],
   groups: [
     { id: "labor", name: "Laborteam", sort_order: 0, archived_at: null, start_minute_of_day: null, end_minute_of_day: null, areaIds: [], personIds: [], content_refs: [{ kind: "process", id: "process-1" }] },
     { id: "desk", name: "Anmeldung", sort_order: 1, archived_at: null, start_minute_of_day: null, end_minute_of_day: null, areaIds: [], personIds: [], content_refs: [{ kind: "process", id: "process-1" }] },
+    { id: "group-archived", name: "Alte Gruppe", sort_order: 2, archived_at: "2026-01-01", start_minute_of_day: null, end_minute_of_day: null, areaIds: [], personIds: [], content_refs: [] },
   ], blocks: [], templates: [{ id: "template-1", title: "MFA-Vorlage", archived_at: null, structure: {
     version: 2, groups: [{ groupId: "labor", sortOrder: 0, sharedBlockIds: [], functions: [], additionalContent: [{ kind: "block", id: "block-1" }] }],
     ungroupedFunctions: [{ id: "slot-1", title: "Material", sortOrder: 0, suggestedPersonId: null, blockIds: ["block-2"] }],
   } }],
+  rules: [] as RuleFixture[],
   library: [
     { id: "process-1", kind: "process", title: "Vorbereitung", version: 2, selectable: true, notices: [] },
     { id: "old-process", kind: "process", title: "Vorbereitung alt", version: 1, selectable: false, notices: ["Ersetzt"] },
     { id: "block-1", kind: "block", title: "Material", selectable: true, notices: [] },
     { id: "block-2", kind: "block", title: "Nachbereitung", selectable: true, notices: [] },
+    { id: "block-archived", kind: "block", title: "Altes Material", selectable: false, notices: ["Archiviert"] },
   ],
 };
 
@@ -53,13 +63,14 @@ describe("Organisationsverwaltung im DOM", () => {
 
   beforeEach(async () => {
     actEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
+    ruleOverride = null;
     let taskProfile: TaskProfile | null = null;
     fetchMock = jest.fn(async (path, options) => {
       if (options.method === "PATCH" && path === "/api/practice/organization/task-profile/person-1") {
         taskProfile = JSON.parse(options.body);
       }
       return { ok: true, json: async () => options.method ? { ok: true } : {
-        ...settings, people: settings.people.map((person) => ({ ...person, taskProfile })),
+        ...settings, rules: ruleOverride ?? settings.rules, people: settings.people.map((person) => ({ ...person, taskProfile })),
       } };
     });
     globalThis.fetch = fetchMock;
@@ -73,6 +84,7 @@ describe("Organisationsverwaltung im DOM", () => {
     await act(async () => root.unmount());
     container.remove();
     globalThis.fetch = originalFetch;
+    ruleOverride = null;
     delete actEnvironment.IS_REACT_ACT_ENVIRONMENT;
   });
 
@@ -84,6 +96,46 @@ describe("Organisationsverwaltung im DOM", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/practice/organization/person/person-1", expect.objectContaining({
       method: "PATCH", body: expect.stringContaining('"areaIds":["area-1"]'),
     }));
+  });
+
+  it("sendet eine neue Mindestbesetzungsregel mit ihren Referenzen", async () => {
+    const section = container.querySelector<HTMLElement>('[aria-labelledby="organization-rules-heading"]')!;
+    const form = section.querySelector("form")!;
+    const selects = form.querySelectorAll("select");
+    await act(async () => select(selects[1], "block:block-1"));
+    await act(async () => select(selects[2], "area:area-1"));
+    await act(async () => form.requestSubmit());
+    const createCall = fetchMock.mock.calls.find(([path, options]) => path === "/api/practice/organization" && options.method === "POST");
+    expect(JSON.parse(createCall![1].body)).toMatchObject({
+      kind: "rule", isActive: true,
+      definition: { type: "minimum_count", trigger: { kind: "block", id: "block-1" }, target: { kind: "area", id: "area-1" }, triggerCount: 1, requiredCount: 1 },
+    });
+  });
+
+  it("zeigt bestehende archivierte Referenzen markiert und lässt sie zur Deaktivierung unverändert", async () => {
+    const definition: OrganizationRuleDefinition = { type: "prerequisite_check", instruction: "Alte Prozessreferenz", scope: { kind: "process", id: "old-process" } };
+    ruleOverride = [
+      { id: "rule-area", is_active: true, definition: { type: "minimum_count", trigger: { kind: "area", id: "area-archived" }, triggerCount: 1, target: { kind: "group", id: "group-archived" }, requiredCount: 1, startMinuteOfDay: null, endMinuteOfDay: null } },
+      { id: "rule-library", is_active: true, definition: { type: "minimum_count", trigger: { kind: "block", id: "block-archived" }, triggerCount: 1, target: { kind: "area", id: "area-1" }, requiredCount: 1, startMinuteOfDay: null, endMinuteOfDay: null } },
+      { id: "rule-old-process", is_active: true, definition },
+    ];
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await act(async () => root.render(<OrganizationSettingsClient />));
+
+    const section = container.querySelector<HTMLElement>('[aria-labelledby="organization-rules-heading"]')!;
+    const options = Array.from(section.querySelectorAll("option"));
+    expect(options.find((option) => option.value === "area:area-archived")).toMatchObject({ disabled: true, textContent: expect.stringContaining("archiviert") });
+    expect(options.find((option) => option.value === "group:group-archived")).toMatchObject({ disabled: true, textContent: expect.stringContaining("archiviert") });
+    expect(options.find((option) => option.value === "block:block-archived")).toMatchObject({ disabled: true, textContent: expect.stringContaining("Archiviert") });
+    expect(options.find((option) => option.value === "process:old-process")).toMatchObject({ disabled: true, textContent: expect.stringContaining("Ersetzt") });
+
+    const details = Array.from(section.querySelectorAll("details")).find((entry) => entry.textContent?.includes("Alte Prozessreferenz"))!;
+    const form = details.querySelector("form")!;
+    await act(async () => form.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    const updateCall = fetchMock.mock.calls.find(([path, options]) => path === "/api/practice/organization/rule/rule-old-process" && options.method === "PATCH");
+    expect(JSON.parse(updateCall![1].body)).toMatchObject({ isActive: false, definition: { scope: { kind: "process", id: "old-process" } } });
   });
 
   it("speichert Abwahl und Ergänzung zu kombinierten Standards und lädt das Profil erneut", async () => {

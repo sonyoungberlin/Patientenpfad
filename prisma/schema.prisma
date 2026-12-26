@@ -931,6 +931,7 @@ model Practice {
   organization_groups                PracticeOrganizationGroup[]
   organization_blocks                PracticeOrganizationBlock[]
   organization_templates             PracticeOrganizationTemplate[]
+  organization_rules                 PracticeOrganizationRule[]
   planning_person_areas              PracticePlanningPersonArea[]
   planning_person_groups             PracticePlanningPersonGroup[]
   organization_group_areas           PracticeOrganizationGroupArea[]
@@ -1186,6 +1187,21 @@ model PracticeOrganizationTemplateGroup {
 
   @@id([practice_id, template_id, group_id])
   @@index([practice_id, group_id])
+}
+
+model PracticeOrganizationRule {
+  id String @id @default(cuid())
+
+  practice_id String
+  practice    Practice @relation(fields: [practice_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  definition Json
+  is_active  Boolean  @default(true)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([id, practice_id])
+  @@index([practice_id, is_active, created_at])
 }
 
 model PracticeOrganizationPlan {

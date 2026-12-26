@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { contentKey, parseReplacements, type OrganizationContentRef, type OrganizationFunctionSlot, type OrganizationReplacement, type OrganizationTemplateGroup, type OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
+import { contentKey, parseReplacements, type OrganizationContentRef, type OrganizationFunctionSlot, type OrganizationReplacement, type OrganizationRuleDefinition, type OrganizationRuleRef, type OrganizationTemplateGroup, type OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
 import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
 import type { TaskProfile } from "@/lib/practiceOrganization/taskProfile";
 import OrganizationContentPicker, { OrganizationContentPreview } from "./OrganizationContentPicker";
@@ -32,7 +32,9 @@ type Template = {
   groupIds: string[];
   archived_at: string | null;
 };
-type Settings = { people: Person[]; areas: Area[]; groups: Group[]; blocks: Block[]; templates: Template[]; library: OrganizationLibraryItem[] };
+type OrganizationRule = { id: string; is_active: boolean; definition: OrganizationRuleDefinition | null };
+type RuleOption = { value: string; label: string; ref: OrganizationRuleRef; selectable: boolean };
+type Settings = { people: Person[]; areas: Area[]; groups: Group[]; blocks: Block[]; templates: Template[]; rules: OrganizationRule[]; library: OrganizationLibraryItem[] };
 
 const EMPTY_STRUCTURE: OrganizationTemplateStructure = { version: 1, groups: [], ungroupedFunctions: [] };
 
@@ -346,8 +348,160 @@ export default function OrganizationSettingsClient() {
           ))}
         </div>
       </section>
+
+      <section aria-labelledby="organization-rules-heading">
+        <h2 id="organization-rules-heading">Organisationsregeln</h2>
+        {(() => {
+          const ruleOptions: RuleOption[] = [
+            ...activeAreas.map((area) => ({ value: `area:${area.id}`, label: `Bereich · ${area.name}`, ref: { kind: "area" as const, id: area.id }, selectable: true })),
+            ...activeGroups.map((group) => ({ value: `group:${group.id}`, label: `Gruppe · ${group.name}`, ref: { kind: "group" as const, id: group.id }, selectable: true })),
+            ...library.filter((item) => item.selectable).map((item) => ({ value: `${item.kind}:${item.id}`, label: `Bibliothek · ${item.title}`, ref: { kind: item.kind, id: item.id }, selectable: true })),
+          ];
+          return <>
+            <OrganizationRuleEditor options={ruleOptions} busy={busy} submitLabel="Regel hinzufügen"
+              onSave={(definition, isActive, form) => mutate("/api/practice/organization", "POST", { kind: "rule", definition, isActive }, form)} />
+            <div className="practice-organization-list">
+              {settings.rules.map((rule) => <details key={rule.id}>
+                <summary>{rule.definition ? organizationRuleSummary(rule.definition, organizationRuleOptions(rule.definition, ruleOptions, settings.areas, settings.groups, library)) : "Ungültige Regeldefinition"}{rule.is_active ? " · aktiv" : " · inaktiv"}</summary>
+                {rule.definition && <OrganizationRuleEditor key={`${rule.id}:${JSON.stringify(rule.definition)}:${rule.is_active}`} initial={rule.definition}
+                  initialActive={rule.is_active} options={organizationRuleOptions(rule.definition, ruleOptions, settings.areas, settings.groups, library)} busy={busy} submitLabel="Regel speichern"
+                  onSave={(definition, isActive) => mutate(`/api/practice/organization/rule/${encodeURIComponent(rule.id)}`, "PATCH", { definition, isActive })} />}
+              </details>)}
+            </div>
+          </>;
+        })()}
+      </section>
     </div>
   );
+}
+
+function OrganizationRuleEditor({
+  initial,
+  initialActive = true,
+  options,
+  busy,
+  submitLabel,
+  onSave,
+}: {
+  initial?: OrganizationRuleDefinition;
+  initialActive?: boolean;
+  options: RuleOption[];
+  busy: boolean;
+  submitLabel: string;
+  onSave: (definition: OrganizationRuleDefinition, isActive: boolean, form?: HTMLFormElement) => Promise<boolean>;
+}) {
+  const [type, setType] = useState<OrganizationRuleDefinition["type"]>(initial?.type ?? "minimum_count");
+  const [active, setActive] = useState(initialActive);
+  const [instruction, setInstruction] = useState(initial?.type === "prerequisite_check" ? initial.instruction : "");
+  const [trigger, setTrigger] = useState(initial?.type === "minimum_count" ? ruleRefKey(initial.trigger) : "");
+  const [triggerCount, setTriggerCount] = useState(initial?.type === "minimum_count" ? initial.triggerCount : 1);
+  const [target, setTarget] = useState(initial?.type === "minimum_count" ? ruleRefKey(initial.target) : "");
+  const [requiredCount, setRequiredCount] = useState(initial?.type === "minimum_count" ? initial.requiredCount : 1);
+  const [scope, setScope] = useState(initial?.type === "prerequisite_check" && initial.scope ? ruleRefKey(initial.scope) : "");
+  const [startTime, setStartTime] = useState(initial?.type === "minimum_count" ? minuteToTime(initial.startMinuteOfDay) : "");
+  const [endTime, setEndTime] = useState(initial?.type === "minimum_count" ? minuteToTime(initial.endMinuteOfDay) : "");
+
+  function resolveRef(value: string) {
+    return options.find((option) => option.value === value)?.ref ?? null;
+  }
+
+  return <form onSubmit={(event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    let definition: OrganizationRuleDefinition;
+    if (type === "minimum_count") {
+      const triggerRef = resolveRef(trigger);
+      const targetRef = resolveRef(target);
+      if (!triggerRef || !targetRef) return;
+      definition = {
+        type, trigger: triggerRef, triggerCount, target: targetRef, requiredCount,
+        startMinuteOfDay: timeToMinute(startTime), endMinuteOfDay: timeToMinute(endTime),
+      };
+    } else {
+      const scopeRef = scope ? resolveRef(scope) : null;
+      if (scope && !scopeRef) return;
+      definition = { type, instruction: instruction.trim(), scope: scopeRef };
+    }
+    void onSave(definition, active, initial ? undefined : form);
+  }}>
+    <label>Regeltyp
+      <select value={type} onChange={(event) => setType(event.target.value as OrganizationRuleDefinition["type"])} disabled={busy}>
+        <option value="minimum_count">Mindestbesetzung</option>
+        <option value="prerequisite_check">Manuelle Voraussetzung</option>
+      </select>
+    </label>
+    {type === "minimum_count" ? <>
+      <label>Auslöserbezug
+        <select value={trigger} onChange={(event) => setTrigger(event.target.value)} required disabled={busy}>
+          <option value="">Referenz wählen</option>{options.map((option) => <option key={option.value} value={option.value} disabled={!option.selectable}>{option.label}</option>)}
+        </select>
+      </label>
+      <label>Ab welcher Anzahl? <input type="number" min={1} max={1000} value={triggerCount} onChange={(event) => setTriggerCount(Number(event.target.value))} required disabled={busy} /></label>
+      <label>Zielbezug
+        <select value={target} onChange={(event) => setTarget(event.target.value)} required disabled={busy}>
+          <option value="">Referenz wählen</option>{options.map((option) => <option key={option.value} value={option.value} disabled={!option.selectable}>{option.label}</option>)}
+        </select>
+      </label>
+      <label>Erforderliche Mindestanzahl <input type="number" min={1} max={1000} value={requiredCount} onChange={(event) => setRequiredCount(Number(event.target.value))} required disabled={busy} /></label>
+      <label>Zeitfenster von <input type="time" value={startTime} onChange={(event) => setStartTime(event.target.value)} disabled={busy} /></label>
+      <label>Zeitfenster bis <input type="time" value={endTime} onChange={(event) => setEndTime(event.target.value)} disabled={busy} /></label>
+    </> : <>
+      <label>Prüfhinweis <textarea value={instruction} onChange={(event) => setInstruction(event.target.value)} maxLength={500} required rows={2} disabled={busy} /></label>
+      <label>Bezug (optional)
+        <select value={scope} onChange={(event) => setScope(event.target.value)} disabled={busy}>
+          <option value="">Kein bestimmter Bezug</option>{options.map((option) => <option key={option.value} value={option.value} disabled={!option.selectable}>{option.label}</option>)}
+        </select>
+      </label>
+    </>}
+    <label className="practice-organization-check"><input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} disabled={busy} />Aktiv</label>
+    <button type="submit" disabled={busy}>{submitLabel}</button>
+  </form>;
+}
+
+function organizationRuleSummary(definition: OrganizationRuleDefinition, options: RuleOption[]): string {
+  const label = (ref: OrganizationRuleRef) => options.find((option) => option.value === ruleRefKey(ref))?.label ?? "nicht mehr verfügbarer Bezug";
+  if (definition.type === "prerequisite_check") {
+    return `Manuell prüfen: ${definition.instruction}${definition.scope ? ` · ${label(definition.scope)}` : ""}`;
+  }
+  return `Wenn mindestens ${definition.triggerCount} × ${label(definition.trigger)} vorliegen, mindestens ${definition.requiredCount} × ${label(definition.target)} einplanen`;
+}
+
+function organizationRuleOptions(
+  definition: OrganizationRuleDefinition,
+  selectableOptions: RuleOption[],
+  areas: Area[],
+  groups: Group[],
+  library: OrganizationLibraryItem[],
+): RuleOption[] {
+  const refs = definition.type === "minimum_count"
+    ? [definition.trigger, definition.target]
+    : definition.scope ? [definition.scope] : [];
+  const options = [...selectableOptions];
+  for (const ref of refs) {
+    const value = ruleRefKey(ref);
+    if (options.some((option) => option.value === value)) continue;
+    const area = ref.kind === "area" ? areas.find((entry) => entry.id === ref.id) : undefined;
+    const group = ref.kind === "group" ? groups.find((entry) => entry.id === ref.id) : undefined;
+    const item = ref.kind !== "area" && ref.kind !== "group"
+      ? library.find((entry) => entry.kind === ref.kind && entry.id === ref.id)
+      : undefined;
+    const label = area ? `Bereich · ${area.name} (archiviert)`
+      : group ? `Gruppe · ${group.name} (archiviert)`
+        : item ? `Bibliothek · ${item.title} (${item.notices.join("; ") || "nicht mehr auswählbar"})`
+          : `Nicht mehr verfügbar · ${ref.kind}:${ref.id}`;
+    options.push({ value, label, ref, selectable: false });
+  }
+  return options;
+}
+
+function ruleRefKey(ref: OrganizationRuleRef): string {
+  return `${ref.kind}:${ref.id}`;
+}
+
+function timeToMinute(value: string): number | null {
+  if (!value) return null;
+  const [hours, minutes] = value.split(":").map(Number);
+  return hours * 60 + minutes;
 }
 
 type TemplateEditorProps = {

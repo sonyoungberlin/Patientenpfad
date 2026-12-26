@@ -9,6 +9,7 @@ import { templateReplacements, validateReplacementReferences } from "@/lib/pract
 import {
   contentKey,
   parseContentRefs,
+  parseOrganizationRuleDefinition,
   parseReplacements,
   parseIdList,
   parseLabel,
@@ -16,6 +17,8 @@ import {
   parseTimeWindow,
   validateTemplateStructure,
   type OrganizationFunctionSlot,
+  type OrganizationRuleDefinition,
+  type OrganizationRuleRef,
   type OrganizationTemplateStructure,
 } from "@/lib/practiceOrganization/validation";
 
@@ -63,12 +66,76 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       }
       case "template":
         return await updateTemplate(practiceId, id, body);
+      case "rule":
+        return await updateOrganizationRule(practiceId, id, body);
       default:
         return NextResponse.json({ ok: false, error: "Unbekannte Organisationsart." }, { status: 404 });
     }
   } catch {
     return NextResponse.json({ ok: false, error: "Organisationsdaten konnten nicht gespeichert werden." }, { status: 503 });
   }
+}
+
+async function updateOrganizationRule(practiceId: string, id: string, body: Record<string, unknown>) {
+  const definition = parseOrganizationRuleDefinition(body.definition);
+  if (!definition || typeof body.isActive !== "boolean") return invalidInput();
+  const existing = await prisma.practiceOrganizationRule.findFirst({
+    where: { id, practice_id: practiceId }, select: { definition: true, is_active: true },
+  });
+  if (!existing) return notFound();
+  const previousDefinition = parseOrganizationRuleDefinition(existing.definition);
+  const requiresAllSelectable = !existing.is_active && body.isActive;
+  if (!(await validateOrganizationRuleReferences(practiceId, definition, previousDefinition, requiresAllSelectable))) return invalidReferences();
+  const result = await prisma.practiceOrganizationRule.updateMany({
+    where: { id, practice_id: practiceId },
+    data: { definition: definition as Prisma.InputJsonValue, is_active: body.isActive },
+  });
+  return result.count ? NextResponse.json({ ok: true }) : notFound();
+}
+
+async function validateOrganizationRuleReferences(
+  practiceId: string,
+  definition: OrganizationRuleDefinition,
+  previous: OrganizationRuleDefinition | null,
+  requireAllSelectable: boolean,
+): Promise<boolean> {
+  const currentEntries = organizationRuleReferenceEntries(definition);
+  const previousBySlot = new Map(organizationRuleReferenceEntries(previous).map(({ slot, ref }) => [slot, ref]));
+  const areaIds = [...new Set(currentEntries.flatMap(({ ref }) => ref.kind === "area" ? [ref.id] : []))];
+  const groupIds = [...new Set(currentEntries.flatMap(({ ref }) => ref.kind === "group" ? [ref.id] : []))];
+  const contentRefs = currentEntries.flatMap(({ ref }) => ref.kind === "process" || ref.kind === "chain" || ref.kind === "block" ? [ref] : []);
+  const [areas, groups, library] = await Promise.all([
+    areaIds.length ? prisma.practicePlanningArea.findMany({ where: { practice_id: practiceId, id: { in: areaIds } }, select: { id: true, archived_at: true } }) : [],
+    groupIds.length ? prisma.practiceOrganizationGroup.findMany({ where: { practice_id: practiceId, id: { in: groupIds } }, select: { id: true, archived_at: true } }) : [],
+    contentRefs.length ? readOrganizationLibrary(practiceId, contentRefs, true) : [],
+  ]);
+  const areaById = new Map(areas.map((area) => [area.id, area]));
+  const groupById = new Map(groups.map((group) => [group.id, group]));
+  const libraryByKey = new Map(library.map((item) => [`${item.kind}:${item.id}`, item]));
+  return currentEntries.every(({ slot, ref }) => {
+    const unchanged = previousBySlot.get(slot);
+    const retained = unchanged?.kind === ref.kind && unchanged.id === ref.id;
+    const mustBeSelectable = requireAllSelectable || !retained;
+    if (ref.kind === "area") {
+      const area = areaById.get(ref.id);
+      return Boolean(area) && (!mustBeSelectable || area?.archived_at === null);
+    }
+    if (ref.kind === "group") {
+      const group = groupById.get(ref.id);
+      return Boolean(group) && (!mustBeSelectable || group?.archived_at === null);
+    }
+    const item = libraryByKey.get(`${ref.kind}:${ref.id}`);
+    return Boolean(item) && (!mustBeSelectable || item?.selectable === true);
+  });
+}
+
+function organizationRuleReferenceEntries(definition: OrganizationRuleDefinition | null): { slot: string; ref: OrganizationRuleRef }[] {
+  if (!definition) return [];
+  if (definition.type === "minimum_count") return [
+    { slot: "trigger", ref: definition.trigger },
+    { slot: "target", ref: definition.target },
+  ];
+  return definition.scope ? [{ slot: "scope", ref: definition.scope }] : [];
 }
 
 export async function POST(request: NextRequest, context: RouteContext) {

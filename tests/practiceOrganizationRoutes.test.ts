@@ -8,6 +8,7 @@ const mockPrisma = {
   practiceOrganizationGroup: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
   practiceOrganizationBlock: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
   practiceOrganizationTemplate: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
+  practiceOrganizationRule: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
   practicePlanningPersonArea: { createMany: jest.fn(), deleteMany: jest.fn() },
   practicePlanningPersonGroup: { createMany: jest.fn(), deleteMany: jest.fn() },
   practiceOrganizationGroupArea: { createMany: jest.fn(), deleteMany: jest.fn() },
@@ -103,6 +104,12 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     db.practiceOrganizationBlock.create.mockResolvedValue({ id: "block-new" });
     db.practiceOrganizationTemplate.findMany.mockResolvedValue([]);
     db.practiceOrganizationTemplate.create.mockResolvedValue({ id: "template-new" });
+    db.practiceOrganizationRule.findMany.mockResolvedValue([]);
+    db.practiceOrganizationRule.findFirst.mockResolvedValue({
+      definition: { type: "prerequisite_check", instruction: "Gerät freigegeben", scope: null }, is_active: true,
+    });
+    db.practiceOrganizationRule.create.mockResolvedValue({ id: "rule-new" });
+    db.practiceOrganizationRule.updateMany.mockResolvedValue({ count: 1 });
     db.practicePlanningPersonArea.createMany.mockResolvedValue({ count: 1 });
     db.practicePlanningPersonGroup.createMany.mockResolvedValue({ count: 1 });
     db.practiceOrganizationGroupArea.createMany.mockResolvedValue({ count: 1 });
@@ -148,6 +155,99 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
       expect(model.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ practice_id: "practice-1" }) }));
     }
     expect(db.practicePlanningPerson.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("speichert nur validierte Organisationsregeln mit Praxisbezug und OWNER-Recht", async () => {
+    const definition = { type: "prerequisite_check", instruction: "Gerät freigegeben", scope: null };
+    const created = await POST(request("POST", { kind: "rule", definition }));
+    expect(created.status).toBe(201);
+    expect(db.practiceOrganizationRule.create).toHaveBeenCalledWith({ data: {
+      practice_id: "practice-1", definition, is_active: true,
+    } });
+    expect((await POST(request("POST", { kind: "rule", definition: { ...definition, instruction: " " } }))).status).toBe(422);
+    mockState.role = "USER";
+    expect((await POST(request("POST", { kind: "rule", definition }))).status).toBe(403);
+    expect(db.practiceOrganizationRule.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("aktualisiert eine Regel einschließlich ihres Aktivstatus nur innerhalb der Praxis", async () => {
+    const definition = { type: "prerequisite_check", instruction: "Gerät freigegeben", scope: null };
+    const response = await PATCH(request("PATCH", { definition, isActive: false }), params("rule", "rule-1"));
+    expect(response.status).toBe(200);
+    expect(db.practiceOrganizationRule.updateMany).toHaveBeenCalledWith({
+      where: { id: "rule-1", practice_id: "practice-1" }, data: { definition, is_active: false },
+    });
+  });
+
+  it("deaktiviert eine Regel trotz unveränderter archivierter Bereichs- und Bibliotheksreferenzen", async () => {
+    const definition = {
+      type: "minimum_count", trigger: blockRef, triggerCount: 1,
+      target: { kind: "area", id: "area-archived" }, requiredCount: 2,
+      startMinuteOfDay: null, endMinuteOfDay: null,
+    };
+    db.practiceOrganizationRule.findFirst.mockResolvedValueOnce({ definition, is_active: true });
+    db.practicePlanningArea.findMany.mockResolvedValueOnce([{ id: "area-archived", archived_at: new Date() }]);
+    db.practiceOrganizationBlock.findMany.mockResolvedValueOnce([{ id: blockRef.id, title: "Archivierter Inhalt", archived_at: new Date() }]);
+    const response = await PATCH(request("PATCH", { definition, isActive: false }), params("rule", "rule-1"));
+    expect(response.status).toBe(200);
+    expect(db.practicePlanningArea.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { practice_id: "practice-1", id: { in: ["area-archived"] } } }));
+    expect(db.practiceOrganizationRule.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "rule-1", practice_id: "practice-1" } }));
+  });
+
+  it("deaktiviert eine Regel mit archivierter Gruppe und erlaubt Feldänderungen bei unveränderter Bereichsreferenz", async () => {
+    const groupDefinition = { type: "prerequisite_check", instruction: "Check", scope: { kind: "group", id: "group-archived" } };
+    db.practiceOrganizationRule.findFirst.mockResolvedValueOnce({ definition: groupDefinition, is_active: true });
+    db.practiceOrganizationGroup.findMany.mockResolvedValueOnce([{ id: "group-archived", archived_at: new Date() }]);
+    expect((await PATCH(request("PATCH", { definition: groupDefinition, isActive: false }), params("rule", "rule-1"))).status).toBe(200);
+
+    const areaDefinition = { type: "prerequisite_check", instruction: "Alt", scope: { kind: "area", id: "area-archived" } };
+    const changedAreaDefinition = { ...areaDefinition, instruction: "Neu" };
+    db.practiceOrganizationRule.findFirst.mockResolvedValueOnce({ definition: areaDefinition, is_active: true });
+    db.practicePlanningArea.findMany.mockResolvedValueOnce([{ id: "area-archived", archived_at: new Date() }]);
+    expect((await PATCH(request("PATCH", { definition: changedAreaDefinition, isActive: true }), params("rule", "rule-1"))).status).toBe(200);
+    expect(db.practiceOrganizationRule.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({ data: { definition: changedAreaDefinition, is_active: true } }));
+  });
+
+  it.each([
+    ["area", { kind: "area", id: "area-archived" }],
+    ["group", { kind: "group", id: "group-archived" }],
+    ["library", { kind: "block", id: "block-archived" }],
+  ])("weist neu hinzugefügte archivierte %s-Referenzen ab", async (kind, ref) => {
+    const definition = { type: "prerequisite_check", instruction: "Check", scope: null };
+    db.practiceOrganizationRule.findFirst.mockResolvedValueOnce({ definition, is_active: false });
+    if (kind === "area") db.practicePlanningArea.findMany.mockResolvedValueOnce([{ id: ref.id, archived_at: new Date() }]);
+    if (kind === "group") db.practiceOrganizationGroup.findMany.mockResolvedValueOnce([{ id: ref.id, archived_at: new Date() }]);
+    if (kind === "library") db.practiceOrganizationBlock.findMany.mockResolvedValueOnce([{ id: ref.id, title: "Archiviert", archived_at: new Date() }]);
+    const response = await PATCH(request("PATCH", { definition: { ...definition, scope: ref }, isActive: false }), params("rule", "rule-1"));
+    expect(response.status).toBe(422);
+    expect(db.practiceOrganizationRule.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("verlangt bereinigte Referenzen zur Reaktivierung und erlaubt Entfernen oder Ersetzen", async () => {
+    const archived = { kind: "area", id: "area-archived" } as const;
+    const active = { kind: "area", id: "area-active" } as const;
+    const oldDefinition = { type: "prerequisite_check", instruction: "Check", scope: archived };
+    db.practiceOrganizationRule.findFirst.mockResolvedValueOnce({ definition: oldDefinition, is_active: false });
+    db.practicePlanningArea.findMany.mockResolvedValueOnce([{ id: archived.id, archived_at: new Date() }]);
+    expect((await PATCH(request("PATCH", { definition: oldDefinition, isActive: true }), params("rule", "rule-1"))).status).toBe(422);
+
+    db.practiceOrganizationRule.findFirst.mockResolvedValueOnce({ definition: oldDefinition, is_active: false });
+    expect((await PATCH(request("PATCH", { definition: { ...oldDefinition, scope: null }, isActive: false }), params("rule", "rule-1"))).status).toBe(200);
+
+    db.practiceOrganizationRule.findFirst.mockResolvedValueOnce({ definition: oldDefinition, is_active: false });
+    db.practicePlanningArea.findMany.mockResolvedValueOnce([{ id: active.id, archived_at: null }]);
+    expect((await PATCH(request("PATCH", { definition: { ...oldDefinition, scope: active }, isActive: true }), params("rule", "rule-1"))).status).toBe(200);
+  });
+
+  it("prüft OWNER und Praxisgrenze vor dem Lesen eines Regelstands", async () => {
+    mockState.role = "USER";
+    const definition = { type: "prerequisite_check", instruction: "Check", scope: null };
+    expect((await PATCH(request("PATCH", { definition, isActive: false }), params("rule", "rule-1"))).status).toBe(403);
+    expect(db.practiceOrganizationRule.findFirst).not.toHaveBeenCalled();
+    mockState.role = "OWNER";
+    db.practiceOrganizationRule.findFirst.mockResolvedValueOnce(null);
+    expect((await PATCH(request("PATCH", { definition, isActive: false }), params("rule", "foreign-rule"))).status).toBe(404);
+    expect(db.practiceOrganizationRule.findFirst).toHaveBeenCalledWith({ where: { id: "foreign-rule", practice_id: "practice-1" }, select: { definition: true, is_active: true } });
   });
 
   it("weist veraltete Bestätigungen und neue Zuordnungen nicht auswählbarer Fassungen ab", async () => {
