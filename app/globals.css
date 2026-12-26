@@ -1285,22 +1285,65 @@ summary {
   margin: 0;
 }
 
-.practice-organization-settings form {
-  display: flex;
-  flex-wrap: wrap;
+.practice-organization-settings form:not(.practice-organization-template-editor) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
   align-items: end;
   gap: 0.75rem;
   width: 100%;
 }
 
-.practice-organization-settings form > label {
+.practice-organization-settings label:not(.practice-organization-check) {
   display: grid;
   gap: 0.3rem;
-  flex: 1 1 13rem;
+  min-width: 0;
+}
+
+.practice-organization-settings input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+.practice-organization-settings select,
+.practice-organization-settings textarea {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+}
+
+.practice-organization-settings select {
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: var(--font-weight-normal);
+  line-height: 1.5;
+  color: var(--foreground);
+  background: var(--input-background);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.5rem 0.75rem;
+}
+
+.practice-organization-settings select:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.practice-organization-settings input[type="color"] {
+  width: 3rem;
+  height: 2.5rem;
+  padding: 0.2rem;
+}
+
+.practice-organization-settings form > button {
+  justify-self: start;
+}
+
+.practice-organization-settings form > fieldset,
+.practice-organization-settings form > .practice-organization-actions {
+  grid-column: 1 / -1;
+  min-width: 0;
 }
 
 .practice-organization-settings select[multiple] {
-  min-width: min(100%, 16rem);
+  min-height: 7rem;
 }
 
 .practice-organization-list {
@@ -1325,8 +1368,11 @@ summary {
 }
 
 .practice-organization-template-editor {
-  display: grid !important;
-  align-items: start !important;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  align-items: start;
+  gap: 0.75rem;
+  width: 100%;
   border: 1px solid var(--border);
   border-radius: 0.375rem;
   padding: 1rem;
@@ -1336,6 +1382,8 @@ summary {
   display: grid;
   gap: 0.65rem;
   width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   border: 1px solid var(--border);
   border-radius: 0.25rem;
   padding: 0.75rem;

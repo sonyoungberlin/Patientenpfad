@@ -1,8 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { PracticeRole } from "@prisma/client";
-import AppShell from "@/components/AppShell";
 import GoogleCalendarPlanningSettings from "@/components/practice/GoogleCalendarPlanningSettings";
-import { toAppShellAccount } from "@/lib/appShellAccount";
 import { requirePracticeRoleFromCookies } from "@/lib/authz";
 
 type SearchParams = Promise<{
@@ -27,13 +25,10 @@ export default async function GoogleCalendarPlanningSettingsPage({
   const errorCode = Array.isArray(params.error) ? params.error[0] : params.error;
 
   return (
-    <>
-      <AppShell account={toAppShellAccount(account)} />
-      <main className="practice-page" style={{ maxWidth: "72rem", width: "100%", marginInline: "auto" }}>
-        <h1>Kalenderplanung</h1>
-        <p className="text-muted">Praxisbezogene Google-Kalender für die Schichtübersicht.</p>
-        <GoogleCalendarPlanningSettings connected={connected} errorCode={errorCode} />
-      </main>
-    </>
+    <main className="practice-page" style={{ maxWidth: "72rem", width: "100%", marginInline: "auto" }}>
+      <h1>Kalenderplanung</h1>
+      <p className="text-muted">Praxisbezogene Google-Kalender für die Schichtübersicht.</p>
+      <GoogleCalendarPlanningSettings connected={connected} errorCode={errorCode} />
+    </main>
   );
 }
