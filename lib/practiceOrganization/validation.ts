@@ -20,12 +20,43 @@ export function parseContentRefs(value: unknown, maximum = 100): OrganizationCon
   return refs;
 }
 
+export type OrganizationReplacement = {
+  id: string;
+  action: OrganizationContentRef | null;
+  task: OrganizationContentRef | null;
+  groupId: string | null;
+  areaId: string | null;
+};
+
+export function parseReplacements(value: unknown): OrganizationReplacement[] | null {
+  if (!Array.isArray(value) || value.length > 50) return null;
+  const ids = new Set<string>();
+  const result: OrganizationReplacement[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry) || typeof entry.id !== "string" || !parseIdList([entry.id]) || ids.has(entry.id)) return null;
+    const action = entry.action === null ? null : parseContentRefs([entry.action])?.[0];
+    const task = entry.task === null ? null : parseContentRefs([entry.task])?.[0];
+    const groupId = entry.groupId;
+    const areaId = entry.areaId;
+    if (action === undefined || (!action && !groupId && !areaId) || task === undefined || (groupId !== null && (typeof groupId !== "string" || !parseIdList([groupId]))) ||
+      (areaId !== null && (typeof areaId !== "string" || !parseIdList([areaId])))) return null;
+    ids.add(entry.id);
+    result.push({ id: entry.id, action, task, groupId, areaId });
+  }
+  return result;
+}
+
+export function replacementActions(rules: OrganizationReplacement[]): OrganizationContentRef[] {
+  return rules.flatMap(({ action }) => action ? [action] : []);
+}
+
 export type OrganizationFunctionSlot = {
   id: string;
   title: string;
   blockIds: string[];
   suggestedPersonId: string | null;
   sortOrder: number;
+  replacements?: OrganizationReplacement[];
 };
 
 export type OrganizationTemplateGroup = {
@@ -147,7 +178,9 @@ function validateFunctionSlots(
         ? entry.suggestedPersonId
         : undefined;
     if (!title || !blockIds || sortOrder === null || suggestedPersonId === undefined) return null;
-    functions.push({ id: entry.id, title, blockIds, suggestedPersonId, sortOrder });
+    const replacements = entry.replacements === undefined ? undefined : parseReplacements(entry.replacements);
+    if (replacements === null || replacements?.some(({ task }) => task && (task.kind !== "block" || !blockIds.includes(task.id)))) return null;
+    functions.push({ id: entry.id, title, blockIds, suggestedPersonId, sortOrder, ...(replacements ? { replacements } : {}) });
   }
   return functions;
 }

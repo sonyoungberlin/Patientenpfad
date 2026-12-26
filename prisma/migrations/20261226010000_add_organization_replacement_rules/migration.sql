@@ -1,0 +1,1 @@
+ALTER TABLE "PracticeOrganizationGroup" ADD COLUMN "replacement_rules" JSONB;

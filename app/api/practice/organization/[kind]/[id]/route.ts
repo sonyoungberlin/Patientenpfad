@@ -5,9 +5,11 @@ import { prisma } from "@/lib/prisma";
 import { requirePracticeOrganizationOwner } from "@/lib/practiceOrganization/access";
 import { canAddOrganizationContent, readOrganizationLibrary, validateTemplateContent } from "@/lib/practiceOrganization/library";
 import { collectTaskStandards, confirmTaskStandard, emptyTaskProfile, parseTaskProfile, sameConfirmation } from "@/lib/practiceOrganization/taskProfile";
+import { templateReplacements, validateReplacementReferences } from "@/lib/practiceOrganization/replacements";
 import {
   contentKey,
   parseContentRefs,
+  parseReplacements,
   parseIdList,
   parseLabel,
   parseSortOrder,
@@ -237,11 +239,15 @@ async function updateGroup(practiceId: string, id: string, body: Record<string, 
   const archivedAt = parseArchivedAt(body.archived);
   if (!name || sortOrder === null || !areaIds || !personIds || window === undefined || archivedAt === undefined) return invalidInput();
   if (!(await hasAreas(practiceId, areaIds, true)) || !(await hasPeople(practiceId, personIds))) return invalidReferences();
-  const exists = await prisma.practiceOrganizationGroup.findFirst({ where: { id, practice_id: practiceId }, select: { content_refs: true } });
+  const exists = await prisma.practiceOrganizationGroup.findFirst({ where: { id, practice_id: practiceId }, select: { content_refs: true, replacement_rules: true } });
   if (!exists) return notFound();
   const previousContent = parseContentRefs(exists.content_refs) ?? [];
   const content = body.content === undefined ? undefined : parseContentRefs(body.content);
-  if (content === null) return invalidInput();
+  const previousReplacements = parseReplacements(exists.replacement_rules) ?? [];
+  const replacements = body.replacements === undefined ? previousReplacements : parseReplacements(body.replacements);
+  if (content === null || !replacements || replacements.some(({ task }) => task &&
+    !(content ?? previousContent).some((ref) => contentKey(ref) === contentKey(task)))) return invalidInput();
+  if (!(await validateReplacementReferences(practiceId, replacements, previousReplacements))) return invalidReferences();
   if (content && !(await canAddOrganizationContent(practiceId, content, previousContent))) return invalidReferences();
 
   await prisma.$transaction(async (tx) => {
@@ -254,6 +260,7 @@ async function updateGroup(practiceId: string, id: string, body: Record<string, 
         end_minute_of_day: window?.endMinuteOfDay ?? null,
         archived_at: archivedAt,
         ...(content ? { content_refs: content } : {}),
+        ...(body.replacements !== undefined ? { replacement_rules: replacements } : {}),
       },
     });
     await tx.practiceOrganizationGroupArea.deleteMany({ where: { practice_id: practiceId, group_id: id } });
@@ -274,6 +281,8 @@ async function updateTemplate(practiceId: string, id: string, body: Record<strin
   if (!(await hasTemplateReferences(practiceId, structure))) return invalidReferences();
   const exists = await prisma.practiceOrganizationTemplate.findFirst({ where: { id, practice_id: practiceId }, select: { structure: true } });
   if (!exists) return notFound();
+  if (!(await validateReplacementReferences(practiceId, templateReplacements(structure),
+    templateReplacements(validateTemplateStructure(exists.structure))))) return invalidReferences();
   if (!(await validateTemplateContent(practiceId, structure, validateTemplateStructure(exists.structure)))) return invalidReferences();
 
   await prisma.$transaction(async (tx) => {

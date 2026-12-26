@@ -2,6 +2,7 @@ const mockPrisma = {
   practiceOrganizationGroup: { findMany: jest.fn() },
   practicePlanningArea: { findMany: jest.fn() },
   practicePlanningPerson: { findMany: jest.fn() },
+  practiceOrganizationTemplate: { findFirst: jest.fn(), findMany: jest.fn() },
 };
 const mockReadLibrary = jest.fn();
 
@@ -9,10 +10,21 @@ jest.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 jest.mock("@/lib/practiceOrganization/library", () => ({ readOrganizationLibrary: mockReadLibrary }));
 
 import { buildOrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanBuilder";
+import { isOrganizationPlanSnapshot, parseOrganizationPlanDraft, planTaskSuitability, type OrganizationPlanDraft } from "@/lib/office/planning/organizationPlanSnapshot";
+import { emptyTaskProfile } from "@/lib/practiceOrganization/taskProfile";
 import { prisma } from "@/lib/prisma";
 
 const db = prisma as unknown as typeof mockPrisma;
 const ref = { kind: "block" as const, id: "block-1" };
+const action = { kind: "block" as const, id: "block-action" };
+const secondAction = { kind: "block" as const, id: "block-action-2" };
+const alex = { id: "person-1", name: "Alex", initials: "A", color: "#246b8e" };
+const robin = { id: "person-2", name: "Robin", initials: "R", color: "#000000" };
+const build = (input: OrganizationPlanDraft, extra: Partial<Parameters<typeof buildOrganizationPlanSnapshot>[0]> = {}) =>
+  buildOrganizationPlanSnapshot({ practiceId: "practice-1", startDate: "2026-12-28", endDate: "2026-12-28", draft: input, workloadBaseline: null, ...extra });
+const task = (id: string, context: string, assignedPersonId: string | null = null) => ({
+  id, ref, context, assignedPersonId, startMinuteOfDay: 480, endMinuteOfDay: 510,
+});
 const draft = {
   snapshotVersion: 2 as const,
   groups: [{ id: "draft-group-1", sourceGroupId: null, date: "2026-12-28", name: "Früh", sortOrder: 0,
@@ -64,5 +76,78 @@ describe("Organisationsplan-Snapshotbuilder", () => {
     const result = await buildOrganizationPlanSnapshot({ practiceId: "practice-1", startDate: "2026-12-28", endDate: "2026-12-28", draft: invalidDraft, workloadBaseline: null });
     expect(result).toBeNull();
     expect(db.practiceOrganizationGroup.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ practice_id: "practice-1" }) }));
+  });
+
+  it("bewahrt Einzelzuständigkeiten, Kontexte und Profilstand bei Wechsel der Paketperson", async () => {
+    db.practicePlanningPerson.findMany.mockResolvedValue([
+      { ...alex, task_profile: { ...emptyTaskProfile(), added: [ref] } },
+      { ...robin, task_profile: { ...emptyTaskProfile(), excluded: [ref] } },
+    ]);
+    const group = { ...draft.groups[0], areaIds: [], packagePersonId: alex.id,
+      tasks: [{ ...task("standard", "Anmeldung", robin.id), fromPackage: true as const }, task("labor", "Labor")] };
+    const first = await build({ ...draft, groups: [group] });
+    expect(first?.groups[0]).toMatchObject({ packagePerson: alex, tasks: [
+      { id: "standard", context: "Anmeldung", assignedPerson: robin }, { id: "labor", context: "Labor", assignedPerson: null },
+    ] });
+    expect(planTaskSuitability(first?.taskProfiles, alex.id, ref)).toBe("included");
+    expect(planTaskSuitability(first?.taskProfiles, robin.id, ref)).toBe("excluded");
+    expect(planTaskSuitability(first?.taskProfiles, robin.id, action)).toBe("unknown");
+
+    db.practicePlanningPerson.findMany.mockResolvedValue([{ ...robin, task_profile: { ...emptyTaskProfile(), added: [ref] } }]);
+    mockReadLibrary.mockClear();
+    const result = await build({ ...draft, groups: [{ ...group, packagePersonId: robin.id, tasks: undefined }] }, { previous: first });
+    expect(result?.groups[0]).toMatchObject({ packagePerson: robin, tasks: first?.groups[0].tasks });
+    expect(result?.taskProfiles).toEqual(first?.taskProfiles);
+    expect(mockReadLibrary).not.toHaveBeenCalled();
+    expect(await build({ ...draft, groups: [{ ...group, tasks: [task("foreign", "Labor", "foreign-person")] }] })).toBeNull();
+  });
+
+  it("friert Gruppen- und Vorlagenvorgaben ein, übernimmt aber nur ausdrücklich ausgewählte Ersatzhandlungen", async () => {
+    const forPackage = { id: "group-rule", action, task: null, groupId: "alternative", areaId: "area-1" };
+    const forTask = { id: "task-rule", action: secondAction, task: ref, groupId: null, areaId: null };
+    const forFunction = { id: "slot-rule", action: null, task: null, groupId: "alternative", areaId: null };
+    db.practiceOrganizationGroup.findMany.mockResolvedValueOnce([{ id: "source-group", archived_at: null, replacement_rules: [forPackage, forTask] }])
+      .mockResolvedValueOnce([{ id: "alternative", name: "Ersatzteam" }]);
+    db.practiceOrganizationTemplate.findFirst.mockResolvedValue({ structure: { version: 2, groups: [{ groupId: "source-group", sortOrder: 0,
+      sharedBlockIds: [], functions: [{ id: "function-1", title: "Anmeldung", sortOrder: 0, blockIds: [], replacements: [forFunction] }] }], ungroupedFunctions: [] } });
+    db.practicePlanningPerson.findMany.mockResolvedValue([alex, robin]);
+    mockReadLibrary.mockResolvedValue([ref, action, secondAction].map((item) => ({ ...item, title: item.id, description: null, notices: [], availableForPlan: true })));
+    const group = { ...draft.groups[0], sourceGroupId: "source-group", areaIds: [], packagePersonId: alex.id,
+      tasks: [{ ...task("standard", "Anmeldung"), fromPackage: true as const }, task("labor", "Labor")] };
+    const first = await build({ ...draft, groups: [group] }, { sourceTemplateId: "template-1" });
+    expect(first?.groups[0].tasks?.map(({ id }) => id)).toEqual(["standard", "labor"]);
+    expect(first?.groups[0].replacements).toMatchObject([
+      { ...forPackage, groupName: "Ersatzteam", areaName: "Empfang", content: { title: action.id } },
+      { ...forTask, content: { title: secondAction.id } },
+    ]);
+    expect(first?.groups[0].functions[0].replacements).toMatchObject([{ ...forFunction, content: null }]);
+    expect(db.practiceOrganizationTemplate.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ practice_id: "practice-1" }) }));
+
+    db.practiceOrganizationGroup.findMany.mockResolvedValue([{ id: "source-group", archived_at: null, replacement_rules: [] }]);
+    mockReadLibrary.mockClear();
+    const manual = [
+      { ...task("manual-package", "", alex.id), ref: action, replacementId: "group-rule" },
+      { ...task("manual-lab", "Labor", robin.id), ref: secondAction, replacementId: "task-rule", replacesTaskId: "labor" },
+    ];
+    const adopted = await build({ ...draft, groups: [{ ...group, tasks: [...group.tasks, ...manual] }] }, { previous: first });
+    expect(isOrganizationPlanSnapshot(JSON.parse(JSON.stringify(adopted)))).toBe(true);
+    expect(adopted?.groups[0].tasks?.slice(2)).toMatchObject([
+      { replacementId: "group-rule", assignedPerson: alex, content: { title: action.id } },
+      { replacementId: "task-rule", replacesTaskId: "labor", assignedPerson: robin },
+    ]);
+    expect(adopted?.groups[0].replacements).toEqual(first?.groups[0].replacements);
+    expect(mockReadLibrary).not.toHaveBeenCalled();
+    expect(await build({ ...draft, groups: [{ ...group, tasks: [...group.tasks, { ...manual[1], replacesTaskId: "missing" }] }] }, { previous: first })).toBeNull();
+  });
+
+  it("prüft eindeutige Aufgabeninstanzen und belässt ein historisches Profil unbekannt", async () => {
+    const group = { ...draft.groups[0], tasks: [task("same", "Anmeldung"), task("same", "Labor")] };
+    expect(parseOrganizationPlanDraft({ ...draft, groups: [group] })).toBeNull();
+    const newPlan = await build(draft);
+    const previous = { ...newPlan, taskProfiles: undefined };
+    db.practicePlanningPerson.findMany.mockResolvedValue([{ ...alex, task_profile: { ...emptyTaskProfile(), added: [ref] } }]);
+    const result = await build(draft, { previous });
+    expect(result?.taskProfiles).toBeUndefined();
+    expect(planTaskSuitability(result?.taskProfiles, alex.id, ref)).toBe("unknown");
   });
 });

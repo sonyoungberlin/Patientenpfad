@@ -1,14 +1,16 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { contentKey, type OrganizationContentRef, type OrganizationFunctionSlot, type OrganizationTemplateGroup, type OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
+import { contentKey, parseReplacements, type OrganizationContentRef, type OrganizationFunctionSlot, type OrganizationReplacement, type OrganizationTemplateGroup, type OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
 import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
 import type { TaskProfile } from "@/lib/practiceOrganization/taskProfile";
 import OrganizationContentPicker, { OrganizationContentPreview } from "./OrganizationContentPicker";
 import TaskProfileEditor from "./TaskProfileEditor";
+import OrganizationReplacementEditor from "./OrganizationReplacementEditor";
 
 type Area = { id: string; name: string; sort_order: number; archived_at: string | null };
 type Group = {
+  replacement_rules?: unknown;
   id: string;
   name: string;
   sort_order: number;
@@ -42,6 +44,8 @@ export default function OrganizationSettingsClient() {
   const [templateSearch, setTemplateSearch] = useState("");
   const [newGroupContent, setNewGroupContent] = useState<OrganizationContentRef[]>([]);
   const [groupContentEdits, setGroupContentEdits] = useState<Record<string, OrganizationContentRef[]>>({});
+  const [newGroupReplacements, setNewGroupReplacements] = useState<OrganizationReplacement[]>([]);
+  const [groupReplacementEdits, setGroupReplacementEdits] = useState<Record<string, OrganizationReplacement[]>>({});
 
   async function loadSettings() {
     const response = await fetch("/api/practice/organization", { cache: "no-store" });
@@ -211,8 +215,8 @@ export default function OrganizationSettingsClient() {
           if (await mutate("/api/practice/organization", "POST", {
             kind: "group", name: text(data, "name"), sortOrder: number(data, "sortOrder"),
             startTime: text(data, "startTime"), endTime: text(data, "endTime"),
-            areaIds: values(data, "areaIds"), personIds: values(data, "personIds"), content: newGroupContent,
-          }, form)) setNewGroupContent([]);
+            areaIds: values(data, "areaIds"), personIds: values(data, "personIds"), content: newGroupContent, replacements: newGroupReplacements,
+          }, form)) { setNewGroupContent([]); setNewGroupReplacements([]); }
         }}>
           <label>Bezeichnung <input name="name" maxLength={100} required disabled={busy} /></label>
           <label>Start <input name="startTime" type="time" disabled={busy} /></label>
@@ -221,6 +225,7 @@ export default function OrganizationSettingsClient() {
           <MultiSelect label="Bereiche (optional)" name="areaIds" options={activeAreas.map((area) => ({ id: area.id, label: area.name }))} selected={[]} disabled={busy} />
           <MultiSelect label="Planpersonen (optional)" name="personIds" options={settings.people.map((person) => ({ id: person.id, label: person.name }))} selected={[]} disabled={busy} />
           <OrganizationContentPicker label="Standardinhalte" library={library} selected={newGroupContent} onChange={setNewGroupContent} disabled={busy} />
+          <OrganizationReplacementEditor rules={newGroupReplacements} tasks={newGroupContent} groups={settings.groups} areas={settings.areas} library={library} busy={busy} onChange={setNewGroupReplacements} />
           <button type="submit" disabled={busy}>Gruppe hinzufügen</button>
         </form>
         <div className="practice-organization-list">
@@ -238,6 +243,7 @@ export default function OrganizationSettingsClient() {
                   areaIds: values(data, "areaIds"),
                   personIds: values(data, "personIds"),
                   content: groupContentEdits[group.id] ?? group.content_refs,
+                  replacements: groupReplacementEdits[group.id] ?? parseReplacements(group.replacement_rules) ?? [],
                   archived: Boolean(group.archived_at),
                 });
               }}>
@@ -249,6 +255,9 @@ export default function OrganizationSettingsClient() {
                 <MultiSelect label="Planpersonen" name="personIds" options={settings.people.map((person) => ({ id: person.id, label: person.name }))} selected={group.personIds} disabled={busy} />
                 <OrganizationContentPicker label="Standardinhalte" library={library} selected={groupContentEdits[group.id] ?? group.content_refs} disabled={busy}
                   onChange={(content) => setGroupContentEdits((current) => ({ ...current, [group.id]: content }))} />
+                <OrganizationReplacementEditor rules={groupReplacementEdits[group.id] ?? parseReplacements(group.replacement_rules) ?? []}
+                  tasks={groupContentEdits[group.id] ?? group.content_refs} groups={settings.groups} areas={settings.areas} library={library} busy={busy}
+                  onChange={(rules) => setGroupReplacementEdits((current) => ({ ...current, [group.id]: rules }))} />
                 <button type="submit" disabled={busy}>Speichern</button>
                 <button type="button" disabled={busy} onClick={() => archiveEntity("group", group, {
                   name: group.name,
@@ -305,6 +314,7 @@ export default function OrganizationSettingsClient() {
         <p className="text-muted">Vorlagen legen Gruppen und Funktionen vor. Die spätere Besetzung eines konkreten Plans bleibt manuell.</p>
         <TemplateEditor
           groups={settings.groups}
+          areas={settings.areas}
           library={library}
           blocks={settings.blocks}
           people={settings.people}
@@ -321,6 +331,7 @@ export default function OrganizationSettingsClient() {
                 template={template}
                 library={library}
                 groups={settings.groups}
+                areas={settings.areas}
                 blocks={settings.blocks}
                 people={settings.people}
                 busy={busy}
@@ -342,6 +353,7 @@ export default function OrganizationSettingsClient() {
 type TemplateEditorProps = {
   template?: Template;
   groups: Group[];
+  areas: Area[];
   library: OrganizationLibraryItem[];
   blocks: Block[];
   people: Person[];
@@ -352,7 +364,7 @@ type TemplateEditorProps = {
   onArchive?: () => void;
 };
 
-function TemplateEditor({ template, groups, library, blocks, people, busy, submitLabel, onSave, onDuplicate, onArchive }: TemplateEditorProps) {
+function TemplateEditor({ template, groups, areas, library, blocks, people, busy, submitLabel, onSave, onDuplicate, onArchive }: TemplateEditorProps) {
   const [structure, setStructure] = useState(template?.structure ?? EMPTY_STRUCTURE);
   const [targetGroupId, setTargetGroupId] = useState("");
   const [newFunctionTitle, setNewFunctionTitle] = useState("");
@@ -416,6 +428,8 @@ function TemplateEditor({ template, groups, library, blocks, people, busy, submi
       <legend>Funktionsplatz</legend>
       <label>Funktion <input value={slot.title} maxLength={100} required onChange={(event) => changeSlot(groupId, slot.id, { title: event.target.value })} disabled={busy} /></label>
       <MultiSelect label="Organisationsbausteine" name={`slot-${slot.id}`} options={blockOptions} selected={slot.blockIds} disabled={busy} onChange={(ids) => changeSlot(groupId, slot.id, { blockIds: ids })} />
+      <OrganizationReplacementEditor rules={slot.replacements ?? []} tasks={slot.blockIds.map((id) => ({ kind: "block", id }))}
+        groups={groups} areas={areas} library={library} busy={busy} onChange={(replacements) => changeSlot(groupId, slot.id, { replacements })} />
       <label>Optionale Personenvorgabe
         <select value={slot.suggestedPersonId ?? ""} onChange={(event) => changeSlot(groupId, slot.id, { suggestedPersonId: event.target.value || null })} disabled={busy}>
           <option value="">Keine Vorgabe</option>

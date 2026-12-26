@@ -30,7 +30,7 @@ jest.mock("@/lib/authz", () => ({ getCurrentPracticeRole: jest.fn(() => mockStat
 
 import { NextRequest } from "next/server";
 import { GET as listPlans, POST as createPlan } from "@/app/api/office/organization-plans/route";
-import { DELETE as deletePlan, PATCH as updatePlan } from "@/app/api/office/organization-plans/[id]/route";
+import { DELETE as deletePlan, GET as getPlan, PATCH as updatePlan } from "@/app/api/office/organization-plans/[id]/route";
 
 function request(url: string, method = "GET", body?: unknown) {
   return new NextRequest(url, {
@@ -117,6 +117,47 @@ describe("Organisationsplan-Routen", () => {
     expect(response.status).toBe(409);
     expect(result).toMatchObject({ code: "VERSION_CONFLICT", version: 4 });
     expect(mockPlanUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "plan-1", practice_id: "practice-1", version: 3 } }));
+  });
+
+  it("erlaubt USER das Speichern und Kopieren konkreter Ersatzhandlungen samt eingefrorenem Snapshot", async () => {
+    mockState.role = "USER";
+    const person = { id: "person-1", name: "Alex", initials: "A", color: "#246b8e" };
+    const action = { id: "block-1", kind: "block" };
+    const content = { ...action, title: "Termine umorganisieren", description: null, version: null, notices: [] };
+    const task = { id: "task-1", ref: action, context: "Anmeldung", startMinuteOfDay: null, endMinuteOfDay: null, assignedPersonId: person.id, replacementId: "rule-1" };
+    const prepared = { id: "rule-1", action, task: null, groupId: null, areaId: null, groupName: null, areaName: null, content };
+    const fn = { id: "fn-1", title: "Praxisorganisation", sortOrder: 0, note: "", content: [] };
+    const source = { id: "plan-1", practice_id: "practice-1", title: "Plan", start_date: new Date("2026-12-28T00:00:00.000Z"),
+      end_date: new Date("2026-12-28T00:00:00.000Z"), time_zone: "Europe/Berlin", note: null,
+      source_template_id: null, source_template_title: null, version: 3, snapshot: { snapshotVersion: 2, workloadBaseline: null,
+        groups: [], ungroupedFunctions: [{ ...fn, assignedPerson: null, suggestedPerson: null, tasks: [], replacements: [prepared] }],
+        taskProfiles: [{ personId: person.id, included: [action], excluded: [] }] } };
+    const args = { params: Promise.resolve({ id: source.id }) };
+    const url = `https://patientenpfad.teamwork.contact/api/office/organization-plans/${source.id}`;
+    const retainedTask = { id: task.id, context: task.context, startMinuteOfDay: null, endMinuteOfDay: null,
+      replacementId: task.replacementId, assignedPerson: person, content };
+    const saved = { ...source, version: 4, snapshot: { ...source.snapshot,
+      ungroupedFunctions: [{ ...source.snapshot.ungroupedFunctions[0], tasks: [retainedTask] }] } };
+    mockPeopleFindMany.mockResolvedValue([person]);
+    mockPlanFindFirst.mockResolvedValueOnce(source).mockResolvedValue(saved);
+    mockPlanUpdateMany.mockResolvedValue({ count: 1 });
+    const response = await updatePlan(request(url, "PATCH", {
+      version: 3, title: "Plan", startDate: "2026-12-28", endDate: "2026-12-28", note: "", sourceTemplateId: null,
+      workloadBaselineAction: "preserve", snapshot: { snapshotVersion: 2, groups: [], ungroupedFunctions: [
+        { ...fn, assignedPersonId: null, suggestedPersonId: null, tasks: [task] },
+      ] },
+    }), args);
+    expect(response.status).toBe(200);
+    expect(mockPlanUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: source.id, practice_id: "practice-1", version: 3 }, data: expect.objectContaining({ snapshot: saved.snapshot }),
+    }));
+    expect((await (await getPlan(request(url), args)).json()).plan.snapshot).toEqual(saved.snapshot);
+    const copy = await createPlan(request("https://patientenpfad.teamwork.contact/api/office/organization-plans", "POST", { copyFromId: source.id }));
+    expect(copy.status).toBe(201);
+    expect(mockPlanCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ snapshot: saved.snapshot }) }));
+    expect(mockPlanFindFirst).toHaveBeenLastCalledWith({ where: { id: source.id, practice_id: "practice-1" } });
+    expect(mockReadLibrary).not.toHaveBeenCalled();
+    expect(mockCaptureBaseline).not.toHaveBeenCalled();
   });
 
   it("lässt Vorlagen mit einzelnen archivierten Inhalten offen und kennzeichnet die manuelle Bereinigung", async () => {

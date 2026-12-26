@@ -3,6 +3,8 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requirePracticeOrganizationOwner } from "@/lib/practiceOrganization/access";
 import { parseTaskProfile } from "@/lib/practiceOrganization/taskProfile";
+import { templateReplacements, validateReplacementReferences } from "@/lib/practiceOrganization/replacements";
+import { contentKey, parseReplacements, replacementActions } from "@/lib/practiceOrganization/validation";
 import { canAddOrganizationContent, readOrganizationLibrary, templateContentRefs, validateTemplateContent } from "@/lib/practiceOrganization/library";
 import {
   parseContentRefs,
@@ -54,6 +56,8 @@ export async function GET(request: NextRequest) {
     const profiles = people.map((person) => parseTaskProfile(person.task_profile));
     const library = await readOrganizationLibrary(practiceId, [
       ...groups.flatMap((group) => parseContentRefs(group.content_refs) ?? []),
+      ...groups.flatMap((group) => replacementActions(parseReplacements(group.replacement_rules) ?? [])),
+      ...templates.flatMap((template) => replacementActions(templateReplacements(validateTemplateStructure(template.structure)))),
       ...templates.flatMap((template) => templateContentRefs(validateTemplateStructure(template.structure))),
       ...profiles.flatMap((profile) => profile ? [...profile.confirmed.map(({ ref }) => ref), ...profile.excluded, ...profile.added] : []),
     ], true);
@@ -137,8 +141,11 @@ export async function POST(request: NextRequest) {
         const areaIds = parseIdList(body.areaIds ?? []);
         const personIds = parseIdList(body.personIds ?? []);
         const content = parseContentRefs(body.content ?? []);
+        const replacements = parseReplacements(body.replacements ?? []);
         const window = parseTimeWindow(body.startTime ?? null, body.endTime ?? null);
-        if (!name || sortOrder === null || !areaIds || !personIds || !content || window === undefined) return invalidInput();
+        if (!name || sortOrder === null || !areaIds || !personIds || !content || !replacements || window === undefined ||
+          replacements.some(({ task }) => task && !content.some((ref) => contentKey(ref) === contentKey(task)))) return invalidInput();
+        if (!(await validateReplacementReferences(practiceId, replacements))) return invalidReferences();
         if (!(await hasAreas(practiceId, areaIds)) || !(await hasPeople(practiceId, personIds)) || !(await canAddOrganizationContent(practiceId, content))) return invalidReferences();
         const group = await prisma.$transaction(async (tx) => {
           const created = await tx.practiceOrganizationGroup.create({
@@ -149,6 +156,7 @@ export async function POST(request: NextRequest) {
               start_minute_of_day: window?.startMinuteOfDay ?? null,
               end_minute_of_day: window?.endMinuteOfDay ?? null,
               content_refs: content,
+              ...(replacements.length ? { replacement_rules: replacements } : {}),
             },
           });
           if (areaIds.length) await tx.practiceOrganizationGroupArea.createMany({ data: areaIds.map((area_id) => ({ practice_id: practiceId, group_id: created.id, area_id })) });
@@ -171,6 +179,7 @@ export async function POST(request: NextRequest) {
         const sortOrder = parseSortOrder(body.sortOrder ?? 0);
         const structure = validateTemplateStructure(body.structure);
         if (!title || description === undefined || sortOrder === null || !structure) return invalidInput();
+        if (!(await validateReplacementReferences(practiceId, templateReplacements(structure)))) return invalidReferences();
         if (!(await hasTemplateReferences(practiceId, structure)) || !(await validateTemplateContent(practiceId, structure))) return invalidReferences();
         const template = await prisma.$transaction(async (tx) => {
           const created = await tx.practiceOrganizationTemplate.create({

@@ -7,9 +7,11 @@ import { requireOrganizationPlanAccess } from "@/lib/office/planning/organizatio
 import { parseBaselineAction, parseNote, parseRange, parseTitle, readTemplate } from "@/lib/office/planning/organizationPlanApi";
 import { captureOrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanBaseline";
 import { buildOrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanBuilder";
+import { readPlanTaskProfiles } from "@/lib/office/planning/organizationPlanProfiles";
 import { isOrganizationPlanSnapshot, parseOrganizationPlanDraft, validDateKey, type OrganizationPlanDraft } from "@/lib/office/planning/organizationPlanSnapshot";
 import { readOrganizationLibrary } from "@/lib/practiceOrganization/library";
-import { contentKey, parseContentRefs, resolveGroupContent, validateTemplateStructure, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
+import { templateReplacements } from "@/lib/practiceOrganization/replacements";
+import { contentKey, parseContentRefs, parseReplacements, replacementActions, resolveGroupContent, validateTemplateStructure, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
 
 export async function GET(request: NextRequest) {
   const auth = await requireOrganizationPlanAccess(request);
@@ -18,7 +20,7 @@ export async function GET(request: NextRequest) {
   try {
     if (request.nextUrl.searchParams.get("catalog") === "1") {
       const [people, areas, groups, templates, blocks] = await Promise.all([
-        prisma.practicePlanningPerson.findMany({ where: { practice_id: practiceId }, orderBy: [{ position: "asc" }, { name: "asc" }], select: { id: true, name: true, initials: true, color: true } }),
+        prisma.practicePlanningPerson.findMany({ where: { practice_id: practiceId }, orderBy: [{ position: "asc" }, { name: "asc" }], select: { id: true, name: true, initials: true, color: true, task_profile: true } }),
         prisma.practicePlanningArea.findMany({ where: { practice_id: practiceId, archived_at: null }, orderBy: [{ sort_order: "asc" }, { name: "asc" }], select: { id: true, name: true, sort_order: true } }),
         prisma.practiceOrganizationGroup.findMany({ where: { practice_id: practiceId }, orderBy: [{ sort_order: "asc" }, { name: "asc" }], include: { area_memberships: true, person_memberships: true } }),
         prisma.practiceOrganizationTemplate.findMany({ where: { practice_id: practiceId, archived_at: null }, orderBy: [{ sort_order: "asc" }, { title: "asc" }] }),
@@ -27,6 +29,8 @@ export async function GET(request: NextRequest) {
       const structures = templates.map((template) => ({ template, structure: validateTemplateStructure(template.structure) }));
       const refs = [
         ...groups.flatMap((group) => parseContentRefs(group.content_refs) ?? []),
+        ...groups.flatMap((group) => replacementActions(parseReplacements(group.replacement_rules) ?? [])),
+        ...structures.flatMap(({ structure }) => replacementActions(templateReplacements(structure))),
         ...structures.flatMap(({ structure }) => structure?.groups.flatMap((group) => [
           ...(group.additionalContent ?? []), ...(group.omittedContent ?? []),
           ...group.sharedBlockIds.map((id) => ({ kind: "block" as const, id })),
@@ -68,7 +72,8 @@ export async function GET(request: NextRequest) {
         ok: true,
         timeZone: PLANNING_TIME_ZONE,
         canDelete: getCurrentPracticeRole(auth.account) === PracticeRole.OWNER,
-        people,
+        people: people.map(({ id, name, initials, color }) => ({ id, name, initials, color })),
+        taskProfiles: await readPlanTaskProfiles(practiceId, people),
         areas,
         groups: groups.map((group) => ({ ...group, areaIds: group.area_memberships.map((item) => item.area_id), personIds: group.person_memberships.map((item) => item.person_id), area_memberships: undefined, person_memberships: undefined, content_refs: parseContentRefs(group.content_refs) ?? [] })),
         templates: templateOptions,
@@ -142,6 +147,7 @@ export async function POST(request: NextRequest) {
       startDate: body.startDate as string,
       endDate: body.endDate as string,
       draft,
+      sourceTemplateId: template?.id,
       workloadBaseline: baselineResult.baseline,
     });
     if (!snapshot) return invalidReferences();

@@ -1,4 +1,4 @@
-import type { OrganizationContentRef } from "@/lib/practiceOrganization/validation";
+import { contentKey, parseReplacements, type OrganizationContentRef, type OrganizationReplacement } from "@/lib/practiceOrganization/validation";
 
 export const ORGANIZATION_PLAN_SNAPSHOT_VERSION = 2 as const;
 export type OrganizationPlanBaselineAction = "preserve" | "capture" | "clear";
@@ -21,6 +21,29 @@ export type OrganizationPlanContentSnapshot = OrganizationContentRef & {
   steps?: { id: string; processId: string; title: string; version: number; standards: { title: string; decision?: string; criteria: string[]; implementation: string }[] }[];
 };
 
+export type OrganizationPlanTaskInput = {
+  id: string;
+  ref: OrganizationContentRef;
+  context: string;
+  startMinuteOfDay: number | null;
+  endMinuteOfDay: number | null;
+  assignedPersonId: string | null;
+  replacementId?: string;
+  replacesTaskId?: string;
+  fromPackage?: true;
+};
+
+export type OrganizationPlanReplacement = OrganizationReplacement & {
+  content: OrganizationPlanContentSnapshot | null;
+  groupName: string | null;
+  areaName: string | null;
+};
+
+export type OrganizationPlanTask = Omit<OrganizationPlanTaskInput, "ref" | "assignedPersonId"> & {
+  content: OrganizationPlanContentSnapshot;
+  assignedPerson: OrganizationPlanPersonSnapshot | null;
+};
+
 export type OrganizationPlanFunction = {
   id: string;
   title: string;
@@ -29,6 +52,8 @@ export type OrganizationPlanFunction = {
   suggestedPerson: OrganizationPlanPersonSnapshot | null;
   note: string;
   content: OrganizationPlanContentSnapshot[];
+  tasks?: OrganizationPlanTask[];
+  replacements?: OrganizationPlanReplacement[];
 };
 
 export type OrganizationPlanPersonSnapshot = {
@@ -49,9 +74,12 @@ export type OrganizationPlanGroupSnapshot = {
   areaIds: string[];
   areaNames: string[];
   people: OrganizationPlanPersonSnapshot[];
+  packagePerson?: OrganizationPlanPersonSnapshot | null;
   note: string;
   content: OrganizationPlanContentSnapshot[];
   functions: OrganizationPlanFunction[];
+  tasks?: OrganizationPlanTask[];
+  replacements?: OrganizationPlanReplacement[];
 };
 
 export type OrganizationPlanSnapshot = {
@@ -59,18 +87,35 @@ export type OrganizationPlanSnapshot = {
   workloadBaseline: OrganizationPlanWorkloadBaseline | null;
   groups: OrganizationPlanGroupSnapshot[];
   ungroupedFunctions: OrganizationPlanFunction[];
+  taskProfiles?: OrganizationPlanTaskProfile[];
 };
 
-export type OrganizationPlanDraftFunction = Omit<OrganizationPlanFunction, "content"> & { content: OrganizationContentRef[] };
+export type OrganizationPlanTaskProfile = {
+  personId: string;
+  included: OrganizationContentRef[];
+  excluded: OrganizationContentRef[];
+};
+
+export function planTaskSuitability(profiles: OrganizationPlanTaskProfile[] | undefined, personId: string, ref: OrganizationContentRef) {
+  const profile = profiles?.find((entry) => entry.personId === personId);
+  const key = contentKey(ref);
+  if (profile?.excluded.some((entry) => contentKey(entry) === key)) return "excluded";
+  if (profile?.included.some((entry) => contentKey(entry) === key)) return "included";
+  return "unknown";
+}
+
+export type OrganizationPlanDraftFunction = Omit<OrganizationPlanFunction, "content" | "tasks" | "replacements"> & { content: OrganizationContentRef[]; tasks?: OrganizationPlanTaskInput[] };
 export type OrganizationPlanDraftFunctionInput = Omit<OrganizationPlanDraftFunction, "assignedPerson" | "suggestedPerson"> & {
   assignedPersonId: string | null;
   suggestedPersonId: string | null;
 };
-export type OrganizationPlanDraftGroup = Omit<OrganizationPlanGroupSnapshot, "areaNames" | "people" | "content" | "functions"> & {
+export type OrganizationPlanDraftGroup = Omit<OrganizationPlanGroupSnapshot, "areaNames" | "people" | "packagePerson" | "content" | "functions" | "tasks" | "replacements"> & {
   areaIds: string[];
   personIds: string[];
+  packagePersonId?: string | null;
   content: OrganizationContentRef[];
   functions: OrganizationPlanDraftFunctionInput[];
+  tasks?: OrganizationPlanTaskInput[];
 };
 export type OrganizationPlanDraft = {
   snapshotVersion: typeof ORGANIZATION_PLAN_SNAPSHOT_VERSION;
@@ -91,14 +136,18 @@ export function parseOrganizationPlanDraft(value: unknown): OrganizationPlanDraf
       ((raw.startMinuteOfDay === null) !== (raw.endMinuteOfDay === null)) ||
       (raw.startMinuteOfDay !== null && raw.startMinuteOfDay === raw.endMinuteOfDay) ||
       !validIdList(raw.areaIds, 100) || !validIdList(raw.personIds, 100) ||
+      (raw.packagePersonId !== undefined && !validNullableId(raw.packagePersonId)) ||
       !validContentRefs(raw.content) || !validText(raw.note, 1000, true) || !Array.isArray(raw.functions) || raw.functions.length > 100) return null;
     ids.add(raw.id);
+    if (!validTasks(raw.tasks, ids, false)) return null;
     const functions = parseFunctions(raw.functions, ids);
     if (!functions) return null;
     groups.push({
       id: raw.id, sourceGroupId: raw.sourceGroupId, date: raw.date, name: raw.name.trim(),
       sortOrder: raw.sortOrder, startMinuteOfDay: raw.startMinuteOfDay, endMinuteOfDay: raw.endMinuteOfDay,
       areaIds: raw.areaIds, personIds: raw.personIds, note: raw.note.trim(), content: raw.content, functions,
+      ...(raw.packagePersonId === undefined ? {} : { packagePersonId: raw.packagePersonId }),
+      ...(raw.tasks === undefined ? {} : { tasks: raw.tasks as OrganizationPlanTaskInput[] }),
     });
   }
   const ungroupedFunctions = parseFunctions(value.ungroupedFunctions, ids);
@@ -109,7 +158,7 @@ export function isOrganizationPlanSnapshot(value: unknown): value is Organizatio
   if (!withinSizeLimit(value) || !isRecord(value) || value.snapshotVersion !== ORGANIZATION_PLAN_SNAPSHOT_VERSION ||
     !(value.workloadBaseline === null || isWorkloadBaseline(value.workloadBaseline)) ||
     !Array.isArray(value.groups) || value.groups.length > 100 || !Array.isArray(value.ungroupedFunctions) ||
-    value.ungroupedFunctions.length > 200) return false;
+    value.ungroupedFunctions.length > 200 || !validTaskProfiles(value.taskProfiles)) return false;
   const ids = new Set<string>();
   for (const group of value.groups) {
     if (!isRecord(group) || !validId(group.id) || ids.has(group.id) || !validNullableId(group.sourceGroupId) ||
@@ -119,9 +168,11 @@ export function isOrganizationPlanSnapshot(value: unknown): value is Organizatio
       (group.startMinuteOfDay !== null && group.startMinuteOfDay === group.endMinuteOfDay) ||
       !validIdList(group.areaIds, 100) || !validStringList(group.areaNames, 100) || group.areaIds.length !== group.areaNames.length ||
       !Array.isArray(group.people) || group.people.length > 100 || !group.people.every(isPersonSnapshot) ||
+      (group.packagePerson !== undefined && group.packagePerson !== null && !isPersonSnapshot(group.packagePerson)) ||
       !validText(group.note, 1000, true) || !validContentSnapshots(group.content) ||
       !Array.isArray(group.functions) || group.functions.length > 100) return false;
     ids.add(group.id);
+    if (!validTasks(group.tasks, ids, true) || !validReplacements(group.replacements)) return false;
     if (!group.functions.every((fn) => isFunctionSnapshot(fn, ids))) return false;
   }
   return value.ungroupedFunctions.every((fn) => isFunctionSnapshot(fn, ids));
@@ -133,6 +184,34 @@ function isFunctionSnapshot(value: unknown, ids: Set<string>): value is Organiza
     !(value.suggestedPerson === null || isPersonSnapshot(value.suggestedPerson)) || !validText(value.note, 1000, true) ||
     !validContentSnapshots(value.content)) return false;
   ids.add(value.id);
+  return validTasks(value.tasks, ids, true) && validReplacements(value.replacements);
+}
+
+function validReplacements(value: unknown): boolean {
+  if (value === undefined) return true;
+  const rules = parseReplacements(value);
+  return rules !== null && Array.isArray(value) && value.every((entry, index) => isRecord(entry) &&
+    (entry.content === null || (validContentSnapshots([entry.content]) && isRecord(entry.content) &&
+      entry.content.id === rules[index].action?.id && entry.content.kind === rules[index].action?.kind)) &&
+    (entry.groupName === null || validText(entry.groupName, 100, false)) &&
+    (entry.areaName === null || validText(entry.areaName, 100, false)));
+}
+
+function validTasks(value: unknown, ids: Set<string>, snapshot: boolean): boolean {
+  if (value === undefined) return true;
+  if (!Array.isArray(value) || value.length > 200) return false;
+  for (const task of value) {
+    if (!isRecord(task) || !validId(task.id) || ids.has(task.id) || !validText(task.context, 200, true) ||
+      (task.fromPackage !== undefined && (task.fromPackage !== true || task.replacementId !== undefined)) ||
+      (task.replacesTaskId !== undefined && (!validId(task.replacesTaskId) || task.replacementId === undefined || task.replacesTaskId === task.id)) ||
+      !validMinute(task.startMinuteOfDay) || !validMinute(task.endMinuteOfDay) ||
+      ((task.startMinuteOfDay === null) !== (task.endMinuteOfDay === null)) ||
+      (task.startMinuteOfDay !== null && task.startMinuteOfDay === task.endMinuteOfDay) ||
+      (task.replacementId !== undefined && !validId(task.replacementId))) return false;
+    if (snapshot ? !validContentSnapshots([task.content]) || !(task.assignedPerson === null || isPersonSnapshot(task.assignedPerson))
+      : !validContentRefs([task.ref]) || !validNullableId(task.assignedPersonId)) return false;
+    ids.add(task.id);
+  }
   return true;
 }
 
@@ -195,13 +274,26 @@ function parseFunctions(value: unknown[], ids: Set<string>): OrganizationPlanDra
       !validOrder(raw.sortOrder) || !validNullableId(raw.assignedPersonId) || !validNullableId(raw.suggestedPersonId) ||
       !validText(raw.note, 1000, true) || !validContentRefs(raw.content)) return null;
     ids.add(raw.id);
+    if (!validTasks(raw.tasks, ids, false)) return null;
     functions.push({ ...raw, title: raw.title.trim(), note: raw.note.trim() } as OrganizationPlanDraftFunctionInput);
   }
   return functions;
 }
 
-function validContentRefs(value: unknown): value is OrganizationContentRef[] {
-  if (!Array.isArray(value) || value.length > 100) return false;
+function validTaskProfiles(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!Array.isArray(value)) return false;
+  const ids = new Set<string>();
+  for (const entry of value) {
+    if (!isRecord(entry) || !validId(entry.personId) || ids.has(entry.personId) ||
+      !validContentRefs(entry.included, 600) || !validContentRefs(entry.excluded, 500)) return false;
+    ids.add(entry.personId);
+  }
+  return true;
+}
+
+function validContentRefs(value: unknown, maximum = 100): value is OrganizationContentRef[] {
+  if (!Array.isArray(value) || value.length > maximum) return false;
   const keys = new Set<string>();
   for (const item of value) {
     if (!isRecord(item) || (item.kind !== "process" && item.kind !== "chain" && item.kind !== "block") || !validId(item.id)) return false;

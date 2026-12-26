@@ -164,6 +164,23 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     expect(db.practicePlanningPerson.updateMany).not.toHaveBeenCalled();
   });
 
+  it("erlaubt Ersatzvorgaben nur OWNER und nur mit praxisgebundenen Alternativen", async () => {
+    const group = { id: "alternative", name: "Alternativgruppe", archived_at: null };
+    const replacements = [{ id: "replacement-1", action: null, task: null, groupId: group.id, areaId: "area-1" }];
+    const body = { kind: "group", name: "Frühdienst", replacements };
+    mockState.role = "USER";
+    expect((await POST(request("POST", body))).status).toBe(403);
+    mockState.role = "OWNER";
+    expect((await POST(request("POST", body))).status).toBe(422);
+    expect(db.practiceOrganizationGroup.create).not.toHaveBeenCalled();
+    db.practiceOrganizationGroup.findMany.mockResolvedValue([group]);
+    db.practicePlanningArea.findMany.mockResolvedValue([{ id: "area-1" }]);
+    expect((await POST(request("POST", body))).status).toBe(201);
+    expect(db.practiceOrganizationGroup.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ replacement_rules: replacements }) }));
+    expect(db.practiceOrganizationGroup.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { practice_id: "practice-1", archived_at: null, id: { in: [group.id] } } }));
+    expect(db.practicePlanningArea.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { practice_id: "practice-1", archived_at: null, id: { in: ["area-1"] } } }));
+  });
+
   it("speichert alle drei Inhaltsarten in Reihenfolge und löst nur praxisgebundene Fassungen auf", async () => {
     db.practiceCatalogEntry.findMany.mockResolvedValue([processEntry]);
     db.practiceCaseChain.findMany.mockResolvedValue([chainEntry]);
