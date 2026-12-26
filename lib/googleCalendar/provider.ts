@@ -6,6 +6,7 @@ import {
 } from "@/lib/office/planning/provider";
 import {
   fetchGoogleCalendarShifts,
+  googleCalendarQueryWindow,
   GoogleCalendarApiError,
 } from "./apiClient";
 import {
@@ -31,20 +32,24 @@ export const googleCalendarPlanningProvider: PlanningSourceProvider = {
 
     try {
       const shifts: NormalizedPlanningShift[] = [];
+      const resources: Awaited<ReturnType<PlanningSourceProvider["fetchShifts"]>>["resources"] = [];
       for (const resource of request.resources) {
         if (!resource.personId) continue;
-        shifts.push(...await fetchGoogleCalendarShifts({
-          accessToken,
-          practiceId: request.practiceId,
-          sourceId: request.sourceId,
-          calendarId: resource.externalResourceId,
-          personId: resource.personId,
-          timeZone: resource.timeZone,
-          startDate: request.startDate,
-          endDate: request.endDate,
-        }));
+        try {
+          const query = {
+            accessToken, practiceId: request.practiceId, sourceId: request.sourceId,
+            calendarId: resource.externalResourceId, personId: resource.personId, timeZone: resource.timeZone,
+            startDate: request.startDate, endDate: request.endDate,
+          };
+          shifts.push(...await fetchGoogleCalendarShifts(query));
+          resources.push({ externalResourceId: resource.externalResourceId, status: "complete", ...googleCalendarQueryWindow(query) });
+        } catch (error) {
+          if (error instanceof GoogleCalendarApiError && error.reauthorizationRequired) throw error;
+          resources.push({ externalResourceId: resource.externalResourceId,
+            status: error instanceof GoogleCalendarApiError && error.incomplete ? "incomplete" : "error" });
+        }
       }
-      return shifts;
+      return { shifts, resources };
     } catch (error) {
       if (error instanceof GoogleCalendarApiError && error.reauthorizationRequired) {
         await Promise.all([
@@ -64,9 +69,6 @@ export const googleCalendarPlanningProvider: PlanningSourceProvider = {
           }),
         ]).catch(() => undefined);
         throw new PlanningProviderError("authorization", "Die Google-Autorisierung muss erneuert werden.");
-      }
-      if (error instanceof GoogleCalendarApiError && error.incomplete) {
-        throw new PlanningProviderError("incomplete", error.message);
       }
       throw new PlanningProviderError(
         "technical",

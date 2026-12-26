@@ -1,7 +1,7 @@
 import { getPlanningDataForRange } from "./data";
 import { PLANNING_TIME_ZONE } from "./dates";
 import type { OrganizationPlanWorkloadBaseline } from "./organizationPlanSnapshot";
-import { validDateKey } from "./organizationPlanSnapshot";
+import { isPlanningCoverage, validDateKey } from "./organizationPlanSnapshot";
 
 type BaselineCaptureResult = {
   baseline: OrganizationPlanWorkloadBaseline | null;
@@ -42,15 +42,20 @@ export async function captureOrganizationPlanWorkloadBaseline(
         timeZone: shift.timeZone,
       });
     }
+    if (!isPlanningCoverage(result.coverage) || !result.coverage.people.some(({ status }) => status === "complete") ||
+      result.period?.startDate !== startDate || result.period.endDate !== endDate || result.period.timeZone !== PLANNING_TIME_ZONE) {
+      return { baseline: null, warning: "Für keine Planperson ist die Abdeckung des Abrufs nachgewiesen. Die bisherige Baseline bleibt unverändert." };
+    }
     intervals.sort((left, right) => left.personId.localeCompare(right.personId) || left.startAt.localeCompare(right.startAt) || left.endAt.localeCompare(right.endAt));
     return {
       baseline: {
-        baselineVersion: 1,
+        baselineVersion: 2,
         completeness: "complete",
-        capturedAt: new Date().toISOString(),
+        capturedAt: result.retrievedAt && isCanonicalInstant(result.retrievedAt) ? result.retrievedAt : new Date().toISOString(),
         source: { provider: result.provider, id: result.sourceId },
         period: { startDate, endDate, timeZone: PLANNING_TIME_ZONE },
         intervals,
+        coverage: result.coverage,
       },
     };
   } catch {

@@ -1,16 +1,16 @@
 import { contentKey, parseOrganizationRuleDefinition, parseReplacements, type OrganizationContentRef, type OrganizationReplacement, type OrganizationRuleDefinition } from "@/lib/practiceOrganization/validation";
+import type { PlanningCoverage } from "./types";
 
 export const ORGANIZATION_PLAN_SNAPSHOT_VERSION = 2 as const;
 export type OrganizationPlanBaselineAction = "preserve" | "capture" | "clear";
 
 export type OrganizationPlanWorkloadBaseline = {
-  baselineVersion: 1;
   completeness: "complete";
   capturedAt: string;
   source: { provider: "GOOGLE_CALENDAR"; id: string };
   period: { startDate: string; endDate: string; timeZone: string };
   intervals: { personId: string; personName: string; startAt: string; endAt: string; timeZone: string }[];
-};
+} & ({ baselineVersion: 1 } | { baselineVersion: 2; coverage: PlanningCoverage });
 
 export type OrganizationPlanContentSnapshot = OrganizationContentRef & {
   title: string;
@@ -265,15 +265,28 @@ function validSteps(value: unknown): boolean {
 }
 
 function isWorkloadBaseline(value: unknown): value is OrganizationPlanWorkloadBaseline {
-  if (!isRecord(value) || value.baselineVersion !== 1 || value.completeness !== "complete" ||
+  if (!isRecord(value) || (value.baselineVersion !== 1 && value.baselineVersion !== 2) || value.completeness !== "complete" ||
     !isCanonicalInstant(value.capturedAt) || !isRecord(value.source) || value.source.provider !== "GOOGLE_CALENDAR" ||
     !validId(value.source.id) || !isRecord(value.period) || !validDateKey(value.period.startDate) ||
     !validDateKey(value.period.endDate) || value.period.endDate < value.period.startDate ||
     !validTimeZone(value.period.timeZone) || !Array.isArray(value.intervals) || value.intervals.length > 2000) return false;
   const days = (Date.parse(`${value.period.endDate}T00:00:00Z`) - Date.parse(`${value.period.startDate}T00:00:00Z`)) / 86_400_000;
-  return days <= 6 && value.intervals.every((interval) => isRecord(interval) && validId(interval.personId) &&
+  return days <= 6 && (value.baselineVersion === 1 || isPlanningCoverage(value.coverage)) && value.intervals.every((interval) => isRecord(interval) && validId(interval.personId) &&
     validText(interval.personName, 80, false) && isCanonicalInstant(interval.startAt) && isCanonicalInstant(interval.endAt) &&
     interval.endAt > interval.startAt && validTimeZone(interval.timeZone));
+}
+
+export function isPlanningCoverage(value: unknown): value is PlanningCoverage {
+  const isKey = (key: unknown) => typeof key === "string" && /^[a-f0-9]{64}$/.test(key);
+  if (!isRecord(value) || !isKey(value.sourceKey) || !Array.isArray(value.people) || value.people.length > 2000) return false;
+  const ids = new Set<string>();
+  return value.people.every((person) => {
+    if (!isRecord(person) || !validId(person.personId) || ids.has(person.personId)) return false;
+    ids.add(person.personId);
+    return person.status === "unmapped" || person.status === "incomplete" || person.status === "unknown" ||
+      (person.status === "complete" && isKey(person.assignmentKey) && isCanonicalInstant(person.startAt) &&
+        isCanonicalInstant(person.endAt) && person.startAt < person.endAt);
+  });
 }
 
 function isCanonicalInstant(value: unknown): value is string {

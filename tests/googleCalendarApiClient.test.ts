@@ -257,6 +257,43 @@ describe("Google-Kalender OAuth und Read-only-API", () => {
     }, fetcher)).rejects.toMatchObject({ incomplete: true });
   });
 
+  it.each([{ items: [] }, {}])("akzeptiert einen gültig leeren Abschluss mit optionaler Antwortstruktur %#", async (body) => {
+    const fetcher = jest.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 200 }));
+    await expect(fetchGoogleCalendarShifts({
+      accessToken: "access", practiceId: "practice-1", sourceId: "source-1", calendarId: "calendar-1",
+      personId: "person-1", timeZone: "Europe/Berlin", startDate: "2026-10-25", endDate: "2026-10-25",
+    }, fetcher)).resolves.toEqual([]);
+  });
+
+  it.each([42, null, "", "   ", {}, []])("rejects an invalid present page token: %p", async (nextPageToken) => {
+    const fetcher = jest.fn().mockResolvedValue(new Response(JSON.stringify({ items: [], nextPageToken }), { status: 200 }));
+    await expect(fetchGoogleCalendarShifts({
+      accessToken: "access", practiceId: "practice-1", sourceId: "source-1", calendarId: "calendar-1",
+      personId: "person-1", timeZone: "Europe/Berlin", startDate: "2026-10-25", endDate: "2026-10-25",
+    }, fetcher)).rejects.toMatchObject({ incomplete: true });
+  });
+
+  it.each([null, "invalid", 7])("rejects a malformed items field: %p", async (items) => {
+    const fetcher = jest.fn().mockResolvedValue(new Response(JSON.stringify({ items }), { status: 200 }));
+    await expect(fetchGoogleCalendarShifts({
+      accessToken: "access", practiceId: "practice-1", sourceId: "source-1", calendarId: "calendar-1",
+      personId: "person-1", timeZone: "Europe/Berlin", startDate: "2026-10-25", endDate: "2026-10-25",
+    }, fetcher)).rejects.toMatchObject({ incomplete: true });
+  });
+
+  it("rejects invalid page structure and failed later-page requests", async () => {
+    const request = { accessToken: "access", practiceId: "practice-1", sourceId: "source-1", calendarId: "calendar-1",
+      personId: "person-1", timeZone: "Europe/Berlin", startDate: "2026-10-25", endDate: "2026-10-25" };
+    const malformedPage = jest.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ items: [], nextPageToken: "next" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ items: "not-an-array" }), { status: 200 }));
+    await expect(fetchGoogleCalendarShifts(request, malformedPage)).rejects.toMatchObject({ incomplete: true });
+    const failedPage = jest.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ items: [], nextPageToken: "next" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response("{}", { status: 503 }));
+    await expect(fetchGoogleCalendarShifts(request, failedPage)).rejects.toThrow("vorübergehend nicht verfügbar");
+  });
+
   it("fordert bei nicht autorisierten API-Antworten eine neue Autorisierung", async () => {
     const fetcher = jest.fn().mockResolvedValue(new Response("{}", { status: 401 }));
     await expect(fetchGoogleCalendarList("access", fetcher))

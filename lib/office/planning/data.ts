@@ -2,10 +2,10 @@ import { createHash } from "crypto";
 import { PlanningSourceConnectionStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getSyntheticShiftsForRange, SAMPLE_PEOPLE } from "./sampleData";
-import { dateTimeInTimeZone } from "./dates";
+import { dateTimeInTimeZone, PLANNING_TIME_ZONE } from "./dates";
 import { getPlanningProvider } from "./providers";
 import { PlanningProviderError, type NormalizedPlanningShift } from "./provider";
-import type { PlanningDataResult, PlanningPerson, PlanningShift } from "./types";
+import type { PlanningDataResult, PlanningPerson, PlanningPersonCoverage, PlanningShift } from "./types";
 
 export async function getPlanningDataForRange(
   practiceId: string,
@@ -56,7 +56,8 @@ export async function getPlanningDataForRange(
       where: { practice_id: practiceId, source_id: source.id },
       select: { external_resource_id: true, time_zone: true, person_id: true },
     });
-    const shifts = await provider.fetchShifts({
+    const personIds = new Set(people.map(({ id }) => id));
+    const { shifts, resources: fetched } = await provider.fetchShifts({
       practiceId,
       sourceId: source.id,
       startDate,
@@ -64,17 +65,37 @@ export async function getPlanningDataForRange(
       resources: resources.map((resource) => ({
         externalResourceId: resource.external_resource_id,
         timeZone: resource.time_zone,
-        personId: resource.person_id,
+        personId: resource.person_id && personIds.has(resource.person_id) ? resource.person_id : null,
       })),
     });
-    await prisma.practicePlanningSource.updateMany({
+    const incomplete = fetched.some(({ status }) => status !== "complete");
+    const failed = fetched.length > 0 && fetched.every(({ status }) => status === "error");
+    const fetchedById = new Map(fetched.map((entry) => [entry.externalResourceId, entry]));
+    const ambiguous = resources.some(({ person_id }) => !person_id || !personIds.has(person_id));
+    const coverage: PlanningPersonCoverage[] = people.map(({ id: personId }) => {
+      const assigned = resources.filter(({ person_id }) => person_id === personId);
+      if (!assigned.length) return { personId, status: "unmapped" };
+      const results = assigned.map(({ external_resource_id }) => fetchedById.get(external_resource_id));
+      if (results.some((entry) => entry && entry.status !== "complete")) return { personId, status: "incomplete" };
+      if (ambiguous || !results.every((entry) => entry?.status === "complete")) return { personId, status: "unknown" };
+      const startAt = results.map((entry) => entry.startAt).sort().at(-1)!;
+      const endAt = results.map((entry) => entry.endAt).sort()[0];
+      if (startAt >= endAt) return { personId, status: "unknown" };
+      const assignmentKey = fingerprint([practiceId, source.id, personId, assigned.map(({ external_resource_id, time_zone }) => JSON.stringify([external_resource_id, time_zone])).sort()]);
+      return { personId, status: "complete", assignmentKey, startAt, endAt };
+    });
+    if (!incomplete) await prisma.practicePlanningSource.updateMany({
       where: { id: source.id, practice_id: practiceId },
       data: { last_error: null },
     });
     return {
-      status: shifts.length === 0 ? "empty" : "complete",
+      status: failed ? "error" : incomplete ? "incomplete" : shifts.length === 0 ? "empty" : "complete",
+      ...(incomplete ? { error: failed ? "Schichtplandaten konnten nicht geladen werden." : "Der Schichtplanabruf ist unvollständig." } : {}),
       provider: source.provider,
       sourceId: source.id,
+      retrievedAt: new Date().toISOString(),
+      period: { startDate, endDate, timeZone: PLANNING_TIME_ZONE },
+      coverage: { sourceKey: fingerprint([practiceId, source.id, source.provider, source.connected_at?.toISOString() ?? null]), people: coverage },
       people,
       shifts: shifts.map(toPlanningViewShift),
     };
@@ -91,6 +112,10 @@ export async function getPlanningDataForRange(
     }
     return unavailable("error", selectedProvider, people, "Schichtplandaten konnten nicht geladen werden.", selectedSourceId);
   }
+}
+
+function fingerprint(value: unknown): string {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
 function toPlanningViewShift(shift: NormalizedPlanningShift): PlanningShift {

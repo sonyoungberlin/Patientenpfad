@@ -28,7 +28,12 @@ export type PlanningProviderRequest = {
 
 export type PlanningSourceProvider = {
   id: PlanningProviderId;
-  fetchShifts(request: PlanningProviderRequest): Promise<NormalizedPlanningShift[]>;
+  fetchShifts(request: PlanningProviderRequest): Promise<{
+    shifts: NormalizedPlanningShift[];
+    resources: ({ externalResourceId: string } & (
+      { status: "complete"; startAt: string; endAt: string } | { status: "incomplete" | "error" }
+    ))[];
+  }>;
 };
 
 export type PlanningProviderErrorKind =

@@ -13,13 +13,15 @@ const sections: { title: string; changes: ImpactFinding["change"][] }[] = [
 const suitability = { included: "Im Aufgabenprofil bestätigt", excluded: "Im Aufgabenprofil ausgeschlossen", unknown: "Eignung unbekannt" };
 const availability = { planned: "zeitlich eingeplant", not_planned: "zeitlich nicht eingeplant", unknown: "zeitliche Verfügbarkeit unbekannt" };
 
-export default function OrganizationPlanImpact({ input, provisional = false }: { input: () => ImpactInput; provisional?: boolean }) {
+export default function OrganizationPlanImpact({ input, provisional = false, title = "Organisatorische Auswirkungsanalyse" }: {
+  input: () => ImpactInput; provisional?: boolean; title?: string;
+}) {
   const [open, setOpen] = useState(false);
   const model = open ? input() : null;
   const result = model && analyzeOrganizationImpact(model);
   const time = model && new Intl.DateTimeFormat("de-DE", { timeZone: model.timeZone, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZoneName: "shortOffset" });
   return <details className="organization-plan-function" onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary>Organisatorische Auswirkungsanalyse</summary>
+    <summary>{title}</summary>
     {result && <>
       {provisional && <p role="status">Vorläufige Analyse mit aktuell verfügbaren Organisationsregeln und Aufgabenprofilen. Beim erstmaligen Speichern werden diese Grundlagen erneut im Snapshot aufgelöst; Änderungen bis dahin können das Ergebnis beeinflussen.</p>}
       {result.missing.length > 0 && <section><h3>Fehlende Grundlagen</h3><ul>{result.missing.map((message) => <li key={message}>{message}</li>)}</ul></section>}

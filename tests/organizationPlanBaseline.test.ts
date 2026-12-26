@@ -7,6 +7,9 @@ const completeData = {
   status: "complete",
   provider: "GOOGLE_CALENDAR",
   sourceId: "source-1",
+  period: { startDate: "2026-12-28", endDate: "2026-12-28", timeZone: "Europe/Berlin" },
+  coverage: { sourceKey: "a".repeat(64), people: [{ personId: "person-1", status: "complete", assignmentKey: "b".repeat(64),
+    startAt: "2026-12-27T23:00:00.000Z", endAt: "2026-12-28T23:00:00.000Z" }] },
   people: [{ id: "person-1", name: "Dana Doe", initials: "DD", color: "#246b8e", position: 0, accountId: null }],
   shifts: [{ id: "shift-1", sourceId: "source-1", personId: "person-1", startAt: "2026-12-28T07:00:00.000Z",
     endAt: "2026-12-28T12:00:00.000Z", timeZone: "Europe/Berlin", label: null,
@@ -21,7 +24,8 @@ describe("Intervallbasierte Arbeitszeit-Baseline", () => {
     const result = await captureOrganizationPlanWorkloadBaseline("practice-1", "2026-12-28", "2026-12-28");
     expect(result.warning).toBeUndefined();
     expect(result.baseline).toMatchObject({
-      baselineVersion: 1,
+      baselineVersion: 2,
+      coverage: completeData.coverage,
       completeness: "complete",
       source: { provider: "GOOGLE_CALENDAR", id: "source-1" },
       period: { startDate: "2026-12-28", endDate: "2026-12-28", timeZone: "Europe/Berlin" },
@@ -48,6 +52,11 @@ describe("Intervallbasierte Arbeitszeit-Baseline", () => {
     const result = await captureOrganizationPlanWorkloadBaseline("practice-1", "2026-12-28", "2026-12-28");
     expect(result.baseline?.intervals).toEqual([]);
     expect(result.baseline?.completeness).toBe("complete");
+  });
+
+  it("bestätigt einen leeren Abruf ohne Abdeckungsnachweis nicht", async () => {
+    mockGetPlanningData.mockResolvedValue({ ...completeData, coverage: undefined, status: "empty", shifts: [] });
+    expect((await captureOrganizationPlanWorkloadBaseline("practice-1", "2026-12-28", "2026-12-28")).baseline).toBeNull();
   });
 
   it.each(["demo", "incomplete", "error", "not_configured", "authorization_error"])("bestätigt %s-Daten nicht als Baseline", async (status) => {

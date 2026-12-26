@@ -87,4 +87,14 @@ describe("Organisationsplan-Snapshots", () => {
     expect(isOrganizationPlanSnapshot(invalidInterval)).toBe(false);
     expect(isOrganizationPlanSnapshot(incomplete)).toBe(false);
   });
+
+  it("behält historische JSON-Baselines lesbar und validiert die Abdeckung neuer Versionen", () => {
+    const person = { personId: "person-1", status: "complete", assignmentKey: "a".repeat(64),
+      startAt: "2026-12-27T23:00:00.000Z", endAt: "2026-12-28T23:00:00.000Z" };
+    const upgraded = { ...snapshot.workloadBaseline, baselineVersion: 2, coverage: { sourceKey: "b".repeat(64), people: [person] } };
+    expect(isOrganizationPlanSnapshot(snapshot)).toBe(true);
+    expect(isOrganizationPlanSnapshot({ ...snapshot, workloadBaseline: upgraded })).toBe(true);
+    expect(isOrganizationPlanSnapshot({ ...snapshot, workloadBaseline: { ...upgraded, coverage: undefined } })).toBe(false);
+    expect(isOrganizationPlanSnapshot({ ...snapshot, workloadBaseline: { ...upgraded, coverage: { ...upgraded.coverage, people: [person, person] } } })).toBe(false);
+  });
 });

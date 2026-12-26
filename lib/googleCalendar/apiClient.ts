@@ -74,13 +74,17 @@ export async function fetchGoogleCalendarList(
   throw new GoogleCalendarApiError("Die Google-Kalenderliste ist zu umfangreich.");
 }
 
+export function googleCalendarQueryWindow(request: Pick<GoogleCalendarShiftRequest, "startDate" | "endDate" | "timeZone">) {
+  const timeZone = getValidTimeZone(request.timeZone ?? PLANNING_TIME_ZONE);
+  return { startAt: zonedDateToUtc(request.startDate, timeZone).toISOString(), endAt: zonedDateToUtc(addDays(request.endDate, 1), timeZone).toISOString() };
+}
+
 export async function fetchGoogleCalendarShifts(
   request: GoogleCalendarShiftRequest,
   fetcher: typeof fetch = fetch,
 ): Promise<NormalizedPlanningShift[]> {
   const timeZone = getValidTimeZone(request.timeZone ?? PLANNING_TIME_ZONE);
-  const timeMin = zonedDateToUtc(request.startDate, timeZone).toISOString();
-  const timeMax = zonedDateToUtc(addDays(request.endDate, 1), timeZone).toISOString();
+  const { startAt: timeMin, endAt: timeMax } = googleCalendarQueryWindow(request);
   const shifts: NormalizedPlanningShift[] = [];
   const pageTokens = new Set<string>();
   let pageToken: string | undefined;
@@ -100,14 +104,20 @@ export async function fetchGoogleCalendarShifts(
     if (pageToken) url.searchParams.set("pageToken", pageToken);
     const data = await fetchGoogleJson(request.accessToken, url, fetcher);
 
+    if (data.items !== undefined && !Array.isArray(data.items)) {
+      throw new GoogleCalendarApiError("Google Kalender lieferte keine auswertbare Ereignisliste.", false, true);
+    }
     if (Array.isArray(data.items)) {
       for (const item of data.items) {
-        if (!isRecord(item)) continue;
+        if (!isRecord(item)) throw new GoogleCalendarApiError("Google Kalender lieferte einen ungültigen Eintrag.", false, true);
         const shift = toPlanningShift(item as GoogleCalendarEvent, request, timeZone);
         if (shift) shifts.push(shift);
       }
     }
-    if (typeof data.nextPageToken !== "string") return shifts;
+    if (!Object.prototype.hasOwnProperty.call(data, "nextPageToken")) return shifts;
+    if (typeof data.nextPageToken !== "string" || data.nextPageToken.trim().length === 0) {
+      throw new GoogleCalendarApiError("Google Kalender lieferte ein ungültiges Seitentoken.", false, true);
+    }
     if (pageTokens.has(data.nextPageToken)) {
       throw new GoogleCalendarApiError("Google Kalender lieferte eine unvollständige Seitenfolge.", false, true);
     }
@@ -195,7 +205,7 @@ function toInstant(
     if (!isDateKey(value.date)) return null;
     return zonedDateToUtc(value.date, timeZone).toISOString();
   }
-  if (!value.dateTime) return null;
+  if (!value.dateTime || !/(?:Z|[+-]\d{2}:\d{2})$/i.test(value.dateTime)) return null;
   const instant = new Date(value.dateTime);
   if (!Number.isFinite(instant.getTime())) return null;
   return instant.toISOString();

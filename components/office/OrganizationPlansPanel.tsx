@@ -8,6 +8,7 @@ import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library
 import { ORGANIZATION_PLAN_SNAPSHOT_VERSION, type OrganizationPlanBaselineAction, type OrganizationPlanDraft, type OrganizationPlanDraftFunctionInput, type OrganizationPlanSnapshot, type OrganizationPlanTask, type OrganizationPlanTaskInput, type OrganizationPlanTaskProfile, type OrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanSnapshot";
 import OrganizationPlanTasks, { type PlanReplacementOption } from "./OrganizationPlanTasks";
 import OrganizationPlanImpact from "./OrganizationPlanImpact";
+import OrganizationPlanWorkloadComparison from "./OrganizationPlanWorkloadComparison";
 import { impactWorkFromBaseline, type ImpactState } from "@/lib/office/planning/impactAnalysis";
 import { selectOrganizationPlanRules } from "@/lib/office/planning/organizationPlanRuleSelection";
 import type { OrganizationPlanRuleSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
@@ -23,7 +24,7 @@ type LibraryItem = OrganizationLibraryItem;
 type Template = { id: string; title: string; description: string | null; structure: OrganizationTemplateStructure; selectable: boolean; notices: string[] };
 type FunctionDraft = OrganizationPlanDraftFunctionInput;
 type GroupDraft = OrganizationPlanDraft["groups"][number];
-type DraftPlan = { title: string; startDate: string; endDate: string; note: string; sourceTemplateId: string | null; workloadBaselineAction: OrganizationPlanBaselineAction; savedWorkloadBaseline: OrganizationPlanWorkloadBaseline | null; snapshot: OrganizationPlanDraft; baseSnapshot?: OrganizationPlanSnapshot };
+type DraftPlan = { title: string; startDate: string; endDate: string; note: string; sourceTemplateId: string | null; workloadBaselineAction: OrganizationPlanBaselineAction; savedWorkloadBaseline: OrganizationPlanWorkloadBaseline | null; snapshot: OrganizationPlanDraft; baseSnapshot?: OrganizationPlanSnapshot; basePeriod?: OrganizationPlanWorkloadBaseline["period"] };
 type PlanRecord = { id: string; title: string; start_date: string; end_date: string; time_zone: string; note: string | null; source_template_id: string | null; source_template_title: string | null; snapshot: OrganizationPlanSnapshot; version: number; updated_at: string };
 type Catalog = { people: Person[]; areas: Area[]; groups: Group[]; templates: Template[]; unavailableTemplateCount: number; library: LibraryItem[]; taskProfiles?: OrganizationPlanTaskProfile[]; organizationRules?: OrganizationPlanRuleSnapshot[]; canDelete: boolean; timeZone: string };
 
@@ -49,6 +50,7 @@ function planToDraft(plan: PlanRecord): DraftPlan {
     workloadBaselineAction: "preserve",
     savedWorkloadBaseline: plan.snapshot.workloadBaseline,
     baseSnapshot: plan.snapshot,
+    basePeriod: { startDate: plan.start_date.slice(0, 10), endDate: plan.end_date.slice(0, 10), timeZone: plan.time_zone },
     snapshot: snapshotToDraft(plan.snapshot),
   };
 }
@@ -202,6 +204,25 @@ export default function OrganizationPlansPanel() {
     ...(draft.baseSnapshot?.groups ?? []), ...(draft.baseSnapshot?.groups.flatMap((group) => group.functions) ?? []),
     ...(draft.baseSnapshot?.ungroupedFunctions ?? []),
   ].map((pkg) => [pkg.id, pkg] as const));
+  function frozenImpact(base: OrganizationPlanSnapshot): ImpactState {
+    const content = [...savedPackages.values()].flatMap((pkg) => [...pkg.content,
+      ...(pkg.tasks ?? []).map((task) => task.content),
+      ...(pkg.replacements ?? []).flatMap((rule) => rule.content ? [rule.content] : []),
+    ]);
+    const people = new Map(base.workloadBaseline?.intervals.map(({ personId, personName }) => [personId, { id: personId, name: personName }]));
+    for (const pkg of savedPackages.values()) {
+      const assigned = "people" in pkg ? [...pkg.people, pkg.packagePerson] : [pkg.assignedPerson];
+      for (const person of [...assigned, ...(pkg.tasks ?? []).map((task) => task.assignedPerson)]) if (person) people.set(person.id, person);
+    }
+    return {
+      plan: snapshotToDraft(base), people: [...people.values()], taskProfiles: base.taskProfiles, rules: base.organizationRules,
+      work: impactWorkFromBaseline(base.workloadBaseline),
+      contentTitles: new Map(content.map((item) => [`${item.kind}:${item.id}`, item.title])),
+      unresolvedRuleRefs: new Set(content.filter((item) => item.notices.some((notice) => /^(Archiviert|Deaktiviert|Durch neuere .*ersetzt|Kettenschritte fehlen)/.test(notice)))
+        .map((item) => `${item.kind}:${item.id}`)),
+      replacements: new Map([...savedPackages].map(([id, pkg]) => [id, pkg.replacements ?? []])),
+    };
+  }
   const planProfiles = draft.baseSnapshot ? draft.baseSnapshot.taskProfiles : catalog?.taskProfiles;
   const planRules = draft.baseSnapshot ? draft.baseSnapshot.organizationRules : selectOrganizationPlanRules(catalog?.organizationRules, draft.snapshot);
   const peopleById = new Map((catalog?.people ?? []).map((person) => [person.id, person]));
@@ -328,7 +349,8 @@ export default function OrganizationPlansPanel() {
     setBaselineFeedback("");
   }
 
-  const canCaptureBaseline = Boolean(schedule && (schedule.status === "complete" || schedule.status === "empty") && schedule.provider && schedule.sourceId);
+  const canCaptureBaseline = Boolean(!scheduleLoading && schedule && (schedule.status === "complete" || schedule.status === "empty") &&
+    schedule.coverage?.people.some(({ status }) => status === "complete"));
 
   async function save() {
     if (saving || !draft.title.trim()) return;
@@ -461,7 +483,7 @@ export default function OrganizationPlansPanel() {
               {draft.workloadBaselineAction !== "preserve" && <button type="button" className="button-subtle" onClick={() => updateDraft((current) => ({ ...current, workloadBaselineAction: "preserve" }))}>Änderung zurücknehmen</button>}
               {draft.savedWorkloadBaseline && draft.workloadBaselineAction !== "clear" && <button type="button" className="button-subtle" onClick={requestBaselineRemoval}>Baseline entfernen</button>}
             </div>
-            {!canCaptureBaseline && <small>Keine vollständigen externen Schichtdaten verfügbar. Der Organisationsplan kann trotzdem gespeichert werden.</small>}
+            {!canCaptureBaseline && <small>Keine bestätigbare Abdeckung für geplante Arbeitszeit verfügbar. Der Organisationsplan kann trotzdem gespeichert werden.</small>}
             {baselineFeedback && <p role="status">{baselineFeedback}</p>}
           </section>
 
@@ -502,38 +524,24 @@ export default function OrganizationPlansPanel() {
 
           <OrganizationPlanImpact input={() => {
             const base = draft.baseSnapshot;
-            const work = impactWorkFromBaseline(draft.savedWorkloadBaseline);
+            const before = base && frozenImpact(base);
+            const work = before?.work;
             const contentTitles = new Map(planLibrary.map((item) => [`${item.kind}:${item.id}`, item.title]));
-            const frozenContent = [...savedPackages.values()].flatMap((pkg) => [...pkg.content,
-              ...(pkg.tasks ?? []).map((task) => task.content),
-              ...(pkg.replacements ?? []).flatMap((rule) => rule.content ? [rule.content] : []),
-            ]);
-            const unresolvedRuleRefs = new Set(frozenContent.filter((item) => item.notices.some((notice) => /^(Archiviert|Deaktiviert|Durch neuere .*ersetzt|Kettenschritte fehlen)/.test(notice)))
-              .map((item) => `${item.kind}:${item.id}`));
-            const frozenPeople = new Map(draft.savedWorkloadBaseline?.intervals.map(({ personId, personName }) => [personId, { id: personId, name: personName }]));
-            for (const pkg of savedPackages.values()) {
-              const assigned = "people" in pkg ? [...pkg.people, pkg.packagePerson] : [pkg.assignedPerson];
-              for (const person of [...assigned, ...(pkg.tasks ?? []).map((task) => task.assignedPerson)]) if (person) frozenPeople.set(person.id, person);
-            }
             const after: ImpactState = {
               plan: draft.snapshot, people: planPeople, contentTitles,
               work: draft.workloadBaselineAction === "clear" ? undefined : work,
-              taskProfiles: planProfiles, rules: planRules, unresolvedRuleRefs,
+              taskProfiles: planProfiles, rules: planRules, unresolvedRuleRefs: before?.unresolvedRuleRefs,
               replacements: new Map([
                 ...draft.snapshot.groups.flatMap((group) => [group, ...group.functions].map((pkg) => [pkg.id, packageReplacements(pkg, group.sourceGroupId)] as const)),
                 ...draft.snapshot.ungroupedFunctions.map((fn) => [fn.id, packageReplacements(fn, null)] as const),
               ]),
             };
-            const before = base && {
-              ...after, plan: snapshotToDraft(base), work, taskProfiles: base.taskProfiles, people: [...frozenPeople.values()],
-              contentTitles: new Map(frozenContent.map((item) => [`${item.kind}:${item.id}`, item.title])),
-              replacements: new Map([...savedPackages].map(([id, pkg]) => [id, pkg.replacements ?? []])),
-            };
-            const saved = plans.find((plan) => plan.id === selectedId);
             return { before, after, startDate: draft.startDate, endDate: draft.endDate,
-              beforePeriod: saved && { startDate: saved.start_date.slice(0, 10), endDate: saved.end_date.slice(0, 10) },
-              timeZone: saved?.time_zone ?? catalog?.timeZone ?? PLANNING_TIME_ZONE };
+              beforePeriod: draft.basePeriod, timeZone: draft.basePeriod?.timeZone ?? catalog?.timeZone ?? PLANNING_TIME_ZONE };
           }} provisional={!selectedId} />
+          {draft.baseSnapshot && draft.basePeriod && <OrganizationPlanWorkloadComparison
+            baseline={draft.baseSnapshot.workloadBaseline} current={scheduleLoading ? null : schedule} period={draft.basePeriod}
+            organization={() => frozenImpact(draft.baseSnapshot!)} />}
 
           <label className="organization-plan-note">Planungsnotiz<textarea maxLength={2000} value={draft.note} onChange={(event) => updateDraft((current) => ({ ...current, note: event.target.value }))} /></label>
           {error && <p className="organization-plan-warning" role="alert">{error}{versionConflict && <button type="button" onClick={() => void reloadSelectedPlan()} disabled={saving}>Aktuelle Version laden</button>}</p>}

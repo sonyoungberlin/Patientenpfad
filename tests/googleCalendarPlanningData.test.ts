@@ -19,6 +19,9 @@ import { GoogleCalendarConnectionStatus } from "@prisma/client";
 import { prisma as mockedPrisma } from "@/lib/prisma";
 import { encryptGoogleCalendarSecret } from "@/lib/googleCalendar/secrets";
 import { getPlanningDataForRange } from "@/lib/office/planning/data";
+import { captureOrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanBaseline";
+import { analyzeOrganizationImpact } from "@/lib/office/planning/impactAnalysis";
+import { comparePlanningWorkload } from "@/lib/office/planning/workloadComparison";
 import { SAMPLE_PEOPLE } from "@/lib/office/planning/sampleData";
 
 const db = mockedPrisma as unknown as {
@@ -201,7 +204,7 @@ describe("Google-Kalender Planungsdatenquelle", () => {
       refresh_token_encrypted: encryptGoogleCalendarSecret("refresh-token", "refresh-token"),
       last_error: null,
     });
-    db.practicePlanningPerson.findMany.mockResolvedValue([]);
+    db.practicePlanningPerson.findMany.mockResolvedValue([{ id: "person-1" }]);
     db.practicePlanningResourceMapping.findMany.mockResolvedValue([{
       external_resource_id: "team@example.test",
       time_zone: "Europe/Berlin",
@@ -215,6 +218,7 @@ describe("Google-Kalender Planungsdatenquelle", () => {
 
     expect(result.status).toBe("empty");
     expect(result.shifts).toEqual([]);
+    expect(result.coverage?.people).toEqual([expect.objectContaining({ personId: "person-1", status: "complete", startAt: "2026-12-27T23:00:00.000Z", endAt: "2027-01-03T23:00:00.000Z" })]);
   });
 
   it("liefert bei unvollständiger Google-Pagination keinen leeren Erfolgszustand", async () => {
@@ -234,7 +238,7 @@ describe("Google-Kalender Planungsdatenquelle", () => {
       refresh_token_encrypted: encryptGoogleCalendarSecret("refresh-token", "refresh-token"),
       last_error: null,
     });
-    db.practicePlanningPerson.findMany.mockResolvedValue([]);
+    db.practicePlanningPerson.findMany.mockResolvedValue([{ id: "person-1" }]);
     db.practicePlanningResourceMapping.findMany.mockResolvedValue([{
       external_resource_id: "team@example.test",
       time_zone: "Europe/Berlin",
@@ -250,6 +254,93 @@ describe("Google-Kalender Planungsdatenquelle", () => {
     expect(result.status).toBe("incomplete");
     expect(result.shifts).toEqual([]);
     expect(result.error).toMatch(/unvollständig/);
+  });
+
+  it.each([
+    { withUnmapped: true, sharedPerson: false, statuses: [200, 200], expected: "empty", personStatus: "unknown" },
+    { withUnmapped: false, sharedPerson: false, statuses: [200, 403], expected: "incomplete", personStatus: "complete" },
+    { withUnmapped: false, sharedPerson: true, statuses: [200, 403], expected: "incomplete", personStatus: "incomplete" },
+    { withUnmapped: false, sharedPerson: false, statuses: [403, 403], expected: "error", personStatus: "incomplete" },
+  ])("prüft Abdeckung getrennt vom Gesamtabruf: $expected / $personStatus", async ({ withUnmapped, sharedPerson, statuses, expected, personStatus }) => {
+    db.practicePlanningSource.findFirst.mockResolvedValue({ id: "source-1", provider: "GOOGLE_CALENDAR", connection_status: "CONNECTED" });
+    db.googleCalendarConnection.findUnique.mockResolvedValue({
+      id: "connection-1", practice_id: "practice-1", source_id: "source-1", status: GoogleCalendarConnectionStatus.CONNECTED,
+      refresh_token_encrypted: encryptGoogleCalendarSecret("refresh-token", "refresh-token"),
+    });
+    db.practicePlanningPerson.findMany.mockResolvedValue([{ id: "person-1" }, { id: "person-2" }, { id: "person-3" }]);
+    db.practicePlanningResourceMapping.findMany.mockResolvedValue([
+      { external_resource_id: "one@example.test", time_zone: "Europe/Berlin", person_id: "person-1" },
+      { external_resource_id: "two@example.test", time_zone: "Europe/Berlin", person_id: sharedPerson ? "person-1" : "person-2" },
+      ...(withUnmapped ? [{ external_resource_id: "unassigned@example.test", time_zone: "Europe/Berlin", person_id: null }] : []),
+    ]);
+    const request = jest.spyOn(global, "fetch")
+      .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "access", expires_in: 3600, token_type: "Bearer" }), { status: 200 }));
+    for (const status of statuses) request.mockResolvedValueOnce(new Response(JSON.stringify({ items: [] }), { status }));
+    const result = await getPlanningDataForRange("practice-1", "2026-12-28", "2026-12-28");
+    expect(result.status).toBe(expected);
+    expect(result.coverage?.people).toEqual([
+      expect.objectContaining({ personId: "person-1", status: personStatus }),
+      { personId: "person-2", status: sharedPerson ? "unmapped" : withUnmapped ? "unknown" : "incomplete" },
+      { personId: "person-3", status: "unmapped" },
+    ]);
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(JSON.stringify(result.coverage)).not.toContain("@example.test");
+  });
+
+  it("verhindert einen falschen Wegfall und eine neue Lücke bei numerischem Seitentoken", async () => {
+    const day = "2026-12-28";
+    const source = { id: "source-1", practice_id: "practice-1", provider: "GOOGLE_CALENDAR", is_active: true,
+      leading_practice_id: "practice-1", connection_status: "CONNECTED", connected_at: new Date("2026-12-20T12:00:00.000Z") };
+    db.practicePlanningSource.findFirst.mockResolvedValue(source);
+    db.googleCalendarConnection.findUnique.mockResolvedValue({ id: "connection-1", practice_id: "practice-1", source_id: source.id,
+      status: GoogleCalendarConnectionStatus.CONNECTED, refresh_token_encrypted: encryptGoogleCalendarSecret("refresh-token", "refresh-token"), last_error: null });
+    db.practicePlanningPerson.findMany.mockResolvedValue([
+      { id: "doctor", name: "Dana", initials: "D", color: "#224466", position: 0 },
+      { id: "desk-person", name: "Alex", initials: "A", color: "#446622", position: 1 },
+    ]);
+    db.practicePlanningResourceMapping.findMany.mockResolvedValue([
+      { external_resource_id: "doctor-calendar", time_zone: "Europe/Berlin", person_id: "doctor" },
+      { external_resource_id: "desk-calendar", time_zone: "Europe/Berlin", person_id: "desk-person" },
+    ]);
+    const event = (id: string) => ({ id, start: { dateTime: `${day}T08:00:00+01:00` }, end: { dateTime: `${day}T12:00:00+01:00` } });
+    const fetcher = jest.spyOn(global, "fetch")
+      .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "access", expires_in: 3600, token_type: "Bearer" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ items: [event("doctor-original")] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ items: [event("desk-original")] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "access", expires_in: 3600, token_type: "Bearer" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ items: [event("doctor-current")] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ items: [], nextPageToken: 42 }), { status: 200 }));
+
+    const captured = await captureOrganizationPlanWorkloadBaseline("practice-1", day, day);
+    expect(captured.baseline?.baselineVersion).toBe(2);
+    const current = await getPlanningDataForRange("practice-1", day, day);
+    expect(current.status).toBe("incomplete");
+    expect(current.coverage?.people).toEqual([
+      expect.objectContaining({ personId: "doctor", status: "complete" }),
+      expect.objectContaining({ personId: "desk-person", status: "incomplete" }),
+    ]);
+
+    const comparison = comparePlanningWorkload(captured.baseline!, current, captured.baseline!.period, ["doctor", "desk-person"]);
+    expect(comparison).toMatchObject({ removed: [], added: [], people: [{ personId: "desk-person", limitation: "incomplete" }] });
+    expect(comparison.work?.before.intervals).toEqual([{ personId: "doctor", startAt: "2026-12-28T07:00:00.000Z", endAt: "2026-12-28T11:00:00.000Z" }]);
+    expect(comparison.work?.after.intervals).toEqual(comparison.work?.before.intervals);
+
+    const organization = {
+      people: [{ id: "doctor", name: "Dana" }, { id: "desk-person", name: "Alex" }], rules: [{ id: "desk-rule",
+        referenceLabels: { trigger: "Ärzteteam", target: "Anmeldung" }, definition: { type: "minimum_count" as const,
+          trigger: { kind: "group" as const, id: "doctor-group" }, triggerCount: 1,
+          target: { kind: "group" as const, id: "desk-group" }, requiredCount: 1, startMinuteOfDay: 480, endMinuteOfDay: 720 } }],
+      taskProfiles: [], plan: { snapshotVersion: 2 as const, ungroupedFunctions: [], groups: [
+        { id: "doctor-group", sourceGroupId: null, date: day, name: "Ärzteteam", sortOrder: 0, startMinuteOfDay: 480, endMinuteOfDay: 720,
+          areaIds: [], personIds: ["doctor"], note: "", content: [], functions: [] },
+        { id: "desk-group", sourceGroupId: null, date: day, name: "Anmeldung", sortOrder: 1, startMinuteOfDay: 480, endMinuteOfDay: 720,
+          areaIds: [], personIds: ["desk-person"], note: "", content: [], functions: [] },
+      ] },
+    };
+    const impact = analyzeOrganizationImpact({ startDate: day, endDate: day, timeZone: "Europe/Berlin",
+      before: { ...organization, work: comparison.work!.before }, after: { ...organization, work: comparison.work!.after } });
+    expect(impact.findings).not.toContainEqual(expect.objectContaining({ key: "rule:desk-rule", change: "new", status: "gap" }));
+    expect(fetcher).toHaveBeenCalledTimes(6);
   });
 
   it("meldet fehlende OAuth-Konfiguration getrennt von einem Abruffehler", async () => {
@@ -294,7 +385,7 @@ describe("Google-Kalender Planungsdatenquelle", () => {
       refresh_token_encrypted: encryptGoogleCalendarSecret("refresh-token", "refresh-token"),
       last_error: null,
     });
-    db.practicePlanningPerson.findMany.mockResolvedValue([]);
+    db.practicePlanningPerson.findMany.mockResolvedValue([{ id: "person-1" }]);
     db.practicePlanningResourceMapping.findMany.mockResolvedValue([{
       external_resource_id: "team@example.test",
       time_zone: "Europe/Berlin",

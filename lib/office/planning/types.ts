@@ -30,10 +30,23 @@ export type PlanningDataStatus =
   | "authorization_error"
   | "error";
 
+export type PlanningPersonCoverage = { personId: string } & (
+  { status: "complete"; assignmentKey: string; startAt: string; endAt: string } |
+  { status: "unmapped" | "incomplete" | "unknown" }
+);
+
+export type PlanningCoverage = {
+  sourceKey: string;
+  people: PlanningPersonCoverage[];
+};
+
 export type PlanningDataResult = {
   status: PlanningDataStatus;
   provider: "GOOGLE_CALENDAR" | null;
   sourceId?: string | null;
+  retrievedAt?: string;
+  period?: { startDate: string; endDate: string; timeZone: string };
+  coverage?: PlanningCoverage;
   people: PlanningPerson[];
   shifts: PlanningShift[];
   error?: string;

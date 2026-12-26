@@ -5,10 +5,12 @@ import { planTaskSuitability, validDateKey, type OrganizationPlanDraft, type Org
 type Interval = { start: number; end: number };
 type ImpactReplacement = Omit<OrganizationPlanReplacement, "content"> & { content?: OrganizationPlanReplacement["content"] };
 export type ImpactWorkInterval = { personId: string; startAt: string; endAt: string };
+export type ImpactWork = { intervals: readonly ImpactWorkInterval[]; completeFor?: { startAt: string; endAt: string; personIds?: readonly string[] };
+  personCoverage?: readonly ImpactWorkInterval[] };
 export type ImpactState = {
   plan: OrganizationPlanDraft;
   people: Pick<OrganizationPlanPersonSnapshot, "id" | "name">[];
-  work?: { intervals: readonly ImpactWorkInterval[]; completeFor?: { startAt: string; endAt: string; personIds?: readonly string[] } };
+  work?: ImpactWork;
   taskProfiles?: OrganizationPlanSnapshot["taskProfiles"];
   rules?: OrganizationPlanSnapshot["organizationRules"];
   replacements?: ReadonlyMap<string, readonly ImpactReplacement[]>;
@@ -71,7 +73,7 @@ function periodIntervals(input: ImpactInput): Interval[] {
   const workEdges: number[] = [];
   for (const state of [input.before, input.after]) {
     if (!state) continue;
-    for (const entry of [...(state.work?.intervals ?? []), ...(state.work?.completeFor ? [state.work.completeFor] : [])]) {
+    for (const entry of [...(state.work?.intervals ?? []), ...(state.work?.personCoverage ?? []), ...(state.work?.completeFor ? [state.work.completeFor] : [])]) {
       workEdges.push(instant(entry.startAt), instant(entry.endAt));
     }
     const add = (date: string, from: number | null, until: number | null) => {
@@ -131,8 +133,13 @@ export function impactWorkFromBaseline(baseline: OrganizationPlanWorkloadBaselin
   if (!baseline) return undefined;
   const start = localInstant(baseline.period.startDate, 0, baseline.period.timeZone);
   const end = localInstant(addDays(baseline.period.endDate, 1), 0, baseline.period.timeZone);
-  return { intervals: baseline.intervals, ...(start < end ? { completeFor: { startAt: new Date(start).toISOString(), endAt: new Date(end).toISOString(),
-    personIds: [...new Set(baseline.intervals.map(({ personId }) => personId))] } } : {}) };
+  const personCoverage = baseline.baselineVersion === 2 && start < end ? baseline.coverage.people.flatMap((person) => {
+    if (person.status !== "complete") return [];
+    const from = Math.max(start, instant(person.startAt));
+    const until = Math.min(end, instant(person.endAt));
+    return from < until ? [{ personId: person.personId, startAt: new Date(from).toISOString(), endAt: new Date(until).toISOString() }] : [];
+  }) : [];
+  return { intervals: baseline.intervals, personCoverage };
 }
 
 type Availability = "planned" | "not_planned" | "unknown";
@@ -159,6 +166,7 @@ function prepare(state: ImpactState, input: ImpactInput) {
   const display = (ids: string[]) => ids.map((id) => names.get(id) ?? "Nicht auflösbare Planperson");
   const work = new Map<string, Interval[]>();
   const coveredPeople = state.work?.completeFor?.personIds && new Set(state.work.completeFor.personIds);
+  const coverage = new Map(state.work?.personCoverage?.map(({ personId, startAt, endAt }) => [personId, { start: instant(startAt), end: instant(endAt) }]));
   let complete = state.work?.completeFor ? { start: instant(state.work.completeFor.startAt), end: instant(state.work.completeFor.endAt) } : null;
   for (const interval of state.work?.intervals ?? []) {
     const range = { start: instant(interval.startAt), end: instant(interval.endAt) };
@@ -178,7 +186,8 @@ function prepare(state: ImpactState, input: ImpactInput) {
   const availability = (id: string, interval?: Interval): Availability => {
     if (!interval || !names.has(id)) return "unknown";
     if (work.get(id)?.some((range) => covers(range, interval))) return "planned";
-    return complete && (!coveredPeople || coveredPeople.has(id)) && covers(complete, interval) ? "not_planned" : "unknown";
+    const personRange = coverage.get(id);
+    return (personRange && covers(personRange, interval)) || (complete && (!coveredPeople || coveredPeople.has(id)) && covers(complete, interval)) ? "not_planned" : "unknown";
   };
   function addPackage(pkg: Pick<OrganizationPlanDraft["groups"][number], "id" | "content" | "tasks">, context: string, people: string[], refs: string[], window: Interval | null, date?: string, group?: OrganizationPlanDraft["groups"][number]) {
     const replacements = state.replacements?.get(pkg.id) ?? [];
@@ -330,12 +339,12 @@ export function analyzeOrganizationImpact(input: ImpactInput): { findings: Impac
   const before = beforeRange && input.before && prepare(input.before, { ...input, ...input.beforePeriod });
   if (input.after.rules === undefined || (input.before && input.before.rules === undefined)) missing.push("Kein eingefrorener Regelstand für mindestens einen Planungsstand.");
   if (input.after.taskProfiles === undefined || (input.before && input.before.taskProfiles === undefined)) missing.push("Kein eingefrorener Aufgabenprofilstand für mindestens einen Planungsstand.");
-  const incomplete = (work: ImpactState["work"], range?: Interval) => !work?.completeFor || !range ||
-    !covers({ start: instant(work.completeFor.startAt), end: instant(work.completeFor.endAt) }, range) ||
+  const incomplete = (work: ImpactState["work"], range?: Interval) => !work || !range ||
+    ![...(work.personCoverage ?? []), ...(work.completeFor ? [work.completeFor] : [])].some(({ startAt, endAt }) => covers({ start: instant(startAt), end: instant(endAt) }, range)) ||
     work.intervals.some((entry) => !(instant(entry.startAt) < instant(entry.endAt)));
   if (incomplete(input.after.work, afterRange) || (input.before && incomplete(input.before.work, beforeRange))) missing.push("Geplante Arbeitszeiten fehlen oder decken den Zeitraum nicht vollständig ab.");
   if ([input.after, ...(input.before ? [input.before] : [])].some(({ people, work }) => {
-    const covered = work?.completeFor?.personIds;
+    const covered = work?.personCoverage?.map(({ personId }) => personId) ?? work?.completeFor?.personIds;
     return covered && people.some(({ id }) => !covered.includes(id));
   })) missing.push("Für einzelne Planpersonen ist keine vollständige Arbeitszeitabdeckung belegt.");
   const manualChecks = (input.after.rules ?? []).flatMap(({ id, definition, referenceLabels }) => {
