@@ -64,7 +64,7 @@ describe("Google-Kalender OAuth und Read-only-API", () => {
       .rejects.toMatchObject({ reauthorizationRequired: true });
   });
 
-  it("liest Kalenderlisten paginiert, ohne Namen oder fremde Metadaten anzufordern", async () => {
+  it("liest Kalenderlisten paginiert ohne Namen, sofern sie nicht ausdrücklich angefordert werden", async () => {
     const fetcher = jest.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({
         items: [{ id: "one", summary: "Patientenname: Anna Beispiel", timeZone: "Europe/Berlin" }],
@@ -75,13 +75,25 @@ describe("Google-Kalender OAuth und Read-only-API", () => {
       }), { status: 200 }));
 
     await expect(fetchGoogleCalendarList("access", fetcher)).resolves.toEqual([
-      { id: "one", timeZone: "Europe/Berlin" },
-      { id: "two", timeZone: null },
+      { id: "one", summary: null, timeZone: "Europe/Berlin" },
+      { id: "two", summary: null, timeZone: null },
     ]);
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(String(fetcher.mock.calls[1][0])).toContain("pageToken=next");
     expect(new URL(String(fetcher.mock.calls[0][0])).searchParams.get("fields"))
       .toBe("items(id,timeZone),nextPageToken");
+  });
+
+  it("fordert Kalendernamen nur bei expliziter OWNER-Vorschau an", async () => {
+    const fetcher = jest.fn().mockResolvedValue(new Response(JSON.stringify({
+      items: [{ id: "one", summary: "Teamplan intern", timeZone: "Europe/Berlin" }],
+    }), { status: 200 }));
+
+    await expect(fetchGoogleCalendarList("access", fetcher, true)).resolves.toEqual([
+      { id: "one", summary: "Teamplan intern", timeZone: "Europe/Berlin" },
+    ]);
+    expect(new URL(String(fetcher.mock.calls[0][0])).searchParams.get("fields"))
+      .toBe("items(id,summary,timeZone),nextPageToken");
   });
 
   it("normalisiert DST, ganztägige und mehrseitige Ereignisse ohne Titel", async () => {

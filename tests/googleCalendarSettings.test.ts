@@ -30,6 +30,7 @@ jest.mock("@/lib/googleCalendar/apiClient", () => ({
 }));
 
 import { NextRequest } from "next/server";
+import { PracticeRole } from "@prisma/client";
 import { requirePracticeRole } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
 import { fetchGoogleCalendarList } from "@/lib/googleCalendar/apiClient";
@@ -70,7 +71,7 @@ describe("Google-Kalender-Einstellungen mit generischen Ressourcenmappings", () 
   beforeEach(() => {
     jest.clearAllMocks();
     authMock.mockResolvedValue({
-      account: { current_practice: { id: "practice-1" } },
+      account: { current_practice: { id: "practice-1" }, memberships: [{ practice_id: "practice-1", role: PracticeRole.OWNER }] },
       error: null,
     });
     tokenMock.mockResolvedValue("access-token");
@@ -127,7 +128,7 @@ describe("Google-Kalender-Einstellungen mit generischen Ressourcenmappings", () 
     }));
   });
 
-  it("liefert nur neutrale Labels und verschlüsselte Ressourcenschlüssel an den Browser", async () => {
+  it("zeigt dem OWNER den Kalendernamen nur vorübergehend und liefert einen verschlüsselten Schlüssel", async () => {
     db.googleCalendarConnection.findUnique.mockResolvedValue({
       source_id: "source-1",
       status: "CONNECTED",
@@ -149,13 +150,36 @@ describe("Google-Kalender-Einstellungen mit generischen Ressourcenmappings", () 
     const payload = await response.json();
 
     expect(payload.calendars[0]).toMatchObject({
-      label: "Google-Kalender 1",
+      label: "Patientenname: Anna Beispiel",
       timeZone: "Europe/Berlin",
       personId: "",
     });
     expect(payload.calendars[0].key).not.toContain("calendar-1");
     expect(payload.calendars[0]).not.toHaveProperty("summary");
+    expect(db.practicePlanningResourceMapping.createMany).not.toHaveBeenCalled();
+    expect(calendarsMock).toHaveBeenCalledWith("access-token", fetch, true);
+  });
+
+  it("liefert ADMINs weiterhin ausschließlich neutrale Kalenderlabels", async () => {
+    authMock.mockResolvedValueOnce({
+      account: { current_practice: { id: "practice-1" }, memberships: [{ practice_id: "practice-1", role: PracticeRole.ADMIN }] },
+      error: null,
+    });
+    db.googleCalendarConnection.findUnique.mockResolvedValue({
+      source_id: "source-1", status: "CONNECTED", connected_at: new Date(), last_error: null,
+    });
+    db.practicePlanningSource.findUnique.mockResolvedValue({
+      id: "source-1", is_active: true, connection_status: "CONNECTED", last_error: null,
+    });
+    db.practicePlanningPerson.findMany.mockResolvedValue([]);
+    db.practicePlanningResourceMapping.findMany.mockResolvedValue([]);
+
+    const response = await GET(new NextRequest("https://patientenpfad.teamwork.contact/api/practice/google-calendar/settings"));
+    const payload = await response.json();
+
+    expect(payload.calendars[0].label).toBe("Google-Kalender 1");
     expect(JSON.stringify(payload)).not.toContain("Patientenname: Anna Beispiel");
+    expect(calendarsMock).toHaveBeenCalledWith("access-token", fetch, false);
   });
 
   it("zeigt Reautorisierung an, wenn Credential und Quellenstatus voneinander abweichen", async () => {

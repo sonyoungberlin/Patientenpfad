@@ -7,6 +7,7 @@ const MAX_PAGES = 20;
 
 export type GoogleCalendarListItem = {
   id: string;
+  summary: string | null;
   timeZone: string | null;
 };
 
@@ -44,6 +45,7 @@ export type GoogleCalendarShiftRequest = {
 export async function fetchGoogleCalendarList(
   accessToken: string,
   fetcher: typeof fetch = fetch,
+  includeSummary = false,
 ): Promise<GoogleCalendarListItem[]> {
   const calendars: GoogleCalendarListItem[] = [];
   const pageTokens = new Set<string>();
@@ -53,7 +55,7 @@ export async function fetchGoogleCalendarList(
     const url = new URL(`${CALENDAR_API}/users/me/calendarList`);
     url.searchParams.set("maxResults", "250");
     url.searchParams.set("showDeleted", "false");
-    url.searchParams.set("fields", "items(id,timeZone),nextPageToken");
+    url.searchParams.set("fields", `items(id,${includeSummary ? "summary," : ""}timeZone),nextPageToken`);
     if (pageToken) url.searchParams.set("pageToken", pageToken);
     const data = await fetchGoogleJson(accessToken, url, fetcher);
     if (Array.isArray(data.items)) {
@@ -61,6 +63,7 @@ export async function fetchGoogleCalendarList(
         if (!isRecord(item) || typeof item.id !== "string") continue;
         calendars.push({
           id: item.id,
+          summary: includeSummary && typeof item.summary === "string" ? item.summary : null,
           timeZone: typeof item.timeZone === "string" ? item.timeZone : null,
         });
       }

@@ -32,6 +32,8 @@ export async function GET(req: NextRequest) {
   if (!practice) {
     return NextResponse.json({ ok: false, error: "Kein Praxiszugriff." }, { status: 403 });
   }
+  const membership = auth.account.memberships.find((entry) => entry.practice_id === practice.id);
+  const maySeeCalendarNames = membership?.role === PracticeRole.OWNER;
 
   try {
     const [connection, source, people, mappings] = await Promise.all([
@@ -71,7 +73,7 @@ export async function GET(req: NextRequest) {
     ) {
       try {
         const accessToken = await getGoogleCalendarAccessToken(practice.id, connection.source_id);
-        calendars.push(...await fetchGoogleCalendarList(accessToken));
+        calendars.push(...await fetchGoogleCalendarList(accessToken, fetch, maySeeCalendarNames));
         error = null;
       } catch (caught) {
         const reauthorizationRequired = caught instanceof GoogleCalendarServiceError
@@ -119,7 +121,7 @@ export async function GET(req: NextRequest) {
       people,
       calendars: calendars.map((calendar, index) => ({
         key: encryptGoogleCalendarSecret(calendar.id, "resource-handle"),
-        label: `Google-Kalender ${index + 1}`,
+        label: maySeeCalendarNames && calendar.summary?.trim() ? calendar.summary : `Google-Kalender ${index + 1}`,
         timeZone: calendar.timeZone,
         personId: selectionByCalendar.get(calendar.id) ?? "",
       })),
