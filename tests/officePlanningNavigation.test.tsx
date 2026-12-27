@@ -3,6 +3,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import PlanningClient from "@/app/office/planning/PlanningClient";
+import type { PlanningDataResult } from "@/lib/office/planning/types";
 
 it("behält einen ungespeicherten Organisationsentwurf beim internen Tabwechsel", async () => {
   const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
@@ -24,6 +25,65 @@ it("behält einen ungespeicherten Organisationsentwurf beim internen Tabwechsel"
     await act(async () => tab("Schichtübersicht").click());
     await act(async () => tab("Direkter Organisationsabgleich").click());
     expect(container.querySelector<HTMLTextAreaElement>(".organization-plan-note textarea")?.value).toBe("Entwurf bleibt erhalten");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    globalThis.fetch = originalFetch;
+    delete environment.IS_REACT_ACT_ENVIRONMENT;
+  }
+});
+
+it.each(["day", "week"] as const)("schließt den Bereichsabruf nach einem Datumswechsel in der %s-Ansicht ab", async (view) => {
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const originalFetch = globalThis.fetch;
+  const initialData: PlanningDataResult = {
+    status: "complete",
+    provider: "GOOGLE_CALENDAR",
+    people: [{ id: "person-1", name: "Alex", initials: "A", color: "#246b8e", position: 0, accountId: null }],
+    shifts: [],
+  };
+  const completeFetches: Array<(response: Response) => void> = [];
+  const requestSignals: AbortSignal[] = [];
+  globalThis.fetch = jest.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
+    const requestSignal = init?.signal;
+    if (requestSignal) {
+      requestSignals.push(requestSignal);
+      requestSignal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+    }
+    completeFetches.push(resolve);
+  })) as unknown as typeof fetch;
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<PlanningClient initialDate="2026-12-27" initialData={initialData} />));
+    if (view === "week") {
+      const weekButton = [...container.querySelectorAll<HTMLButtonElement>(".planning-view-switch button")]
+        .find((button) => button.textContent === "Woche")!;
+      await act(async () => weekButton.click());
+    }
+    const nextButton = container.querySelector<HTMLButtonElement>(
+      `button[aria-label="${view === "day" ? "Nächster Tag" : "Nächste Woche"}"]`,
+    )!;
+    await act(async () => nextButton.click());
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(requestSignals[0]?.aborted).toBe(false);
+    expect(container.textContent).toContain("Planungsdaten werden geladen");
+    const refreshButton = [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Aktualisieren")!;
+    expect(refreshButton.disabled).toBe(true);
+
+    await act(async () => completeFetches[0]({ ok: true, json: async () => ({ ok: true, data: initialData }) } as Response));
+    expect(container.textContent).not.toContain("Planungsdaten werden geladen");
+    expect(refreshButton.disabled).toBe(false);
+
+    await act(async () => refreshButton.click());
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    expect(requestSignals[1]?.aborted).toBe(false);
+    expect(refreshButton.disabled).toBe(true);
+    await act(async () => completeFetches[1]({ ok: true, json: async () => ({ ok: true, data: initialData }) } as Response));
+    expect(refreshButton.disabled).toBe(false);
   } finally {
     await act(async () => root.unmount());
     container.remove();

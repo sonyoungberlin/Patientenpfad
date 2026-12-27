@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   addDays,
   formatPlanningDate,
@@ -294,7 +294,6 @@ export default function PlanningClient({ initialDate, initialData, organizationP
   const [selectedPersonId, setSelectedPersonId] = useState((initialData?.people ?? SAMPLE_PEOPLE)[0]?.id ?? "");
   const [isLoading, setIsLoading] = useState(false);
   const [refreshRequest, setRefreshRequest] = useState(0);
-  const [loadedRefreshRequest, setLoadedRefreshRequest] = useState(0);
   const sourcePeople = [...planningData.people].sort((a, b) => a.position - b.position);
   const people = [
     ...peopleOrder.flatMap((id) => {
@@ -307,22 +306,24 @@ export default function PlanningClient({ initialDate, initialData, organizationP
     ? selectedPersonId
     : people[0]?.id ?? "";
   const weekDates = getWeekDateKeys(selectedDate);
+  const weekStartDate = weekDates[0];
+  const weekEndDate = weekDates[6];
   const organizationStartDate = lastScheduleView === "week" ? weekDates[0] : selectedDate;
   const organizationEndDate = lastScheduleView === "week" ? weekDates[6] : selectedDate;
-  const rangeKey = `${weekDates[0]}:${weekDates[6]}`;
+  const rangeKey = `${weekStartDate}:${weekEndDate}`;
   const initialWeekDates = getWeekDateKeys(initialDate);
-  const [loadedRangeKey, setLoadedRangeKey] = useState(
-    `${initialWeekDates[0]}:${initialWeekDates[6]}`,
-  );
+  const lastRequestedRange = useRef({
+    rangeKey: `${initialWeekDates[0]}:${initialWeekDates[6]}`,
+    refreshRequest: 0,
+  });
   const shifts = planningData.shifts;
 
   useEffect(() => {
-    if (rangeKey === loadedRangeKey && refreshRequest === loadedRefreshRequest) return;
-    setLoadedRangeKey(rangeKey);
-    setLoadedRefreshRequest(refreshRequest);
+    if (rangeKey === lastRequestedRange.current.rangeKey && refreshRequest === lastRequestedRange.current.refreshRequest) return;
+    lastRequestedRange.current = { rangeKey, refreshRequest };
     const controller = new AbortController();
     setIsLoading(true);
-    void fetch(`/api/office/planning?start=${weekDates[0]}&end=${weekDates[6]}`, {
+    void fetch(`/api/office/planning?start=${weekStartDate}&end=${weekEndDate}`, {
       signal: controller.signal,
       cache: "no-store",
     }).then(async (response) => {
@@ -344,7 +345,7 @@ export default function PlanningClient({ initialDate, initialData, organizationP
       if (!controller.signal.aborted) setIsLoading(false);
     });
     return () => controller.abort();
-  }, [loadedRangeKey, loadedRefreshRequest, rangeKey, refreshRequest, weekDates[0], weekDates[6]]);
+  }, [rangeKey, refreshRequest, weekStartDate, weekEndDate]);
 
   function movePerson(direction: -1 | 1) {
     const currentOrder = people.map((person) => person.id);
