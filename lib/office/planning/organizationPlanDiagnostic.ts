@@ -4,7 +4,7 @@ const lifetime = 86_400_000;
 const captureWindow = 300_000;
 const perPhase = 6;
 const maxBytes = 16_384;
-const phases = ["activation", "selection_handler", "fetch", "response_json", "server_read", "server_validation", "http_status", "response_bytes",
+const phases = ["activation", "selection_handler", "confirmation_check", "confirmation_shown", "confirmation_decision", "fetch", "response_json", "server_read", "server_validation", "http_status", "response_bytes",
   "snapshot_draft", "historical_draft", "historical_library", "baseline_work", "baseline_rows", "baseline_intervals", "baseline_version",
   "workload_comparison", "assignment_index", "assignment_rows", "impact_input", "impact_analysis", "impact_cached", "impact_render",
   "impact_commit", "editor_render", "editor_commit", "load_failed", "draft_ready"] as const;
@@ -50,14 +50,15 @@ export function armPlanDiagnostic(storage: Storage) {
   };
   persist();
   if (JSON.stringify(readPlanDiagnostic(storage)) !== lastWrite) throw new Error("Diagnostic activation could not be verified");
+  const canRecord = () => !stopped && (started ? performance.now() - start <= captureWindow : Date.now() - report.startedAt < lifetime);
   const record = (phase: Phase, event: Entry[1], value?: number) => {
-    if (stopped || performance.now() - start > captureWindow || report.entries.length >= maxDiagnosticEntries) return;
+    if (!canRecord() || report.entries.length >= maxDiagnosticEntries) return;
     const time = Math.round(performance.now() - start);
     report.entries.push(value === undefined ? [phase, event, time] : [phase, event, time, Math.max(0, Math.min(1_000_000_000, Math.round(value)))]);
     try { persist(); } catch { stopped = true; }
   };
   const reserve = (phase: Phase) => {
-    if (stopped || performance.now() - start > captureWindow) return false;
+    if (!canRecord()) return false;
     const count = counts.get(phase) ?? 0;
     if (count === perPhase) {
       counts.set(phase, count + 1);
@@ -91,6 +92,9 @@ export function armPlanDiagnostic(storage: Storage) {
       selectionKinds.add(saved);
       report.entries.push(["selection_handler", "value", Math.round(performance.now() - armedAt), Number(saved)]);
       try { persist(); } catch { stopped = true; }
+    },
+    markConfirmation(phase: "confirmation_check" | "confirmation_shown" | "confirmation_decision", value: boolean) {
+      if (!started) run.value(phase, Number(value));
     },
     begin(): PlanDiagnostic | undefined {
       if (stopped || started) return undefined;

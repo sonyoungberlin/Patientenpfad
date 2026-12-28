@@ -341,7 +341,7 @@ it("bewahrt bei Ladefehlern den offenen Plan und ignoriert verspätete Einzelabr
   const slow = metadata("slow", "Verspätet");
   const broken = metadata("retry", "Nach Wiederholung");
   const record = (item: typeof saved) => ({ ...item, snapshot, version: 1, time_zone: "Europe/Berlin" });
-  const response = (data: unknown, ok = true) => ({ ok, json: async () => data });
+  const response = (data: unknown, ok = true) => ({ ok, status: ok ? 200 : 500, headers: new Headers(), json: async () => data });
   let releaseSlow: (result: ReturnType<typeof response>) => void = () => undefined;
   let attempts = 0;
   const fetchMock = jest.fn(async (path: string, _options?: RequestInit) => {
@@ -362,6 +362,43 @@ it("bewahrt bei Ladefehlern den offenen Plan und ignoriert verspätete Einzelabr
     await act(async () => root.render(<OrganizationPlansPanel />));
     const selector = container.querySelector<HTMLSelectElement>("#organization-plan-select")!;
     const title = () => inputByLabel(container, "Titel")?.value;
+    const changedDay = addDays(day, -1);
+    await enter(inputByLabel(container, "Von")!, changedDay);
+    await clickButton(container, "Nächsten Planabruf diagnostizieren");
+    const dialog = () => container.querySelector('[role="dialog"]')!;
+    const savedFetches = () => fetchMock.mock.calls.filter(([path]) => path.endsWith("/saved")).length;
+    await choose(selector, saved.id);
+    expect(dialog().textContent).toContain("Ungespeicherte Änderungen verwerfen?");
+    expect(document.activeElement).toBe(buttonByName(dialog(), "Abbrechen"));
+    expect(savedFetches()).toBe(0);
+    const confirmationEntries = () => readPlanDiagnostic(localStorage)!.entries
+      .filter(([phase]) => phase.startsWith("confirmation_"))
+      .map(([phase, , , value]) => [phase, value]);
+    expect(confirmationEntries()).toEqual([["confirmation_check", 1], ["confirmation_shown", 1]]);
+    await clickButton(dialog(), "Abbrechen");
+    expect(dialog()).toBeNull();
+    expect(selector.value).toBe("");
+    expect(inputByLabel(container, "Von")!.value).toBe(changedDay);
+    expect(savedFetches()).toBe(0);
+    await choose(selector, saved.id);
+    await clickButton(dialog(), "Änderungen verwerfen");
+    expect(dialog()).toBeNull();
+    expect(title()).toBe(saved.title);
+    expect(inputByLabel(container, "Von")!.value).toBe(day);
+    expect(savedFetches()).toBe(1);
+    expect(confirmationEntries()).toEqual([
+      ["confirmation_check", 1], ["confirmation_shown", 1], ["confirmation_decision", 0],
+      ["confirmation_check", 1], ["confirmation_shown", 1], ["confirmation_decision", 1],
+    ]);
+    const confirmedReport = readPlanDiagnostic(localStorage)!.entries;
+    expect(confirmedReport.findIndex(([phase]) => phase === "fetch"))
+      .toBeGreaterThan(confirmedReport.findIndex(([phase, , , value]) => phase === "confirmation_decision" && value === 1));
+    localStorage.removeItem(diagnosticKey);
+    await clickButton(container, "Gespeicherten Stand neu laden");
+    expect(dialog()).toBeNull();
+    expect(savedFetches()).toBe(2);
+    expect(title()).toBe(saved.title);
+    await choose(selector, "");
     await choose(selector, saved.id);
     expect(title()).toBe(saved.title);
     expect(fetchMock.mock.lastCall?.[1]).not.toHaveProperty("headers");
@@ -380,10 +417,11 @@ it("bewahrt bei Ladefehlern den offenen Plan und ignoriert verspätete Einzelabr
     const fetches = fetchMock.mock.calls.length;
     await act(async () => reportRoot.render(<PlanDiagnosticPage key="fresh-tab" />));
     const stalledReport = reportContainer.querySelector("pre")!.textContent!;
-    expect(JSON.parse(stalledReport).slice(0, 4)).toEqual([
+    expect(JSON.parse(stalledReport).slice(0, 5)).toEqual([
       ["activation", "start", 0],
       ["selection_handler", "value", expect.any(Number), 0],
       ["selection_handler", "value", expect.any(Number), 1],
+      ["confirmation_check", "value", expect.any(Number), 0],
       ["fetch", "start", expect.any(Number)],
     ]);
     expect(stalledReport).not.toContain('["fetch","end",');

@@ -16,7 +16,7 @@ export default function PlanDiagnosticPage() {
   useEffect(() => { refresh(); }, []);
   return <main className="organization-plans">
     <h1>Lokale Planöffnungsdiagnose</h1>
-    <p>Nur technische Messpunkte aus diesem Browser. Beim Auswahlmarker ist die Zeit seit Aktivierung angegeben (0 = neuer Plan, 1 = gespeicherter Plan). Alle weiteren Zeiten sind Millisekunden ab Beginn des Abrufs; bei einem Endmarker folgt die Abschnittsdauer. Ein Limit-Marker bedeutet, dass weitere Aufrufe dieser Phase nicht aufgezeichnet werden.</p>
+    <p>Nur technische Messpunkte aus diesem Browser. Auswahl und Bestätigung sind in Millisekunden seit Aktivierung angegeben. Auswahl: 0 = neuer Plan, 1 = gespeicherter Plan. Bestätigungsprüfung: 0 = unverändert, 1 = ungespeicherte Änderungen. Entscheidung: 0 = abbrechen, 1 = verwerfen. Weitere Zeiten sind Millisekunden ab Beginn des Abrufs; bei einem Endmarker folgt die Abschnittsdauer. Ein Limit-Marker bedeutet, dass weitere Aufrufe dieser Phase nicht aufgezeichnet werden.</p>
     <button type="button" onClick={refresh}>Erneut lesen</button>
     {report ? <>
       <pre aria-label="Diagnoseprotokoll" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{report}</pre>

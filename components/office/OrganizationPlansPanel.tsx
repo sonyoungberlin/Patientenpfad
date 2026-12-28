@@ -157,6 +157,9 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
   const diagnosticArmed = useRef<ReturnType<typeof armPlanDiagnostic> | undefined>(undefined);
   const diagnosticRun = useRef<PlanDiagnostic | undefined>(undefined);
   const diagnosticStatus = useRef<HTMLOutputElement>(null);
+  const [pendingPlanId, setPendingPlanId] = useState<string | null>(null);
+  const confirmationTrigger = useRef<HTMLElement | null>(null);
+  const cancelConfirmation = useRef<HTMLButtonElement>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [failedPlan, setFailedPlan] = useState<{ id: string; message: string } | null>(null);
   const [listRetry, setListRetry] = useState(0);
@@ -182,6 +185,15 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
   const diagnostic = variant ? undefined : diagnosticRun.current;
   const endEditorRender = diagnostic?.start("editor_render");
   useLayoutEffect(() => { diagnostic?.value("editor_commit", 1); });
+  useLayoutEffect(() => {
+    if (pendingPlanId) {
+      diagnosticArmed.current?.markConfirmation("confirmation_shown", true);
+      cancelConfirmation.current?.focus();
+    } else {
+      confirmationTrigger.current?.focus();
+      confirmationTrigger.current = null;
+    }
+  }, [pendingPlanId]);
 
   function currentStandardDraft(nextCatalog: Catalog, startDate: string, endDate: string): DraftPlan {
     const standard = materializeStandardOrganization({
@@ -362,10 +374,28 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     return [...items.values()];
   }, [catalog, draft.baseSnapshot, draft.snapshot]);
 
-  async function switchPlan(id: string | null) {
+  function switchPlan(id: string | null) {
     diagnosticArmed.current?.markSelection(id !== null);
-    if (variant || saving) return;
-    if (dirty && !window.confirm("Ungespeicherte Änderungen verwerfen?")) return;
+    if (variant || saving || pendingPlanId) return;
+    if (id) {
+      diagnosticArmed.current?.markConfirmation("confirmation_check", dirty);
+      if (dirty) {
+        confirmationTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        setPendingPlanId(id);
+        return;
+      }
+    } else if (dirty && !window.confirm("Ungespeicherte Änderungen verwerfen?")) return;
+    return loadPlan(id);
+  }
+
+  function resolvePlanConfirmation(discard: boolean) {
+    if (!pendingPlanId) return;
+    diagnosticArmed.current?.markConfirmation("confirmation_decision", discard);
+    setPendingPlanId(null);
+    if (discard) void loadPlan(pendingPlanId);
+  }
+
+  async function loadPlan(id: string | null) {
     planRequest.current?.abort();
     diagnosticRun.current?.stop();
     diagnosticRun.current = undefined;
@@ -667,8 +697,8 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
   if (loading) return <section className="planning-placeholder" role="status">Organisationspläne werden geladen …</section>;
   if (!catalog) return <section className="planning-placeholder" role="alert"><h2>Organisationspläne nicht verfügbar</h2><p>{error}</p><button type="button" onClick={() => { setLoading(true); setListRetry((count) => count + 1); }}>Erneut versuchen</button></section>;
 
-  const view = (
-    <section className="organization-plans" aria-labelledby="organization-plans-heading">
+  const view = (<>
+    <section className="organization-plans" aria-labelledby="organization-plans-heading" inert={!!pendingPlanId}>
       <header className="organization-plans-header">
         <div><h2 id="organization-plans-heading">Direkter Organisationsabgleich</h2><p>Wochentagsstandards mit dem aktuell abgerufenen Dienstplan vergleichen.</p></div>
         {!variant && <div className="organization-plan-actions">
@@ -827,7 +857,31 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
         </div>
       </div>
     </section>
-  );
+    {pendingPlanId && <div className="modal-overlay" onClick={() => resolvePlanConfirmation(false)}>
+      <div className="modal-box card" role="dialog" aria-modal="true" aria-labelledby="organization-plan-confirm-title" aria-describedby="organization-plan-confirm-description"
+        onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            resolvePlanConfirmation(false);
+          } else if (event.key === "Tab") {
+            const buttons = event.currentTarget.querySelectorAll("button");
+            const first = buttons[0];
+            const last = buttons[buttons.length - 1];
+            if (document.activeElement === (event.shiftKey ? first : last)) {
+              event.preventDefault();
+              (event.shiftKey ? last : first).focus();
+            }
+          }
+        }}>
+        <h3 id="organization-plan-confirm-title">Ungespeicherte Änderungen verwerfen?</h3>
+        <p id="organization-plan-confirm-description" className="text-muted">Beim Öffnen des ausgewählten Plans gehen die ungespeicherten Änderungen am aktuellen Entwurf verloren.</p>
+        <div className="organization-plan-actions">
+          <button type="button" ref={cancelConfirmation} onClick={() => resolvePlanConfirmation(false)}>Abbrechen</button>
+          <button type="button" className="btn-destructive" onClick={() => resolvePlanConfirmation(true)}>Änderungen verwerfen</button>
+        </div>
+      </div>
+    </div>}
+  </>);
   endEditorRender?.();
   return view;
 }
