@@ -16,6 +16,7 @@ import {
   parseLabel,
   parseSortOrder,
   parseTimeWindow,
+  parseWorkTimeFrame,
   validateTemplateStructure,
   type OrganizationFunctionSlot,
   type OrganizationRuleDefinition,
@@ -281,7 +282,8 @@ async function updatePerson(practiceId: string, id: string, body: Record<string,
   const color = typeof body.color === "string" && HEX_COLOR.test(body.color) ? body.color : null;
   const areaIds = parseIdList(body.areaIds ?? []);
   const groupIds = parseIdList(body.groupIds ?? []);
-  if (!name || sortOrder === null || !color || !areaIds || !groupIds) return invalidInput();
+  const workTimeFrame = parseWorkTimeFrame(body.workTimeFrame ?? null);
+  if (!name || sortOrder === null || !color || !areaIds || !groupIds || workTimeFrame === undefined) return invalidInput();
   if (!(await hasAreas(practiceId, areaIds, true)) || !(await hasGroups(practiceId, groupIds, true))) return invalidReferences();
   const exists = await prisma.practicePlanningPerson.findFirst({ where: { id, practice_id: practiceId }, select: { id: true } });
   if (!exists) return notFound();
@@ -289,7 +291,8 @@ async function updatePerson(practiceId: string, id: string, body: Record<string,
   await prisma.$transaction(async (tx) => {
     await tx.practicePlanningPerson.updateMany({
       where: { id, practice_id: practiceId },
-      data: { name, initials: getInitials(name), color, position: sortOrder },
+      data: { name, initials: getInitials(name), color, position: sortOrder,
+        ...(body.workTimeFrame === undefined ? {} : { work_time_frame: workTimeFrame ?? Prisma.DbNull }) },
     });
     await tx.practicePlanningPersonArea.deleteMany({ where: { practice_id: practiceId, person_id: id } });
     await tx.practicePlanningPersonGroup.deleteMany({ where: { practice_id: practiceId, person_id: id } });

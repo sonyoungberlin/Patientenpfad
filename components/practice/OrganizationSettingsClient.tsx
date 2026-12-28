@@ -8,6 +8,7 @@ import OrganizationContentPicker, { organizationContentLabel, OrganizationConten
 import TaskProfileEditor from "./TaskProfileEditor";
 import OrganizationReplacementEditor from "./OrganizationReplacementEditor";
 import OrganizationTaskTimingFields from "./OrganizationTaskTimingFields";
+import type { OrganizationWorkTimeFrame, OrganizationWorkWindow } from "@/lib/practiceOrganization/validation";
 
 function matchingTimings(bindings: TaskTimingAssignment[], content: OrganizationContentRef[]) {
   const keys = new Set(content.map(contentKey));
@@ -41,7 +42,7 @@ type Group = {
   personIds: string[];
   content_refs: OrganizationContentRef[];
 };
-type Person = { id: string; name: string; initials: string; color: string; position: number; areaIds: string[]; groupIds: string[]; taskProfile: TaskProfile | null };
+type Person = { id: string; name: string; initials: string; color: string; position: number; areaIds: string[]; groupIds: string[]; taskProfile: TaskProfile | null; workTimeFrame?: OrganizationWorkTimeFrame | null };
 type Block = { id: string; title: string; description: string | null; sort_order: number; archived_at: string | null };
 type Template = {
   id: string;
@@ -200,11 +201,9 @@ export default function OrganizationSettingsClient() {
     `${template.title} ${template.description ?? ""}`.toLocaleLowerCase("de").includes(templateSearch.toLocaleLowerCase("de")),
   );
 
-  return (
-    <div className="practice-organization-settings">
-      {message && <p role="status">{message}</p>}
+  const teamSection = (
       <section aria-labelledby="planning-people-heading">
-        <h2 id="planning-people-heading">Planpersonen</h2>
+        <h2 id="planning-people-heading">Team und Arbeitszeitrahmen</h2>
         <p className="text-muted">Planpersonen können ohne Google-Verbindung angelegt werden. Bestehende Kalenderzuordnungen bleiben erhalten.</p>
         <form onSubmit={(event) => createEntity(event, "person", (data) => ({
           name: text(data, "name"),
@@ -247,6 +246,7 @@ export default function OrganizationSettingsClient() {
                   position: number(data, "position"),
                   areaIds: values(data, "areaIds"),
                   groupIds: values(data, "groupIds"),
+                  workTimeFrame: readWorkTimeFrame(data),
                 });
               }}>
                 <label>Name <input name="name" defaultValue={person.name} maxLength={80} required disabled={busy} /></label>
@@ -254,6 +254,7 @@ export default function OrganizationSettingsClient() {
                 <label>Reihenfolge <input name="position" type="number" min={0} defaultValue={person.position} required disabled={busy} /></label>
                 <MultiSelect label="Berufs- und Funktionsbereiche" name="areaIds" options={settings.areas.map((area) => ({ id: area.id, label: `${area.name}${area.archived_at ? " (archiviert)" : ""}` }))} selected={person.areaIds} disabled={busy} />
                 <MultiSelect label="Organisationsgruppen" name="groupIds" options={settings.groups.map((group) => ({ id: group.id, label: `${group.name}${group.archived_at ? " (archiviert)" : ""}` }))} selected={person.groupIds} disabled={busy} />
+                <WorkTimeFrameFields key={JSON.stringify(person.workTimeFrame)} frame={person.workTimeFrame} busy={busy} />
                 <button type="submit" disabled={busy}>Speichern</button>
                 <button type="button" disabled={busy} onClick={() => {
                   if (window.confirm(`Planperson ${person.name} entfernen?`)) {
@@ -267,7 +268,12 @@ export default function OrganizationSettingsClient() {
           ))}
         </div>
       </section>
+  );
 
+  return (
+    <div className="practice-organization-settings">
+      {message && <p role="status">{message}</p>}
+      <h2>Wunschorganisation</h2>
       <section aria-labelledby="planning-areas-heading">
         <h2 id="planning-areas-heading">Berufs- und Funktionsbereiche</h2>
         <form onSubmit={(event) => createEntity(event, "area", (data) => ({ name: text(data, "name"), sortOrder: number(data, "sortOrder") }))}>
@@ -464,6 +470,7 @@ export default function OrganizationSettingsClient() {
           </>;
         })()}
       </section>
+      {teamSection}
     </div>
   );
 }
@@ -692,14 +699,28 @@ function TemplateEditor({ template, groups, areas, library, blocks, people, busy
   }
 
   function renderSlot(slot: OrganizationFunctionSlot, groupId: string | null) {
+    const staffing = slot.staffingRequirement;
     return <fieldset key={slot.id} className="practice-organization-slot">
       <legend>Funktionsplatz</legend>
       <label>Funktion <input value={slot.title} maxLength={100} required onChange={(event) => changeSlot(groupId, slot.id, { title: event.target.value })} disabled={busy} /></label>
+      <label><input type="checkbox" checked={!!staffing} disabled={busy}
+        onChange={(event) => changeSlot(groupId, slot.id, { staffingRequirement: event.target.checked ? { count: 0, startMinuteOfDay: -1, endMinuteOfDay: -1 } : undefined })} /> Sollbesetzung hinterlegen</label>
+      {staffing && <fieldset>
+        <legend>Personenneutrale Sollbesetzung</legend>
+        <label>Gleichzeitig benötigte Personen <input type="number" min={1} max={100} required value={staffing.count || ""} disabled={busy}
+          onChange={(event) => changeSlot(groupId, slot.id, { staffingRequirement: { ...staffing, count: Number(event.target.value) } })} /></label>
+        <label>Beginn der Sollbesetzung <input type="time" required value={staffing.startMinuteOfDay < 0 ? "" : minuteToTime(staffing.startMinuteOfDay)} disabled={busy}
+          onChange={(event) => changeSlot(groupId, slot.id, { staffingRequirement: { ...staffing, startMinuteOfDay: timeToMinute(event.target.value) ?? -1 } })} /></label>
+        <label>Ende der Sollbesetzung <input type="time" required value={staffing.endMinuteOfDay < 0 ? "" : minuteToTime(staffing.endMinuteOfDay)} disabled={busy}
+          onChange={(event) => changeSlot(groupId, slot.id, { staffingRequirement: { ...staffing, endMinuteOfDay: timeToMinute(event.target.value) ?? -1 } })} /></label>
+      </fieldset>}
       <MultiSelect label="Organisationsbausteine" name={`slot-${slot.id}`} options={blockOptions} selected={slot.blockIds} disabled={busy} onChange={(ids) => changeSlot(groupId, slot.id, { blockIds: ids, taskTimings: slot.taskTimings?.filter(({ ref }) => ids.includes(ref.id)) })} />
       <TaskTimingList content={slot.blockIds.map((id) => ({ kind: "block", id }))} bindings={slot.taskTimings ?? []}
         label={(ref) => blockOptions.find(({ id }) => id === ref.id)?.label ?? ref.id} disabled={busy} onChange={(taskTimings) => changeSlot(groupId, slot.id, { taskTimings })} />
       <OrganizationReplacementEditor rules={slot.replacements ?? []} tasks={slot.blockIds.map((id) => ({ kind: "block", id }))}
         groups={groups} areas={areas} library={library} busy={busy} onChange={(replacements) => changeSlot(groupId, slot.id, { replacements })} />
+      <details>
+      <summary>Personenvorgaben{slot.assignedPersonId || slot.suggestedPersonId ? " (hinterlegt)" : ""}</summary>
       <label>Optionale Personenvorgabe
         <select value={slot.suggestedPersonId ?? ""} onChange={(event) => changeSlot(groupId, slot.id, { suggestedPersonId: event.target.value || null })} disabled={busy}>
           <option value="">Keine Vorgabe</option>
@@ -712,6 +733,7 @@ function TemplateEditor({ template, groups, areas, library, blocks, people, busy
           {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
         </select>
       </label>
+      </details>
       <label>Reihenfolge <input type="number" min={0} value={slot.sortOrder} onChange={(event) => changeSlot(groupId, slot.id, { sortOrder: Number(event.target.value) })} disabled={busy} /></label>
       <button type="button" onClick={() => removeSlot(groupId, slot.id)} disabled={busy}>Funktionsplatz entfernen</button>
     </fieldset>;
@@ -861,6 +883,41 @@ function MultiSelect({
       {options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
     </select>
   </label>;
+}
+
+function WorkTimeFrameFields({ frame, busy }: { frame?: OrganizationWorkTimeFrame | null; busy: boolean }) {
+  const [rows, setRows] = useState<{ id: number; window?: OrganizationWorkWindow }[]>(() =>
+    (frame?.windows ?? []).map((window, id) => ({ id, window })));
+  const weekly = frame?.weeklyMinutes;
+  return <fieldset disabled={busy}>
+    <legend>Vertraglicher Arbeitszeitrahmen (optional)</legend>
+    <label>Wochenstunden <input name="weeklyHours" type="number" min={0} max={168} step={1} defaultValue={weekly == null ? "" : Math.floor(weekly / 60)} /></label>
+    <label>Zusätzliche Wochenminuten <input name="weeklyExtraMinutes" type="number" min={0} max={59} step={1} defaultValue={weekly == null ? "" : weekly % 60} /></label>
+    {rows.map(({ id, window }, index) => <fieldset key={id}>
+      <legend>Einsatzfenster {index + 1}</legend>
+      <label>Wochentag <select name="workWeekday" required defaultValue={window?.weekday ?? ""}>
+        <option value="">Wählen</option>
+        {[1, 2, 3, 4, 5, 6, 7].map((day) => <option key={day} value={day}>{WEEKDAYS[day % 7]}</option>)}
+      </select></label>
+      <label>Beginn <input name="workStart" type="time" required defaultValue={minuteToTime(window?.startMinuteOfDay ?? null)} /></label>
+      <label>Ende <input name="workEnd" type="time" required defaultValue={minuteToTime(window?.endMinuteOfDay ?? null)} /></label>
+      <button type="button" onClick={() => setRows((current) => current.filter((row) => row.id !== id))}>Fenster entfernen</button>
+    </fieldset>)}
+    <button type="button" disabled={rows.length >= 35} onClick={() => setRows((current) => [...current, { id: (current.at(-1)?.id ?? -1) + 1 }])}>Einsatzfenster hinzufügen</button>
+  </fieldset>;
+}
+
+function readWorkTimeFrame(data: FormData) {
+  const hours = text(data, "weeklyHours");
+  const minutes = text(data, "weeklyExtraMinutes");
+  const starts = values(data, "workStart");
+  const ends = values(data, "workEnd");
+  return {
+    weeklyMinutes: hours || minutes ? 60 * Number(hours) + Number(minutes) : null,
+    windows: values(data, "workWeekday").map((day, index) => ({
+      weekday: Number(day), startMinuteOfDay: timeToMinute(starts[index] ?? ""), endMinuteOfDay: timeToMinute(ends[index] ?? ""),
+    })),
+  };
 }
 
 function text(data: FormData, key: string): string {

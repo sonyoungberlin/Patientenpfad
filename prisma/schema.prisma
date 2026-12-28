@@ -984,6 +984,7 @@ model PracticePlanningPerson {
   color      String                    @default("#246b8e")
   position   Int                       @default(0)
   task_profile Json?
+  work_time_frame Json?
   created_at DateTime                  @default(now())
   updated_at DateTime                  @updatedAt
   calendars  GoogleCalendarSelection[]

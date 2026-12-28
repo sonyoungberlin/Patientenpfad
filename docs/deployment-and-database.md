@@ -264,6 +264,18 @@ The previous application can continue to use existing Google rows after the sche
 
 Before a separate production approval, verify the exact target schema, history and pending SQL as described above. The TimeMonkey [setup guide](timemonkey-planning.md) describes the independently configured encryption key, read-only verification and explicit source switch. Keep Google leading throughout the release and the verification.
 
+## Planning person work time frame (prepared)
+
+`20261228030000_add_planning_person_work_time_frame` adds a nullable JSONB
+column to `PracticePlanningPerson`. It adds no default, backfill, or data
+updates. Existing rows remain unset, and existing templates and plan snapshots
+do not need a rewrite. Person-neutral staffing requirements use the existing
+template JSON. The migration does not touch external planning sources.
+
+Review the actual target schema, history, and table lock before separate
+migration approval. Apply this column before deploying code generated from the
+new Prisma schema. The previous application can ignore the added column.
+
 ## GitHub authentication in Codespaces
 
 GitHub CLI is not a prerequisite for HTTPS `git push`; the normal Codespaces

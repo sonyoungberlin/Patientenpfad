@@ -177,6 +177,42 @@ describe("Organisationsplan-Routen", () => {
     expect(mockCaptureBaseline).not.toHaveBeenCalled();
   });
 
+  it("erlaubt USER den Personenwechsel, aber weder neue Standardaufgaben noch Änderungen an Struktur, Zeitraum oder Quellvorlage", async () => {
+    mockState.role = "USER";
+    const person = { id: "person-1", name: "Alex", initials: "A", color: "#246b8e" };
+    const ref = { kind: "block", id: "block-1" };
+    const content = { ...ref, title: "Praxis öffnen", description: null, version: null, notices: [] };
+    const fn = { id: "front", title: "Rezeption", sortOrder: 0, note: "" };
+    const timing = { id: "task-1", context: "", startMinuteOfDay: null, endMinuteOfDay: null, flexible: true, fromPackage: true };
+    const source = { id: "plan-1", practice_id: "practice-1", title: "Tagesplan", start_date: new Date("2026-12-28T00:00:00.000Z"),
+      end_date: new Date("2026-12-28T00:00:00.000Z"), time_zone: "Europe/Berlin", note: null,
+      source_template_id: "template-1", source_template_title: "Standard", version: 3,
+      snapshot: { snapshotVersion: 2, workloadBaseline: null, groups: [], ungroupedFunctions: [{
+        ...fn, assignedPerson: null, suggestedPerson: null, content: [content], tasks: [{ ...timing, content, assignedPerson: null }],
+      }] } };
+    const url = `https://patientenpfad.teamwork.contact/api/office/organization-plans/${source.id}`;
+    const args = { params: Promise.resolve({ id: source.id }) };
+    const task = { ...timing, ref, assignedPersonId: person.id };
+    const draftFunction = { ...fn, assignedPersonId: null, suggestedPersonId: null, content: [ref], tasks: [task] };
+    const snapshot = { snapshotVersion: 2, groups: [], ungroupedFunctions: [draftFunction] };
+    const body = { version: 3, title: source.title, startDate: "2026-12-28", endDate: "2026-12-28", note: "", snapshot };
+    mockPlanFindFirst.mockResolvedValue(source);
+    mockPeopleFindMany.mockResolvedValue([person]);
+    mockPlanUpdateMany.mockResolvedValue({ count: 1 });
+    const changes = [
+      { sourceTemplateId: null },
+      { endDate: "2026-12-29" },
+      { snapshot: { ...snapshot, ungroupedFunctions: [{ ...draftFunction, title: "Labor" }] } },
+      { snapshot: { ...snapshot, ungroupedFunctions: [{ ...draftFunction, tasks: [] }] } },
+      { snapshot: { ...snapshot, ungroupedFunctions: [{ ...draftFunction, tasks: [{ ...task, context: "Neuer Standard" }] }] } },
+      { snapshot: { ...snapshot, ungroupedFunctions: [{ ...draftFunction, tasks: [task, { ...task, id: "task-2", fromPackage: undefined }] }] } },
+    ];
+    for (const change of changes) expect((await updatePlan(request(url, "PATCH", { ...body, ...change }), args)).status).toBe(403);
+    expect(mockPlanUpdateMany).not.toHaveBeenCalled();
+    expect((await updatePlan(request(url, "PATCH", body), args)).status).toBe(200);
+    expect(mockPlanUpdateMany.mock.calls[0][0].data.snapshot.ungroupedFunctions[0].tasks[0]).toMatchObject({ assignedPerson: person });
+  });
+
   it("verschiebt Gruppentage relativ zur Zielwoche und bestätigt keine alte Baseline erneut", async () => {
     const sourcePeriod = { startDate: "2026-12-28", endDate: "2027-01-03", timeZone: "Europe/Berlin" };
     const snapshot = { snapshotVersion: 2, workloadBaseline: { baselineVersion: 1, completeness: "complete",

@@ -94,12 +94,29 @@ describe("Organisationsverwaltung im DOM", () => {
   });
 
   it("sendet eine geänderte Mehrfachauswahl aus dem Planpersonenformular", async () => {
-    const form = container.querySelector<HTMLFormElement>("details form")!;
+    const form = container.querySelector<HTMLFormElement>("section[aria-labelledby=planning-people-heading] details form")!;
     const areas = form.querySelector<HTMLSelectElement>("select[name=areaIds]")!;
     await act(async () => select(areas, "area-1"));
     await act(async () => form.requestSubmit());
     expect(fetchMock).toHaveBeenCalledWith("/api/practice/organization/person/person-1", expect.objectContaining({
       method: "PATCH", body: expect.stringContaining('"areaIds":["area-1"]'),
+    }));
+  });
+
+  it("sendet den optionalen Arbeitszeitrahmen mit Wochentag und Zeitfenster", async () => {
+    const form = container.querySelector<HTMLFormElement>("section[aria-labelledby=planning-people-heading] details form")!;
+    const add = [...form.querySelectorAll("button")].find((button) => button.textContent === "Einsatzfenster hinzufügen")!;
+    await act(async () => add.click());
+    await act(async () => {
+      setInput(form.querySelector<HTMLInputElement>("[name=weeklyHours]")!, "30");
+      setInput(form.querySelector<HTMLInputElement>("[name=weeklyExtraMinutes]")!, "15");
+      select(form.querySelector<HTMLSelectElement>("[name=workWeekday]")!, "1");
+      setInput(form.querySelector<HTMLInputElement>("[name=workStart]")!, "08:00");
+      setInput(form.querySelector<HTMLInputElement>("[name=workEnd]")!, "14:00");
+      form.requestSubmit();
+    });
+    expect(fetchMock).toHaveBeenCalledWith("/api/practice/organization/person/person-1", expect.objectContaining({
+      method: "PATCH", body: expect.stringContaining('"workTimeFrame":{"weeklyMinutes":1815,"windows":[{"weekday":1,"startMinuteOfDay":480,"endMinuteOfDay":840}]}'),
     }));
   });
 
@@ -249,13 +266,23 @@ describe("Organisationsverwaltung im DOM", () => {
     const add = Array.from(form.querySelectorAll("button")).find((button) => button.textContent === "Funktionsplatz hinzufügen")!;
     await act(async () => add.click());
     expect(draft.value).toBe("");
+    const slot = form.querySelector(".practice-organization-slot")!;
+    await act(async () => slot.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    const staffing = [...slot.querySelectorAll("fieldset")].find((item) => item.querySelector("legend")?.textContent === "Personenneutrale Sollbesetzung")!;
+    await act(async () => {
+      setInput(staffing.querySelector<HTMLInputElement>('input[type="number"]')!, "2");
+      const [start, end] = staffing.querySelectorAll<HTMLInputElement>('input[type="time"]');
+      setInput(start, "08:00");
+      setInput(end, "12:00");
+    });
     expect(form.checkValidity()).toBe(true);
     await act(async () => form.requestSubmit());
     expect(fetchMock).toHaveBeenCalledWith("/api/practice/organization", expect.objectContaining({
       method: "POST", body: expect.stringContaining('"title":"Labor"'),
     }));
     const body = JSON.parse(fetchMock.mock.calls.find(([path, options]) => path === "/api/practice/organization" && options.method === "POST")[1].body);
-    expect(body.structure).toMatchObject({ version: 3, standardWeekdays: [1], ungroupedFunctions: [{ assignedPersonId: "person-1", suggestedPersonId: null }] });
+    expect(body.structure).toMatchObject({ version: 3, standardWeekdays: [1], ungroupedFunctions: [{ assignedPersonId: "person-1", suggestedPersonId: null,
+      staffingRequirement: { count: 2, startMinuteOfDay: 480, endMinuteOfDay: 720 } }] });
   });
 
   it("filtert verfügbare Quellen und sendet die geänderte Reihenfolge ohne entfernten Inhalt", async () => {

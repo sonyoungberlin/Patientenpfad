@@ -12,6 +12,7 @@ import {
   parseLabel,
   parseSortOrder,
   parseTimeWindow,
+  parseWorkTimeFrame,
   validateTemplateStructure,
 } from "@/lib/practiceOrganization/validation";
 
@@ -35,6 +36,7 @@ export async function GET(request: NextRequest) {
           color: true,
           position: true,
           task_profile: true,
+          work_time_frame: true,
           area_memberships: true,
           group_memberships: true,
         },
@@ -74,6 +76,7 @@ export async function GET(request: NextRequest) {
         color: person.color,
         position: person.position,
         taskProfile: profiles[index],
+        workTimeFrame: parseWorkTimeFrame(person.work_time_frame) ?? null,
         areaIds: person.area_memberships.map((membership) => membership.area_id),
         groupIds: person.group_memberships.map((membership) => membership.group_id),
       })),
@@ -113,7 +116,8 @@ export async function POST(request: NextRequest) {
         const name = parseLabel(body.name, 80);
         const areaIds = parseIdList(body.areaIds ?? []);
         const groupIds = parseIdList(body.groupIds ?? []);
-        if (!name || !areaIds || !groupIds) return invalidInput();
+        const workTimeFrame = parseWorkTimeFrame(body.workTimeFrame ?? null);
+        if (!name || !areaIds || !groupIds || workTimeFrame === undefined) return invalidInput();
         if (!(await hasAreas(practiceId, areaIds)) || !(await hasGroups(practiceId, groupIds))) return invalidReferences();
         const position = await prisma.practicePlanningPerson.count({ where: { practice_id: practiceId } });
         const person = await prisma.$transaction(async (tx) => {
@@ -124,6 +128,7 @@ export async function POST(request: NextRequest) {
               initials: getInitials(name),
               color: PERSON_COLORS[position % PERSON_COLORS.length],
               position,
+              ...(workTimeFrame ? { work_time_frame: workTimeFrame } : {}),
             },
           });
           if (areaIds.length) await tx.practicePlanningPersonArea.createMany({ data: areaIds.map((area_id) => ({ practice_id: practiceId, person_id: created.id, area_id })) });

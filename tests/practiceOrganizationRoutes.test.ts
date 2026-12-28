@@ -510,6 +510,7 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     db.practiceOrganizationBlock.findMany.mockResolvedValue([{ id: "block-shared" }, { id: "block-individual" }]);
     db.practicePlanningPerson.findMany.mockResolvedValue([{ id: "person-1" }]);
     const taskTimings = [{ ref: { kind: "block", id: "block-individual" }, timing: { mode: "point", minute: 480, minimum: 1 } }];
+    const staffingRequirement = { count: 2, startMinuteOfDay: 480, endMinuteOfDay: 720 };
     const response = await POST(request("POST", {
       kind: "template",
       title: "Standard-Montag",
@@ -520,7 +521,7 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
           groupId: "group-1",
           sortOrder: 0,
           sharedBlockIds: ["block-shared"],
-          functions: [{ id: "slot-1", title: "Labor", blockIds: ["block-individual"], suggestedPersonId: "person-1", sortOrder: 0, taskTimings }],
+          functions: [{ id: "slot-1", title: "Labor", blockIds: ["block-individual"], suggestedPersonId: "person-1", sortOrder: 0, taskTimings, staffingRequirement }],
         }],
         ungroupedFunctions: [],
       },
@@ -529,7 +530,7 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     expect(response.status).toBe(201);
     expect(db.practiceOrganizationTemplate.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ practice_id: "practice-1", title: "Standard-Montag", structure: expect.objectContaining({
-        groups: [expect.objectContaining({ functions: [expect.objectContaining({ taskTimings })] })],
+        groups: [expect.objectContaining({ functions: [expect.objectContaining({ taskTimings, staffingRequirement })] })],
       }) }),
     }));
     expect(db.practiceOrganizationTemplateGroup.createMany).toHaveBeenCalledWith({
@@ -563,7 +564,22 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
 
     expect(response.status).toBe(200);
     expect(db.practicePlanningPerson.updateMany).toHaveBeenCalled();
+    expect(db.practicePlanningPerson.updateMany.mock.calls[0][0].data).not.toHaveProperty("work_time_frame");
     expect(db.practicePlanningResourceMapping.count).not.toHaveBeenCalled();
+  });
+
+  it("speichert nur gültige Arbeitszeitrahmen zur Planperson derselben Praxis", async () => {
+    const person = { name: "Alex Team", color: "#246b8e", position: 1 };
+    const frame = { weeklyMinutes: 1800, windows: [{ weekday: 1, startMinuteOfDay: 480, endMinuteOfDay: 840 }] };
+    const update = (workTimeFrame: unknown) => PATCH(request("PATCH", { ...person, workTimeFrame }), params("person", "person-1"));
+    expect((await update({ ...frame, weeklyMinutes: -1 })).status).toBe(422);
+    expect(db.practicePlanningPerson.updateMany).not.toHaveBeenCalled();
+    expect((await update(frame)).status).toBe(200);
+    expect(db.practicePlanningPerson.updateMany).toHaveBeenLastCalledWith({
+      where: { id: "person-1", practice_id: "practice-1" }, data: expect.objectContaining({ work_time_frame: frame }),
+    });
+    expect((await update(null)).status).toBe(200);
+    expect(db.practicePlanningPerson.updateMany.mock.calls[1][0].data.work_time_frame).toBeDefined();
   });
 
   it("verhindert das Löschen einer Planperson mit bestehender Kalenderzuordnung", async () => {

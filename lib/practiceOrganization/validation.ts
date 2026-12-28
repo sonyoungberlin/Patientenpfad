@@ -160,8 +160,15 @@ export function replacementActions(rules: OrganizationReplacement[]): Organizati
   return rules.flatMap(({ action }) => action ? [action] : []);
 }
 
+export type OrganizationStaffingRequirement = {
+  count: number;
+  startMinuteOfDay: number;
+  endMinuteOfDay: number;
+};
+
 export type OrganizationFunctionSlot = {
   taskTimings?: TaskTimingAssignment[];
+  staffingRequirement?: OrganizationStaffingRequirement;
   id: string;
   title: string;
   blockIds: string[];
@@ -307,9 +314,48 @@ function validateFunctionSlots(
     if (replacements === null || replacements?.some(({ task }) => task && (task.kind !== "block" || !blockIds.includes(task.id)))) return null;
     const taskTimings = entry.taskTimings === undefined ? undefined : parseTaskTimingAssignments(entry.taskTimings, blockIds.map((id) => ({ kind: "block", id })));
     if (taskTimings === null) return null;
-    functions.push({ id: entry.id, title, blockIds, suggestedPersonId, ...(entry.assignedPersonId === undefined ? {} : { assignedPersonId }), sortOrder, ...(replacements ? { replacements } : {}), ...(taskTimings ? { taskTimings } : {}) });
+    const staffing = entry.staffingRequirement;
+    let staffingRequirement: OrganizationStaffingRequirement | undefined;
+    if (staffing !== undefined) {
+      if (!isRecord(staffing) || typeof staffing.count !== "number" || !Number.isInteger(staffing.count) || staffing.count < 1 || staffing.count > 100 ||
+        !validMinute(staffing.startMinuteOfDay) || !validMinute(staffing.endMinuteOfDay) || staffing.startMinuteOfDay === staffing.endMinuteOfDay) return null;
+      staffingRequirement = { count: staffing.count, startMinuteOfDay: staffing.startMinuteOfDay, endMinuteOfDay: staffing.endMinuteOfDay };
+    }
+    functions.push({ id: entry.id, title, blockIds, suggestedPersonId, ...(entry.assignedPersonId === undefined ? {} : { assignedPersonId }), sortOrder, ...(replacements ? { replacements } : {}), ...(taskTimings ? { taskTimings } : {}), ...(staffingRequirement ? { staffingRequirement } : {}) });
   }
   return functions;
+}
+
+export type OrganizationWorkWindow = { weekday: number; startMinuteOfDay: number; endMinuteOfDay: number };
+
+export type OrganizationWorkTimeFrame = { weeklyMinutes: number | null; windows: OrganizationWorkWindow[] };
+
+export function parseWorkTimeFrame(value: unknown): OrganizationWorkTimeFrame | null | undefined {
+  if (value === null) return null;
+  if (!isRecord(value) || !Array.isArray(value.windows) || value.windows.length > 35) return undefined;
+  const { weeklyMinutes } = value;
+  const week = 7 * 1440;
+  if (weeklyMinutes !== null && (typeof weeklyMinutes !== "number" || !Number.isInteger(weeklyMinutes) || weeklyMinutes < 0 || weeklyMinutes > week)) return undefined;
+  const windows: OrganizationWorkWindow[] = [];
+  const intervals: { start: number; end: number }[] = [];
+  for (const window of value.windows) {
+    if (!isRecord(window)) return undefined;
+    const { weekday, startMinuteOfDay, endMinuteOfDay } = window;
+    if (typeof weekday !== "number" || !Number.isInteger(weekday) || weekday < 1 || weekday > 7 ||
+      !validMinute(startMinuteOfDay) || !validMinute(endMinuteOfDay) || startMinuteOfDay === endMinuteOfDay) return undefined;
+    windows.push({ weekday, startMinuteOfDay, endMinuteOfDay });
+    const offset = (weekday - 1) * 1440;
+    const end = offset + endMinuteOfDay + (endMinuteOfDay < startMinuteOfDay ? 1440 : 0);
+    intervals.push({ start: offset + startMinuteOfDay, end: Math.min(end, week) });
+    if (end > week) intervals.push({ start: 0, end: end - week });
+  }
+  intervals.sort((left, right) => left.start - right.start);
+  if (intervals.some(({ start }, index) => index > 0 && start < intervals[index - 1].end)) return undefined;
+  return weeklyMinutes === null && windows.length === 0 ? null : { weeklyMinutes, windows };
+}
+
+function validMinute(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value < 1440;
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

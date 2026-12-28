@@ -5,7 +5,7 @@ import { getCurrentPracticeRole } from "@/lib/authz";
 import { requireOrganizationPlanAccess } from "@/lib/office/planning/organizationPlanAccess";
 import { buildOrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanBuilder";
 import { isOrganizationPlanSnapshot, parseOrganizationPlanDraft } from "@/lib/office/planning/organizationPlanSnapshot";
-import { parseBaselineAction, parseNote, parseRange, parseTitle, readTemplate } from "@/lib/office/planning/organizationPlanApi";
+import { isOperationalPlanChange, parseBaselineAction, parseNote, parseRange, parseTitle, readTemplate } from "@/lib/office/planning/organizationPlanApi";
 import { captureOrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanBaseline";
 
 export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
@@ -45,6 +45,10 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       body.sourceTemplateId === null || body.sourceTemplateId === "" ? null :
         typeof body.sourceTemplateId === "string" && body.sourceTemplateId.length <= 191 ? body.sourceTemplateId : undefined;
     if (sourceTemplateId === undefined) return invalidInput();
+    if (getCurrentPracticeRole(auth.account) === PracticeRole.USER && (
+      sourceTemplateId !== current.source_template_id || dates.start.getTime() !== current.start_date.getTime() ||
+      dates.end.getTime() !== current.end_date.getTime() || !isOperationalPlanChange(draft, current.snapshot)
+    )) return NextResponse.json({ ok: false, error: "Nur Praxisinhaber können die Struktur eines gespeicherten Organisationsplans ändern." }, { status: 403 });
     const template = sourceTemplateId === current.source_template_id
       ? { id: current.source_template_id, title: current.source_template_title ?? "" }
       : await readTemplate(practiceId, sourceTemplateId);

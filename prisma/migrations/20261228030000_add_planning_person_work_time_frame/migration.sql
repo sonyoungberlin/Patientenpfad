@@ -1,0 +1,1 @@
+ALTER TABLE "PracticePlanningPerson" ADD COLUMN "work_time_frame" JSONB;

@@ -2,11 +2,33 @@ import {
   parseOrganizationRuleDefinition,
   parseTimeWindow,
   parseTaskTimingAssignments,
+  parseWorkTimeFrame,
   resolveGroupContent,
   validateTemplateStructure,
 } from "@/lib/practiceOrganization/validation";
 
 describe("Organisationsgrundlagen-Validierung", () => {
+  it("speichert die Sollbesetzung unabhängig von Personen und ergänzt keinen Bestand", () => {
+    const slot = { id: "labor", title: "Labor", sortOrder: 0, blockIds: [], suggestedPersonId: null };
+    const template = { version: 3, groups: [], ungroupedFunctions: [slot] };
+    const staffingRequirement = { count: 2, startMinuteOfDay: 1320, endMinuteOfDay: 360 };
+    expect(validateTemplateStructure(template)?.ungroupedFunctions[0]).not.toHaveProperty("staffingRequirement");
+    expect(validateTemplateStructure({ ...template, ungroupedFunctions: [{ ...slot, staffingRequirement }] })?.ungroupedFunctions)
+      .toEqual([{ ...slot, staffingRequirement }]);
+    for (const invalid of [{ ...staffingRequirement, count: 0 }, { ...staffingRequirement, endMinuteOfDay: 1320 }, { ...staffingRequirement, startMinuteOfDay: 1440 }]) {
+      expect(validateTemplateStructure({ ...template, ungroupedFunctions: [{ ...slot, staffingRequirement: invalid }] })).toBeNull();
+    }
+  });
+
+  it("validiert optionale Wochenrahmen und auch Fenster über die Wochengrenze", () => {
+    const sundayNight = { weekday: 7, startMinuteOfDay: 1320, endMinuteOfDay: 360 };
+    const monday = { weekday: 1, startMinuteOfDay: 360, endMinuteOfDay: 540 };
+    expect(parseWorkTimeFrame({ weeklyMinutes: null, windows: [] })).toBeNull();
+    expect(parseWorkTimeFrame({ weeklyMinutes: 0, windows: [] })).toEqual({ weeklyMinutes: 0, windows: [] });
+    expect(parseWorkTimeFrame({ weeklyMinutes: 1800, windows: [sundayNight, monday] })).toEqual({ weeklyMinutes: 1800, windows: [sundayNight, monday] });
+    expect(parseWorkTimeFrame({ weeklyMinutes: 1800, windows: [sundayNight, { ...monday, startMinuteOfDay: 359 }] })).toBeUndefined();
+    expect(parseWorkTimeFrame({ weeklyMinutes: -1, windows: [] })).toBeUndefined();
+  });
   it("akzeptiert Zeitbindungen nur für zugeordnete Inhalte und validiert Mindestzahl und Rahmen", () => {
     const ref = { kind: "block", id: "opening" } as const;
     for (const timing of [{ mode: "point", minute: 0, minimum: 2 }, { mode: "period", start: 1320, end: 360, minimum: 1 },

@@ -1,5 +1,60 @@
 import { prisma } from "@/lib/prisma";
-import { validDateKey, type OrganizationPlanBaselineAction } from "./organizationPlanSnapshot";
+import { contentReference } from "@/lib/practiceOrganization/validation";
+import { validDateKey, type OrganizationPlanBaselineAction, type OrganizationPlanDraft, type OrganizationPlanDraftFunctionInput, type OrganizationPlanFunction, type OrganizationPlanGroupSnapshot, type OrganizationPlanSnapshot, type OrganizationPlanTaskInput } from "./organizationPlanSnapshot";
+
+type PlanPackage = OrganizationPlanFunction | OrganizationPlanGroupSnapshot;
+type DraftPackage = OrganizationPlanDraftFunctionInput | OrganizationPlanDraft["groups"][number];
+
+export function isOperationalPlanChange(draft: OrganizationPlanDraft, saved: OrganizationPlanSnapshot): boolean {
+  const sameFunctions = (next: OrganizationPlanDraftFunctionInput[], prior: OrganizationPlanFunction[]) =>
+    next.length === prior.length && next.every((fn, index) => {
+      const current = prior[index];
+      return samePackage(fn, current) && fn.title === current.title && fn.suggestedPersonId === (current.suggestedPerson?.id ?? null) &&
+        sameJson(fn.originTemplate, current.originTemplate);
+    });
+  return sameFunctions(draft.ungroupedFunctions, saved.ungroupedFunctions) && draft.groups.length === saved.groups.length &&
+    draft.groups.every((group, index) => {
+      const current = saved.groups[index];
+      return samePackage(group, current) && group.name === current.name && group.date === current.date &&
+        group.sourceGroupId === current.sourceGroupId && sameJson(group.areaIds, current.areaIds) &&
+        group.startMinuteOfDay === current.startMinuteOfDay && group.endMinuteOfDay === current.endMinuteOfDay &&
+        sameFunctions(group.functions, current.functions);
+    });
+}
+
+function samePackage(next: DraftPackage, prior: PlanPackage): boolean {
+  if (next.id !== prior.id || next.sortOrder !== prior.sortOrder || next.note !== prior.note ||
+    !sameJson(next.content.map(contentReference), prior.content.map(contentReference))) return false;
+  const tasks = next.tasks ?? [];
+  const oldTasks = new Map((prior.tasks ?? []).map(({ content, assignedPerson, ...task }) => [task.id, { ...task, ref: contentReference(content) }]));
+  const sameTask = (task: OrganizationPlanTaskInput, original: Omit<OrganizationPlanTaskInput, "assignedPersonId">) =>
+    sameJson(taskShape(task), taskShape(original));
+  if ([...oldTasks.values()].some((task) => !task.replacementId && !tasks.some((nextTask) => nextTask.id === task.id))) return false;
+  const packageTasks = new Set([...oldTasks.values()].filter((task) => task.fromPackage).map((task) => JSON.stringify(task.ref)));
+  const packageContent = new Set(prior.content.map((ref) => JSON.stringify(contentReference(ref))));
+  return tasks.every((task) => {
+    const original = oldTasks.get(task.id);
+    if (original) return sameTask(task, original);
+    if (task.replacementId) return !task.fromPackage && (prior.replacements ?? []).some((rule) => rule.id === task.replacementId);
+    const key = JSON.stringify(contentReference(task.ref));
+    if (!task.fromPackage || packageTasks.has(key) || !packageContent.has(key) ||
+      task.context !== "" || task.startMinuteOfDay !== null || task.endMinuteOfDay !== null || !task.flexible || task.timing || task.replacesTaskId) return false;
+    packageTasks.add(key);
+    return true;
+  });
+}
+
+function taskShape(task: Omit<OrganizationPlanTaskInput, "assignedPersonId">) {
+  return [contentReference(task.ref), task.context, task.startMinuteOfDay, task.endMinuteOfDay, task.flexible,
+    task.timing, task.replacementId, task.replacesTaskId, task.fromPackage];
+}
+
+function sameJson(left: unknown, right: unknown): boolean {
+  const canonical = (value: unknown) => JSON.stringify(value, (_key, entry) =>
+    entry && typeof entry === "object" && !Array.isArray(entry)
+      ? Object.fromEntries(Object.keys(entry).sort().map((key) => [key, entry[key]])) : entry);
+  return canonical(left) === canonical(right);
+}
 
 export function parseBaselineAction(value: unknown): OrganizationPlanBaselineAction | null {
   return value === undefined || value === "preserve" || value === "capture" || value === "clear"
