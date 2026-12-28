@@ -179,7 +179,7 @@ describe("Organisationsplan-Routen", () => {
     expect(mockPlanUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "plan-1", practice_id: "practice-1", version: 3 } }));
   });
 
-  it("erlaubt USER das Speichern und Kopieren konkreter Ersatzhandlungen samt eingefrorenem Snapshot", async () => {
+  it("schützt USER-Ausgangspläne vor PATCH und erlaubt das separate Kopieren samt eingefrorenem Snapshot", async () => {
     mockState.role = "USER";
     const person = { id: "person-1", name: "Alex", initials: "A", color: "#246b8e" };
     const action = { id: "block-1", kind: "block" };
@@ -196,31 +196,66 @@ describe("Organisationsplan-Routen", () => {
     const url = `https://patientenpfad.teamwork.contact/api/office/organization-plans/${source.id}`;
     const retainedTask = { id: task.id, context: task.context, startMinuteOfDay: null, endMinuteOfDay: null,
       replacementId: task.replacementId, assignedPerson: person, content };
-    const saved = { ...source, version: 4, snapshot: { ...source.snapshot,
-      ungroupedFunctions: [{ ...source.snapshot.ungroupedFunctions[0], tasks: [retainedTask] }] } };
     mockPeopleFindMany.mockResolvedValue([person]);
-    mockPlanFindFirst.mockResolvedValueOnce(source).mockResolvedValue(saved);
-    mockPlanUpdateMany.mockResolvedValue({ count: 1 });
+    mockPlanFindFirst.mockResolvedValueOnce(source).mockResolvedValue(source);
     const response = await updatePlan(request(url, "PATCH", {
       version: 3, title: "Plan", startDate: "2026-12-28", endDate: "2026-12-28", note: "", sourceTemplateId: null,
       workloadBaselineAction: "preserve", snapshot: { snapshotVersion: 2, groups: [], ungroupedFunctions: [
         { ...fn, assignedPersonId: null, suggestedPersonId: null, tasks: [task] },
       ] },
     }), args);
-    expect(response.status).toBe(200);
-    expect(mockPlanUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: source.id, practice_id: "practice-1", version: 3 }, data: expect.objectContaining({ snapshot: saved.snapshot }),
-    }));
-    expect((await (await getPlan(request(url), args)).json()).plan.snapshot).toEqual(saved.snapshot);
+    expect(response.status).toBe(403);
+    expect(mockPlanUpdateMany).not.toHaveBeenCalled();
+    expect((await (await getPlan(request(url), args)).json()).plan.snapshot).toEqual(source.snapshot);
     const copy = await createPlan(request("https://patientenpfad.teamwork.contact/api/office/organization-plans", "POST", { copyFromId: source.id }));
     expect(copy.status).toBe(201);
-    expect(mockPlanCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ snapshot: saved.snapshot }) }));
+    expect(mockPlanCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ snapshot: source.snapshot }) }));
     expect(mockPlanFindFirst).toHaveBeenLastCalledWith({ where: { id: source.id, practice_id: "practice-1" } });
     expect(mockReadLibrary).not.toHaveBeenCalled();
     expect(mockCaptureBaseline).not.toHaveBeenCalled();
   });
 
-  it("erlaubt USER den Personenwechsel, aber weder neue Standardaufgaben noch Änderungen an Struktur, Zeitraum oder Quellvorlage", async () => {
+  it("speichert operative USER-Änderungen als neuen Plan und lehnt Strukturänderungen ohne Schreibzugriff ab", async () => {
+    mockState.role = "USER";
+    const person = { id: "person-1", name: "Alex", initials: "A", color: "#246b8e", task_profile: null };
+    const ref = { kind: "block", id: "block-1" };
+    const content = { ...ref, title: "Telefonannahme", description: null, version: null, notices: [] };
+    const task = { id: "task-1", content, context: "", startMinuteOfDay: null, endMinuteOfDay: null,
+      flexible: true, fromPackage: true, assignedPerson: null };
+    const source = { id: "plan-1", practice_id: "practice-1", title: "Wunschorganisation",
+      start_date: new Date("2026-12-28T00:00:00.000Z"), end_date: new Date("2026-12-28T00:00:00.000Z"),
+      time_zone: "Europe/Berlin", note: null, source_template_id: null, source_template_title: null, version: 1,
+      snapshot: { snapshotVersion: 2, workloadBaseline: null, groups: [], ungroupedFunctions: [{
+        id: "function-1", title: "Empfang", sortOrder: 0, assignedPerson: null, suggestedPerson: null,
+        note: "", content: [content], tasks: [task],
+      }] } };
+    const draft = { snapshotVersion: 2, groups: [], ungroupedFunctions: [{
+      id: "function-1", title: "Empfang", sortOrder: 0, assignedPersonId: null, suggestedPersonId: null,
+      note: "", content: [ref], tasks: [{ ...task, ref, assignedPerson: undefined, assignedPersonId: person.id }],
+    }] };
+    const url = "https://patientenpfad.teamwork.contact/api/office/organization-plans";
+    mockPlanFindFirst.mockResolvedValue(source);
+    mockPeopleFindMany.mockResolvedValue([person]);
+    const body = { operationalFromId: source.id, title: "Operativer Plan · Ausfall Empfang",
+      startDate: "2026-12-28", endDate: "2026-12-28", note: "Vertretung abgestimmt.", snapshot: draft };
+    const created = await createPlan(request(url, "POST", body));
+    expect(created.status).toBe(201);
+    expect(mockPlanCreate).toHaveBeenCalledTimes(1);
+    expect(mockPlanCreate.mock.calls[0][0].data).toMatchObject({ title: body.title, snapshot: {
+      operationalPlan: { sourcePlanId: source.id },
+      ungroupedFunctions: [{ tasks: [{ assignedPerson: { id: person.id, name: person.name, initials: person.initials, color: person.color } }] }],
+    } });
+    expect(mockPlanUpdateMany).not.toHaveBeenCalled();
+    expect(source.snapshot.ungroupedFunctions[0].tasks[0].assignedPerson).toBeNull();
+
+    const changedStructure = structuredClone(draft);
+    changedStructure.ungroupedFunctions[0].title = "Andere Funktion";
+    const denied = await createPlan(request(url, "POST", { ...body, snapshot: changedStructure }));
+    expect(denied.status).toBe(403);
+    expect(mockPlanCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("lehnt alle USER-PATCHes ab, damit operative Änderungen als eigener Plan gespeichert werden", async () => {
     mockState.role = "USER";
     const person = { id: "person-1", name: "Alex", initials: "A", color: "#246b8e" };
     const ref = { kind: "block", id: "block-1" };
@@ -252,8 +287,58 @@ describe("Organisationsplan-Routen", () => {
     ];
     for (const change of changes) expect((await updatePlan(request(url, "PATCH", { ...body, ...change }), args)).status).toBe(403);
     expect(mockPlanUpdateMany).not.toHaveBeenCalled();
-    expect((await updatePlan(request(url, "PATCH", body), args)).status).toBe(200);
-    expect(mockPlanUpdateMany.mock.calls[0][0].data.snapshot.ungroupedFunctions[0].tasks[0]).toMatchObject({ assignedPerson: person });
+    expect((await updatePlan(request(url, "PATCH", body), args)).status).toBe(403);
+    expect(mockPlanUpdateMany).not.toHaveBeenCalled();
+    expect(mockPeopleFindMany).not.toHaveBeenCalled();
+  });
+
+  it("erlaubt gemeinsames Aktualisieren operativer Pläne, aber keinen Eingriff in die Ausgangsstruktur", async () => {
+    mockState.role = "USER";
+    const person = { id: "person-1", name: "Alex", initials: "A", color: "#246b8e", task_profile: null };
+    const ref = { kind: "block", id: "block-1" };
+    const content = { ...ref, title: "Praxis öffnen", description: null, version: null, notices: [] };
+    const task = { id: "task-1", content, context: "", startMinuteOfDay: null, endMinuteOfDay: null,
+      flexible: true, fromPackage: true, assignedPerson: null };
+    const source = { id: "source-plan", practice_id: "practice-1", title: "Wunschorganisation",
+      start_date: new Date("2026-12-28T00:00:00.000Z"), end_date: new Date("2026-12-28T00:00:00.000Z"),
+      time_zone: "Europe/Berlin", note: null, source_template_id: null, source_template_title: null, version: 1,
+      snapshot: { snapshotVersion: 2, workloadBaseline: null, groups: [], ungroupedFunctions: [{
+        id: "function-1", title: "Empfang", sortOrder: 0, assignedPerson: null, suggestedPerson: null,
+        note: "", content: [content], tasks: [task],
+      }] } };
+    const operational = { ...source, id: "operational-plan", title: "Operativ · Wunschorganisation", version: 1,
+      snapshot: { ...source.snapshot, operationalPlan: { sourcePlanId: source.id } } };
+    const draft = { snapshotVersion: 2, groups: [], ungroupedFunctions: [{
+      id: "function-1", title: "Empfang", sortOrder: 0, assignedPersonId: null, suggestedPersonId: null,
+      note: "", content: [ref], tasks: [{ ...task, ref, assignedPerson: undefined, assignedPersonId: person.id }],
+    }] };
+    const saved = { ...operational, version: 2, snapshot: { ...operational.snapshot,
+      ungroupedFunctions: [{ ...operational.snapshot.ungroupedFunctions[0], tasks: [{ ...task, assignedPerson: person }] }] } };
+    const url = `https://patientenpfad.teamwork.contact/api/office/organization-plans/${operational.id}`;
+    const args = { params: Promise.resolve({ id: operational.id }) };
+    mockPlanFindFirst.mockResolvedValueOnce(operational).mockResolvedValueOnce(source).mockResolvedValue(saved);
+    mockPeopleFindMany.mockResolvedValue([person]);
+    mockPlanUpdateMany.mockResolvedValue({ count: 1 });
+    const response = await updatePlan(request(url, "PATCH", {
+      version: 1, title: operational.title, startDate: "2026-12-28", endDate: "2026-12-28", note: "Vertretung abgestimmt.",
+      sourceTemplateId: null, workloadBaselineAction: "preserve", snapshot: draft,
+    }), args);
+    expect(response.status).toBe(200);
+    expect(mockPlanUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: operational.id, practice_id: "practice-1", version: 1 },
+      data: expect.objectContaining({ snapshot: expect.objectContaining({ operationalPlan: { sourcePlanId: source.id } }) }),
+    }));
+
+    mockPlanFindFirst.mockReset().mockResolvedValueOnce(operational);
+    mockPlanUpdateMany.mockClear();
+    const changedStructure = structuredClone(draft);
+    changedStructure.ungroupedFunctions[0].title = "Andere Funktion";
+    const denied = await updatePlan(request(url, "PATCH", {
+      version: 1, title: operational.title, startDate: "2026-12-28", endDate: "2026-12-28", note: "",
+      sourceTemplateId: null, workloadBaselineAction: "preserve", snapshot: changedStructure,
+    }), args);
+    expect(denied.status).toBe(403);
+    expect(mockPlanUpdateMany).not.toHaveBeenCalled();
   });
 
   it("verschiebt Gruppentage relativ zur Zielwoche und bestätigt keine alte Baseline erneut", async () => {

@@ -136,6 +136,7 @@ export type OrganizationReplacement = {
   task: OrganizationContentRef | null;
   groupId: string | null;
   areaId: string | null;
+  closure?: { areaId: string; startMinuteOfDay: number; endMinuteOfDay: number };
 };
 
 export function parseReplacements(value: unknown): OrganizationReplacement[] | null {
@@ -148,12 +149,22 @@ export function parseReplacements(value: unknown): OrganizationReplacement[] | n
     const task = entry.task === null ? null : parseContentRefs([entry.task])?.[0];
     const groupId = entry.groupId;
     const areaId = entry.areaId;
-    if (action === undefined || (!action && !groupId && !areaId) || task === undefined || (groupId !== null && (typeof groupId !== "string" || !parseIdList([groupId]))) ||
+    const closure = entry.closure === undefined ? undefined : parseAreaClosure(entry.closure);
+    if (action === undefined || (entry.closure !== undefined && !closure) || (!action && !groupId && !areaId && !closure) || task === undefined ||
+      (groupId !== null && (typeof groupId !== "string" || !parseIdList([groupId]))) ||
       (areaId !== null && (typeof areaId !== "string" || !parseIdList([areaId])))) return null;
     ids.add(entry.id);
-    result.push({ id: entry.id, action, task, groupId, areaId });
+    result.push({ id: entry.id, action, task, groupId, areaId, ...(closure ? { closure } : {}) });
   }
   return result;
+}
+
+function parseAreaClosure(value: unknown): OrganizationReplacement["closure"] | null {
+  if (!isRecord(value)) return null;
+  const minute = (input: unknown) => typeof input === "number" && Number.isInteger(input) && input >= 0 && input < 1440;
+  if (typeof value.areaId !== "string" || !parseIdList([value.areaId]) || !minute(value.startMinuteOfDay) ||
+    !minute(value.endMinuteOfDay) || value.startMinuteOfDay === value.endMinuteOfDay) return null;
+  return { areaId: value.areaId, startMinuteOfDay: value.startMinuteOfDay as number, endMinuteOfDay: value.endMinuteOfDay as number };
 }
 
 export function replacementActions(rules: OrganizationReplacement[]): OrganizationContentRef[] {

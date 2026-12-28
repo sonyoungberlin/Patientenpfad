@@ -6,6 +6,9 @@ import OrganizationContentPicker, { OrganizationContentPreview } from "./Organiz
 
 type Option = { id: string; name: string; archived_at: string | null };
 
+const clock = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+const parseClock = (value: string) => /^\d{2}:\d{2}$/.test(value) ? Number(value.slice(0, 2)) * 60 + Number(value.slice(3)) : null;
+
 export default function OrganizationReplacementEditor({ rules, tasks, groups, areas, library, busy, onChange }: {
   rules: OrganizationReplacement[];
   tasks: OrganizationContentRef[];
@@ -33,6 +36,20 @@ export default function OrganizationReplacementEditor({ rules, tasks, groups, ar
         <option value="">Keine Vorgabe</option>
         {options.filter((option) => !option.archived_at || option.id === rule[field]).map((option) => <option key={option.id} value={option.id}>{option.name}{option.archived_at ? " (archiviert)" : ""}</option>)}
       </select></label>)}
+      {rule.closure && <fieldset className="organization-plan-fields"><legend>Zeitweise Bereichsschließung</legend>
+        <label>Geschlossener Bereich <select value={rule.closure.areaId} onChange={(event) => change(rule.id, { closure: { ...rule.closure!, areaId: event.target.value } })}>
+          {areas.filter((option) => !option.archived_at || option.id === rule.closure?.areaId).map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+        </select></label>
+        <label>Von <input type="time" value={clock(rule.closure.startMinuteOfDay)} onChange={(event) => {
+          const minute = parseClock(event.target.value);
+          if (minute !== null) change(rule.id, { closure: { ...rule.closure!, startMinuteOfDay: minute } });
+        }} /></label>
+        <label>Bis <input type="time" value={clock(rule.closure.endMinuteOfDay)} onChange={(event) => {
+          const minute = parseClock(event.target.value);
+          if (minute !== null) change(rule.id, { closure: { ...rule.closure!, endMinuteOfDay: minute } });
+        }} /></label>
+        <button type="button" onClick={() => change(rule.id, { closure: undefined })}>Schließung entfernen</button>
+      </fieldset>}
       <button type="button" onClick={() => onChange(rules.filter(({ id }) => id !== rule.id))}>Ersatzvorgabe entfernen</button>
     </fieldset>)}
     {rules.length < 50 && <OrganizationContentPicker label="Ersatzhandlung aus der Bibliothek" library={library} selected={[]} disabled={busy}
@@ -40,5 +57,10 @@ export default function OrganizationReplacementEditor({ rules, tasks, groups, ar
     {rules.length < 50 && <button type="button" disabled={busy || ![...groups, ...areas].some((option) => !option.archived_at)} onClick={() => onChange([...rules, {
       id: crypto.randomUUID(), action: null, task: null, groupId: null, areaId: null,
     }])}>Alternative Zuständigkeit hinzufügen</button>}
+    {rules.length < 50 && areas.some((option) => !option.archived_at) && <button type="button" disabled={busy} onClick={() => {
+      const areaId = areas.find((option) => !option.archived_at)!.id;
+      onChange([...rules, { id: crypto.randomUUID(), action: null, task: null, groupId: null, areaId: null,
+        closure: { areaId, startMinuteOfDay: 480, endMinuteOfDay: 720 } }]);
+    }}>Zeitweise Bereichsschließung hinzufügen</button>}
   </details>;
 }

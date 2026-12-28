@@ -5,6 +5,7 @@ import {
   planTaskSuitability,
   validDateKey,
 } from "@/lib/office/planning/organizationPlanSnapshot";
+import { parseReplacements } from "@/lib/practiceOrganization/validation";
 
 const draft = {
   snapshotVersion: ORGANIZATION_PLAN_SNAPSHOT_VERSION,
@@ -125,5 +126,16 @@ describe("Organisationsplan-Snapshots", () => {
     expect(isOrganizationPlanSnapshot({ ...withTaskAssignment, strategicVariant })).toBe(true);
     expect(isOrganizationPlanSnapshot(withTaskAssignment)).toBe(false);
     expect(isOrganizationPlanSnapshot({ ...withTaskAssignment, strategicVariant: { ...strategicVariant, people: [] } })).toBe(false);
+  });
+
+  it("validiert zeitweise Bereichsschließungen innerhalb bestehender Ersatzvorgaben", () => {
+    const rule = { id: "closure-1", action: null, task: null, groupId: "alt-group", areaId: "alt-area",
+      closure: { areaId: "closed-area", startMinuteOfDay: 720, endMinuteOfDay: 840 } };
+    expect(parseReplacements([rule])).toEqual([rule]);
+    expect(parseReplacements([{ ...rule, action: { kind: "block", id: "alternative" } }])).toEqual([
+      { ...rule, action: { kind: "block", id: "alternative" } },
+    ]);
+    expect(parseReplacements([{ ...rule, closure: { ...rule.closure, endMinuteOfDay: 720 } }])).toBeNull();
+    expect(parseReplacements([{ ...rule, closure: { ...rule.closure, areaId: "" } }])).toBeNull();
   });
 });

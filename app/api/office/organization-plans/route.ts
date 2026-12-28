@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { getCurrentPracticeRole } from "@/lib/authz";
 import { addDays, PLANNING_TIME_ZONE } from "@/lib/office/planning/dates";
 import { requireOrganizationPlanAccess } from "@/lib/office/planning/organizationPlanAccess";
-import { parseBaselineAction, parseNote, parseRange, parseTitle, readTemplate } from "@/lib/office/planning/organizationPlanApi";
+import { isOperationalPlanChange, parseBaselineAction, parseNote, parseRange, parseTitle, readTemplate } from "@/lib/office/planning/organizationPlanApi";
 import { captureOrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanBaseline";
 import { buildOrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanBuilder";
 import { readPlanTaskProfiles } from "@/lib/office/planning/organizationPlanProfiles";
@@ -123,6 +123,51 @@ export async function POST(request: NextRequest) {
   if (body.strategicVariant !== undefined && !strategicVariant) return invalidInput();
 
   try {
+    if (body.operationalFromId !== undefined) {
+      if (getCurrentPracticeRole(auth.account) !== PracticeRole.USER) {
+        return NextResponse.json({ ok: false, error: "Operative Plan-Kopien sind für das Praxisteam vorgesehen." }, { status: 403 });
+      }
+      if (typeof body.operationalFromId !== "string" || !body.operationalFromId.trim()) return invalidInput();
+      const source = await prisma.practiceOrganizationPlan.findFirst({
+        where: { id: body.operationalFromId, practice_id: practiceId },
+      });
+      if (!source || !isOrganizationPlanSnapshot(source.snapshot)) return notFound();
+      const title = parseTitle(body.title);
+      const dates = parseRange(body.startDate, body.endDate);
+      const note = parseNote(body.note);
+      const draft = parseOrganizationPlanDraft(body.snapshot);
+      if (!title || !dates || note === undefined || !draft) return invalidInput();
+      if (dates.start.getTime() !== source.start_date.getTime() || dates.end.getTime() !== source.end_date.getTime() ||
+        !isOperationalPlanChange(draft, source.snapshot)) {
+        return NextResponse.json({ ok: false, error: "Nur operative Zuteilungen und vorbereitete Ersatzhandlungen dürfen abweichend gespeichert werden." }, { status: 403 });
+      }
+      const template = source.source_template_id ? await readTemplate(practiceId, source.source_template_id) : null;
+      if (source.source_template_id && !template) return invalidReferences();
+      const snapshot = await buildOrganizationPlanSnapshot({
+        practiceId,
+        startDate: source.start_date.toISOString().slice(0, 10),
+        endDate: source.end_date.toISOString().slice(0, 10),
+        draft,
+        workloadBaseline: source.snapshot.workloadBaseline,
+        previous: source.snapshot,
+        sourceTemplateId: template?.id,
+        operationalPlan: { sourcePlanId: source.snapshot.operationalPlan?.sourcePlanId ?? source.id },
+      });
+      if (!snapshot) return invalidReferences();
+      const plan = await prisma.practiceOrganizationPlan.create({ data: {
+        practice_id: practiceId,
+        title,
+        start_date: source.start_date,
+        end_date: source.end_date,
+        time_zone: source.time_zone,
+        note,
+        source_template_id: source.source_template_id,
+        source_template_title: source.source_template_title,
+        snapshot: snapshot as Prisma.InputJsonValue,
+      } });
+      return NextResponse.json({ ok: true, plan }, { status: 201 });
+    }
+
     if (typeof body.copyFromId === "string") {
       const source = await prisma.practiceOrganizationPlan.findFirst({ where: { id: body.copyFromId, practice_id: practiceId } });
       if (!source || !isOrganizationPlanSnapshot(source.snapshot)) return notFound();
@@ -150,6 +195,10 @@ export async function POST(request: NextRequest) {
         snapshot: snapshot as Prisma.InputJsonValue,
       } });
       return NextResponse.json({ ok: true, plan: created }, { status: 201 });
+    }
+
+    if (getCurrentPracticeRole(auth.account) === PracticeRole.USER) {
+      return NextResponse.json({ ok: false, error: "Das Praxisteam kann nur Kopien oder operative Anpassungen gespeicherter Pläne anlegen." }, { status: 403 });
     }
 
     const title = parseTitle(body.title);

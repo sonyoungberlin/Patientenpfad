@@ -31,6 +31,7 @@ export async function buildOrganizationPlanSnapshot(input: {
   previous?: unknown;
   sourceTemplateId?: string | null;
   strategicVariant?: OrganizationPlanStrategicVariant;
+  operationalPlan?: OrganizationPlanSnapshot["operationalPlan"];
 }): Promise<OrganizationPlanSnapshot | null> {
   if (!validDateKey(input.startDate) || !validDateKey(input.endDate) || input.endDate < input.startDate) return null;
   const dayCount = (Date.parse(`${input.endDate}T00:00:00Z`) - Date.parse(`${input.startDate}T00:00:00Z`)) / 86_400_000;
@@ -134,7 +135,7 @@ export async function buildOrganizationPlanSnapshot(input: {
   for (const fn of input.draft.ungroupedFunctions) prepareSlot(fn, null);
   const rules = [...candidates.values()].flat();
   const alternativeGroupIds = [...new Set(rules.flatMap(({ groupId }) => groupId ? [groupId] : []))];
-  const alternativeAreaIds = [...new Set(rules.flatMap(({ areaId }) => areaId ? [areaId] : []))];
+  const alternativeAreaIds = [...new Set(rules.flatMap(({ areaId, closure }) => [areaId, closure?.areaId].filter((id): id is string => Boolean(id))))];
   const newRefs = [...refs, ...replacementActions(rules)].filter((ref) => !priorContent.has(contentVersionKey(ref)));
   const [library, alternativeGroups, alternativeAreas] = await Promise.all([
     newRefs.length ? readOrganizationLibrary(input.practiceId, newRefs) : [],
@@ -211,6 +212,7 @@ export async function buildOrganizationPlanSnapshot(input: {
         content: rule.action ? snapshotContent([rule.action])?.[0] ?? null : null,
         groupName: alternativeGroups.find((group) => group.id === rule.groupId)?.name ?? null,
         areaName: alternativeAreas.find((area) => area.id === rule.areaId)?.name ?? null,
+        ...(rule.closure ? { closureAreaName: alternativeAreas.find((area) => area.id === rule.closure!.areaId)?.name ?? null } : {}),
     }));
   }
 
@@ -314,6 +316,7 @@ export async function buildOrganizationPlanSnapshot(input: {
     ...(taskProfiles === undefined ? {} : { taskProfiles }),
     ...(frozenOrganizationRules === undefined ? {} : { organizationRules: frozenOrganizationRules }),
     ...(input.strategicVariant ? { strategicVariant: input.strategicVariant } : {}),
+    ...(input.operationalPlan ?? previous?.operationalPlan ? { operationalPlan: input.operationalPlan ?? previous?.operationalPlan } : {}),
   };
   return isOrganizationPlanSnapshot(snapshot) ? snapshot : null;
 }

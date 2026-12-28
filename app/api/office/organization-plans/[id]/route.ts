@@ -25,6 +25,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
 export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireOrganizationPlanAccess(request);
   if (auth.error) return auth.error;
+  const role = getCurrentPracticeRole(auth.account);
   const { id } = await context.params;
   const practiceId = auth.account.current_practice!.id;
   const body: unknown = await request.json().catch(() => null);
@@ -45,10 +46,18 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       body.sourceTemplateId === null || body.sourceTemplateId === "" ? null :
         typeof body.sourceTemplateId === "string" && body.sourceTemplateId.length <= 191 ? body.sourceTemplateId : undefined;
     if (sourceTemplateId === undefined) return invalidInput();
-    if (getCurrentPracticeRole(auth.account) === PracticeRole.USER && (
-      sourceTemplateId !== current.source_template_id || dates.start.getTime() !== current.start_date.getTime() ||
-      dates.end.getTime() !== current.end_date.getTime() || !isOperationalPlanChange(draft, current.snapshot)
-    )) return NextResponse.json({ ok: false, error: "Nur Praxisinhaber können die Struktur eines gespeicherten Organisationsplans ändern." }, { status: 403 });
+    if (role === PracticeRole.USER) {
+      const sourcePlanId = current.snapshot.operationalPlan?.sourcePlanId;
+      if (!sourcePlanId || baselineAction !== "preserve") {
+        return NextResponse.json({ ok: false, error: "Nur operative Pläne können vom Praxisteam weiterbearbeitet werden." }, { status: 403 });
+      }
+      const source = await prisma.practiceOrganizationPlan.findFirst({ where: { id: sourcePlanId, practice_id: practiceId } });
+      if (!source || source.id === current.id || !isOrganizationPlanSnapshot(source.snapshot) ||
+        dates.start.getTime() !== source.start_date.getTime() || dates.end.getTime() !== source.end_date.getTime() ||
+        sourceTemplateId !== source.source_template_id || !isOperationalPlanChange(draft, source.snapshot)) {
+        return NextResponse.json({ ok: false, error: "Die operative Änderung darf Zeitraum und vorgesehene Struktur nicht verändern." }, { status: 403 });
+      }
+    }
     const template = sourceTemplateId === current.source_template_id
       ? { id: current.source_template_id, title: current.source_template_title ?? "" }
       : await readTemplate(practiceId, sourceTemplateId);

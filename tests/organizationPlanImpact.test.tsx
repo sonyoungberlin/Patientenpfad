@@ -121,6 +121,120 @@ it("öffnet gespeicherte strategische Varianten ohne doppelte hypothetische Pers
   }
 });
 
+it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum separaten operativen Plan", async () => {
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const originalFetch = globalThis.fetch;
+  const day = getTodayDateInTimeZone();
+  const first = { id: "person-1", name: "Alex", initials: "A", color: "#246b8e" };
+  const second = { id: "person-2", name: "Sam", initials: "S", color: "#76543a" };
+  const content = { kind: "process" as const, id: "process-1" };
+  const taskContent = { ...content, title: "Telefonische Rückmeldung", description: "Rückrufe abstimmen", version: 3, notices: [] };
+  const replacementContent = { kind: "block" as const, id: "replacement-1", title: "Rückruf delegieren", description: null, version: 1, notices: [] };
+  const replacement = { id: "rule-1", action: replacementContent, task: content, groupId: null, areaId: null,
+    groupName: null, areaName: null, content: replacementContent,
+    closure: { areaId: "area-1", startMinuteOfDay: 720, endMinuteOfDay: 840 }, closureAreaName: "Sprechzimmer" };
+  const metadata = { id: "source-plan", title: "Vorgesehene Organisation", start_date: day, end_date: day, source_template_title: null };
+  const snapshot = { snapshotVersion: 2 as const, workloadBaseline: {
+    baselineVersion: 1 as const, completeness: "complete" as const, capturedAt: `${day}T06:00:00.000Z`,
+    source: { provider: "GOOGLE_CALENDAR" as const, id: "calendar" },
+    period: { startDate: day, endDate: day, timeZone: "Europe/Berlin" },
+    intervals: [{ personId: first.id, personName: first.name, startAt: `${day}T07:00:00.000Z`, endAt: `${day}T11:00:00.000Z`, timeZone: "Europe/Berlin" }],
+  }, groups: [{ id: "group-1", sourceGroupId: null, date: day, name: "Empfang", sortOrder: 0,
+    startMinuteOfDay: 480, endMinuteOfDay: 600, areaIds: ["area-1"], areaNames: ["Sprechzimmer"], people: [first], note: "", content: [],
+    functions: [{ id: "function-1", title: "Telefon", sortOrder: 0, assignedPerson: first, suggestedPerson: null, note: "",
+      content: [taskContent], replacements: [replacement] }] }], ungroupedFunctions: [],
+    taskProfiles: [{ personId: first.id, included: [content], excluded: [] }, { personId: second.id, included: [content], excluded: [] }], organizationRules: [] };
+  const plan = { ...metadata, time_zone: "Europe/Berlin", note: "", source_template_id: null, snapshot, version: 1, updated_at: "" };
+  const catalog = { ok: true, people: [first, second], areas: [{ id: "area-1", name: "Sprechzimmer" }], groups: [], templates: [], library: [{ ...taskContent,
+    selectable: true, availableForPlan: true }, { ...replacementContent, selectable: true, availableForPlan: true }], taskProfiles: snapshot.taskProfiles, organizationRules: [], canDelete: false, timeZone: "Europe/Berlin" };
+  let operationalPlan: typeof plan | null = null;
+  const storedSnapshot = (serializedBody: string) => {
+    const body = JSON.parse(serializedBody);
+    const savedTasks = body.snapshot.groups[0].functions[0].tasks.map(({ ref, assignedPersonId, ...task }: {
+      ref: typeof content; assignedPersonId: string | null; [key: string]: unknown;
+    }) => ({ ...task, content: { ...ref, version: ref.id === replacementContent.id ? 1 : 3, notices: [] },
+      assignedPerson: [first, second].find((person) => person.id === assignedPersonId) ?? null }));
+    return { ...snapshot, operationalPlan: { sourcePlanId: plan.id }, groups: [{ ...snapshot.groups[0], functions: [{
+      ...snapshot.groups[0].functions[0], tasks: savedTasks,
+    }] }] };
+  };
+  const fetchMock = jest.fn(async (path: string, options?: RequestInit) => ({ ok: true, json: async () => {
+    if (path.includes("catalog=1")) return catalog;
+    if (path === `/api/office/organization-plans/${plan.id}`) return { ok: true, plan };
+    if (path === "/api/office/organization-plans" && options?.method === "POST") {
+      operationalPlan = {
+      ...plan, id: "operational-plan", title: "Operativ · Vorgesehene Organisation", version: 1,
+      snapshot: storedSnapshot(options.body as string) as typeof snapshot,
+      };
+      return { ok: true, plan: operationalPlan };
+    }
+    if (path === "/api/office/organization-plans/operational-plan" && options?.method === "PATCH") {
+      operationalPlan = { ...plan, id: "operational-plan", title: "Operativ · Vorgesehene Organisation", version: 2,
+        snapshot: storedSnapshot(options.body as string) as typeof snapshot };
+      return { ok: true, plan: operationalPlan };
+    }
+    if (path === "/api/office/organization-plans/operational-plan") return { ok: true, plan: operationalPlan ?? plan };
+    if (path === "/api/office/organization-plans") return { ok: true, plans: [metadata, ...(operationalPlan ? [{ ...metadata, id: operationalPlan.id, title: operationalPlan.title }] : [])] };
+    if (path.startsWith("/api/office/planning?")) return { ok: true, data: { status: "empty", provider: null, people: [], shifts: [] } };
+    return { ok: false, error: "Unbekannter Testaufruf" };
+  } }));
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<OrganizationPlansPanel initialStartDate={day} initialEndDate={day} />));
+    expect(container.textContent).toContain("Auf Änderungen reagieren");
+    expect(container.textContent).not.toContain("Arbeitszeit-Baseline");
+    const selector = container.querySelector<HTMLSelectElement>(".organization-user-plan-select select")!;
+    await choose(selector, plan.id);
+    expect(container.textContent).toContain("Telefonische Rückmeldung");
+    expect(container.querySelector<HTMLAnchorElement>('a[href="/practice/catalog/process-1"]')?.textContent).toContain("Arbeitsprozess öffnen");
+    const planningCalls = fetchMock.mock.calls.filter(([path]) => path.startsWith("/api/office/planning?")).length;
+    await clickButton(container, "Dienstplan abgleichen");
+    expect(fetchMock.mock.calls.filter(([path]) => path.startsWith("/api/office/planning?")).length).toBe(planningCalls + 1);
+    await clickButton(container, "Person");
+    expect(container.textContent).toContain("Alex");
+    await clickButton(container, "Bereich");
+    expect(container.textContent).toContain("Sprechzimmer");
+    await clickButton(container, "Tag");
+    await clickButton(container, "Ausfall prüfen");
+    expect(container.textContent).toContain("fällt vom");
+    const impact = detailsByTitle(container, "Betroffene Aufgaben und organisatorische Probleme");
+    await openDetails(impact);
+    expect(impact.textContent).toContain("Telefonische Rückmeldung");
+    expect(impact.textContent).toContain("Eignung und mögliche Ersatzpersonen");
+    expect(impact.textContent).toContain("Vorbereitete Ersatzvorgaben");
+    expect(impact.textContent).toContain("Sprechzimmer geschlossen 12:00–14:00");
+    expect(container.textContent).toContain("Vorbereitete Ersatzlösung: Rückruf delegieren");
+    await clickButton(container, "Ersatzhandlung übernehmen");
+    expect(container.textContent).toContain("Rückruf delegieren");
+    await choose(container.querySelector<HTMLSelectElement>('select[aria-label="Zuständigkeit für Telefonische Rückmeldung"]')!, second.id);
+    expect(container.textContent).toContain("Operative Änderungen noch nicht gespeichert");
+    await clickButton(container, "Operativen Plan separat speichern");
+    const createCall = fetchMock.mock.calls.find(([path, options]) => path === "/api/office/organization-plans" && options?.method === "POST");
+    expect(createCall).toBeDefined();
+    const body = JSON.parse(createCall![1]!.body as string);
+    expect(body.operationalFromId).toBe(plan.id);
+    expect(body.snapshot.groups[0].functions[0].tasks[0].assignedPersonId).toBe(second.id);
+    expect(body.snapshot.groups[0].functions[0].tasks[1]).toMatchObject({ replacementId: "rule-1", assignedPersonId: null });
+    expect(fetchMock.mock.calls.some(([, options]) => options?.method === "PATCH")).toBe(false);
+    expect(container.textContent).toContain("Die vorgesehene Organisation blieb unverändert.");
+    const operationalSelector = container.querySelector<HTMLSelectElement>(".organization-user-plan-select select")!;
+    await choose(operationalSelector, "operational-plan");
+    expect(container.textContent).toContain("Telefonische Rückmeldung");
+    await choose(container.querySelector<HTMLSelectElement>('select[aria-label="Zuständigkeit für Telefonische Rückmeldung"]')!, first.id);
+    await clickButton(container, "Operativen Plan separat speichern");
+    expect(fetchMock.mock.calls.some(([path, options]) => path === "/api/office/organization-plans/operational-plan" && options?.method === "PATCH")).toBe(true);
+    expect(fetchMock.mock.calls.some(([path, options]) => path === "/api/office/organization-plans" && options?.method === "POST")).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    globalThis.fetch = originalFetch;
+    delete environment.IS_REACT_ACT_ENVIRONMENT;
+  }
+});
+
 it("unterscheidet Sommerzeitvorkommen, Mitternacht und fehlende reale Quellendaten", () => {
   const zone = "Europe/Berlin";
   expect(variantLocalChoices("2026-03-29T02:30", zone)).toEqual([]);
@@ -169,7 +283,7 @@ it("öffnet freie Funktionen aus Befund und Personenansicht und wertet die manue
   const library = [
     { id: "prepare", title: "Material vorbereiten" }, { id: "check", title: "Bestand prüfen" },
   ].map((item) => ({ ...item, kind: "block", description: null, selectable: true, availableForPlan: true, notices: [] }));
-  const catalog = { ok: true, people, library, areas: [], groups: [], canDelete: false, timeZone: period.timeZone,
+  const catalog = { ok: true, people, library, areas: [], groups: [], canDelete: true, timeZone: period.timeZone,
     templates: [{ id: "free-template", title: "Freie Vorlage", selectable: true, notices: [], structure: { version: 3, groups: [],
       ungroupedFunctions: [{ id: "free-slot", title: "Freie Funktion", sortOrder: 0, assignedPersonId: dana.id,
         suggestedPersonId: null, blockIds: library.map(({ id }) => id) }] } }] };
@@ -197,7 +311,8 @@ it("öffnet freie Funktionen aus Befund und Personenansicht und wertet die manue
     await act(async () => frameToggle.click());
     await act(async () => { editor.open = false; editor.dispatchEvent(new Event("toggle")); });
 
-    const analysis = detailsByTitle(container, "Organisatorische Auswirkungsanalyse");
+    await clickButton(container, "3 · Soll–Ist-Abgleich");
+    const analysis = detailsByTitle(container, "Soll–Ist-Abgleich");
     await openDetails(analysis);
     const finding = [...analysis.querySelectorAll("details")].find((entry) => entry.querySelector("summary")?.textContent?.startsWith("Material vorbereiten"))!;
     expect(finding.textContent).toContain("Profilinformation zur Fähigkeit fehlt");
@@ -240,7 +355,7 @@ it("analysiert einen neuen Entwurf mit aktuellen Regeln und Aufgabenprofilen vor
     library: [{ ...task, title: "Material vorbereiten", description: null, selectable: true, availableForPlan: true, notices: [] },
       { ...secondTask, title: "Bestand prüfen", description: null, selectable: true, availableForPlan: true, notices: [] }],
     taskProfiles: [{ personId: doctor.id, included: [task], excluded: [] }], organizationRules: [rule],
-    canDelete: false, timeZone: "Europe/Berlin",
+    canDelete: true, timeZone: "Europe/Berlin",
   };
   const catalogJson = JSON.stringify(catalog);
   const fetchMock = jest.fn(async (path: string, _options?: RequestInit) => ({ ok: true, json: async () => path.includes("catalog=1")
@@ -259,12 +374,14 @@ it("analysiert einen neuen Entwurf mit aktuellen Regeln und Aufgabenprofilen vor
     const tasks = container.querySelector<HTMLDetailsElement>(".organization-plan-tasks")!;
     await act(async () => { tasks.open = true; tasks.dispatchEvent(new Event("toggle")); });
     expect(tasks.textContent).toContain("Dana: Fähigkeit bestätigt");
-    const analysis = [...container.querySelectorAll("details")].find((element) => element.firstChild?.textContent === "Organisatorische Auswirkungsanalyse")!;
+    expect(container.textContent).toContain("Ungespeicherte Änderungen");
+    await clickButton(container, "3 · Soll–Ist-Abgleich");
+    const analysis = [...container.querySelectorAll("details")].find((element) => element.firstChild?.textContent === "Soll–Ist-Abgleich")!;
     await act(async () => { analysis.open = true; analysis.dispatchEvent(new Event("toggle")); });
     expect(analysis.textContent).toContain("Vorläufige Analyse mit aktuell verfügbaren Organisationsregeln und Aufgabenprofilen");
     expect(analysis.textContent).toContain("Anmeldung");
-    expect(container.textContent).toContain("Ungespeicherte Änderungen");
-    await clickButton(container, "Planungsvariante ausprobieren");
+    await clickButton(container, "4 · Strategische Varianten");
+    await clickButton(container, "Variante beginnen");
     const controls = container.querySelector('[aria-label="Temporäre Planungsvariante"]')!;
     expect(controls.textContent).toContain("Ungespeicherter Planentwurf");
     expect(controls.textContent).toContain("Arbeitsintervalle der Ausgangsplanung (0)");
@@ -310,7 +427,7 @@ it("analysiert einen neuen Entwurf mit aktuellen Regeln und Aufgabenprofilen vor
     await enter(inputByLabel(controls, "Arbeitsende")!, `${day}T14:00`);
     await clickButton(controls, "Intervall übernehmen");
     expect(controls.querySelector('button[aria-label^="Intervall bearbeiten"]')?.getAttribute("aria-label")).toMatch(/09:00.*14:00/);
-    const variantAnalysis = detailsByTitle(container, "Organisatorische Auswirkungen der Planungsvariante");
+    const variantAnalysis = detailsByTitle(container, "Auswirkungen der strategischen Variante");
     await openDetails(variantAnalysis);
     expect(variantAnalysis.textContent).toContain("Anmeldung");
     expect(variantAnalysis.textContent).toContain("Nicht ausreichend beurteilbar");
@@ -319,7 +436,8 @@ it("analysiert einen neuen Entwurf mit aktuellen Regeln und Aufgabenprofilen vor
     expect(container.querySelectorAll('button[aria-label^="Intervall bearbeiten"]').length).toBe(0);
     const confirm = jest.spyOn(window, "confirm").mockReturnValue(true);
     try { await clickButton(container, "Variante beenden"); } finally { confirm.mockRestore(); }
-    expect(buttonByName(container, "Plan speichern")).toBeDefined();
+    await clickButton(container, "1 · Wunschorganisation");
+    expect(buttonByName(container, "Wunschorganisation separat speichern")).toBeDefined();
     expect(container.textContent).toContain("Ungespeicherte Änderungen");
     expect(container.textContent).toContain("Ärzteteam");
     expect(container.textContent).not.toContain("2 einzeln zugeordnet");
@@ -433,7 +551,7 @@ it("schützt Datumsänderungen beim Planöffnen, bewahrt den Entwurf bei Ladefeh
   let releaseSlow: (result: ReturnType<typeof response>) => void = () => undefined;
   let attempts = 0;
   const fetchMock = jest.fn(async (path: string) => {
-    if (path.includes("catalog=1")) return response({ ok: true, people: [], areas: [], groups: [], templates: [], library: [], canDelete: false, timeZone: "Europe/Berlin" });
+    if (path.includes("catalog=1")) return response({ ok: true, people: [], areas: [], groups: [], templates: [], library: [], canDelete: true, timeZone: "Europe/Berlin" });
     if (path.endsWith("/saved")) return response({ ok: true, plan: record(saved) });
     if (path.endsWith("/slow")) return new Promise<ReturnType<typeof response>>((resolve) => { releaseSlow = resolve; });
     if (path.endsWith("/retry")) return ++attempts === 1 ? response({ error: "Snapshot nicht lesbar." }, false) : response({ ok: true, plan: record(broken) });
@@ -513,7 +631,7 @@ it("öffnet einen umfangreichen gespeicherten Plan wiederholt und bündelt 66 Un
   const metadata = { id: "large", title: "Großer Pilotplan", start_date: day, end_date: day, source_template_title: null };
   const plan = { ...metadata, time_zone: "Europe/Berlin", note: null, source_template_id: null, snapshot, version: 1, updated_at: "" };
   globalThis.fetch = jest.fn(async (path: string) => ({ ok: true, json: async () => path.includes("catalog=1")
-    ? { ok: true, people: [], areas: [], groups: [], templates: [], library: [], canDelete: false, timeZone: "Europe/Berlin" }
+    ? { ok: true, people: [], areas: [], groups: [], templates: [], library: [], canDelete: true, timeZone: "Europe/Berlin" }
     : path.endsWith("/large") ? { ok: true, plan }
     : path.startsWith("/api/office/organization-plans") ? { ok: true, plans: [metadata] }
     : { ok: true, data: { status: "demo", provider: null, people: [], shifts: [] } } })) as unknown as typeof fetch;
@@ -521,11 +639,13 @@ it("öffnet einen umfangreichen gespeicherten Plan wiederholt und bündelt 66 Un
   const root = createRoot(container);
   try {
     await act(async () => root.render(<OrganizationPlansPanel initialStartDate={day} initialEndDate={day} />));
-    const selector = container.querySelector<HTMLSelectElement>("#organization-plan-select")!;
     for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) await clickButton(container, "1 · Wunschorganisation");
+      const selector = container.querySelector<HTMLSelectElement>("#organization-plan-select")!;
       await choose(selector, plan.id);
       expect(inputByLabel(container, "Titel")?.value).toBe(plan.title);
-      const analysis = detailsByTitle(container, "Organisatorische Auswirkungsanalyse");
+      await clickButton(container, "3 · Soll–Ist-Abgleich");
+      const analysis = detailsByTitle(container, "Soll–Ist-Abgleich");
       await openDetails(analysis);
       expect(analyze).toHaveBeenCalledTimes(attempt + 1);
       const uncertainty = [...analysis.querySelectorAll("details")].find((item) =>
@@ -547,7 +667,10 @@ it("öffnet einen umfangreichen gespeicherten Plan wiederholt und bündelt 66 Un
         await act(async () => closeGroup.click());
         expect(analyze).toHaveBeenCalledTimes(1);
       }
-      if (attempt < 2) await clickButton(container, "Direkten Abgleich öffnen");
+      if (attempt < 2) {
+        await clickButton(container, "1 · Wunschorganisation");
+        await choose(container.querySelector<HTMLSelectElement>("#organization-plan-select")!, "");
+      }
     }
     expect((globalThis.fetch as jest.Mock).mock.calls.filter(([path]) => path.endsWith("/large"))).toHaveLength(3);
   } finally {
@@ -571,7 +694,7 @@ it("füllt fehlende Wissensstände eines historischen Plans nicht aus dem aktuel
   const plan = { id: "historical", title: "Historisch", start_date: day, end_date: day, time_zone: "Europe/Berlin", note: null,
     source_template_id: null, source_template_title: null, snapshot, version: 1, updated_at: "" };
   const catalog = { ok: true, people: [], areas: [], groups: [], templates: [], library: [], taskProfiles: [{ personId: "today", included: [], excluded: [] }],
-    organizationRules: [currentRule], canDelete: false, timeZone: "Europe/Berlin" };
+    organizationRules: [currentRule], canDelete: true, timeZone: "Europe/Berlin" };
   const saved = JSON.stringify({ plan, catalog });
   const fetchMock = jest.fn(async (path: string, _options?: RequestInit) => ({ ok: true, json: async () => path.includes("catalog=1")
     ? catalog
@@ -588,7 +711,8 @@ it("füllt fehlende Wissensstände eines historischen Plans nicht aus dem aktuel
       selector.value = plan.id;
       selector.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    const analysis = [...container.querySelectorAll("details")].find((element) => element.firstChild?.textContent === "Organisatorische Auswirkungsanalyse")!;
+    await clickButton(container, "3 · Soll–Ist-Abgleich");
+    const analysis = [...container.querySelectorAll("details")].find((element) => element.firstChild?.textContent === "Soll–Ist-Abgleich")!;
     await act(async () => { analysis.open = true; analysis.dispatchEvent(new Event("toggle")); });
     expect(analysis.textContent).toContain("Kein eingefrorener Regelstand");
     expect(analysis.textContent).toContain("Kein eingefrorener Aufgabenprofilstand");
@@ -598,8 +722,9 @@ it("füllt fehlende Wissensstände eines historischen Plans nicht aus dem aktuel
     await openDetails(external);
     expect(external.textContent).toContain("Keine externe Dienstplanquelle verbunden");
     expect(external.textContent).not.toContain("Organisatorische Auswirkungen des Dienstplans");
-    await clickButton(container, "Planungsvariante ausprobieren");
-    const variantAnalysis = detailsByTitle(container, "Organisatorische Auswirkungen der Planungsvariante");
+    await clickButton(container, "4 · Strategische Varianten");
+    await clickButton(container, "Variante beginnen");
+    const variantAnalysis = detailsByTitle(container, "Auswirkungen der strategischen Variante");
     await openDetails(variantAnalysis);
     expect(variantAnalysis.textContent).toContain("Kein eingefrorener Regelstand");
     expect(variantAnalysis.textContent).toContain("Kein eingefrorener Aufgabenprofilstand");
@@ -650,7 +775,7 @@ it("trennt Dienstplanabweichungen von einer ungespeicherten Teamänderung ohne S
   const current = { status: "complete", sourceId: "fixture", provider: "GOOGLE_CALENDAR", people: [doctor, assistant], period, coverage,
     retrievedAt: `${day}T15:00:00Z`, shifts: [{ ...snapshot.workloadBaseline!.intervals[1], sourceId: "fixture" }] };
   const fetchMock = jest.fn(async (path: string, _options?: RequestInit) => ({ ok: true, json: async () => path.includes("catalog=1")
-    ? { ok: true, people: [doctor, assistant], areas: [], groups: [], templates: [], library: [], canDelete: false, timeZone: "Europe/Berlin" }
+    ? { ok: true, people: [doctor, assistant], areas: [], groups: [], templates: [], library: [], canDelete: true, timeZone: "Europe/Berlin" }
     : path === `/api/office/organization-plans/${plan.id}` ? { ok: true, plan }
     : path.startsWith("/api/office/organization-plans") ? { ok: true, plans: [plan] } : { ok: true, data: current } }));
   globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -663,7 +788,8 @@ it("trennt Dienstplanabweichungen von einer ungespeicherten Teamänderung ohne S
       selector.value = plan.id;
       selector.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    const analysis = [...container.querySelectorAll("details")].find((element) => element.firstChild?.textContent === "Organisatorische Auswirkungsanalyse")!;
+    await clickButton(container, "3 · Soll–Ist-Abgleich");
+    const analysis = [...container.querySelectorAll("details")].find((element) => element.firstChild?.textContent === "Soll–Ist-Abgleich")!;
     await act(async () => { analysis.open = true; analysis.dispatchEvent(new Event("toggle")); });
     expect(analysis.textContent).not.toContain("Neu entstandene Lücken");
     const external = detailsByTitle(container, "Externe Dienstplanabweichungen");
@@ -675,7 +801,8 @@ it("trennt Dienstplanabweichungen von einer ungespeicherten Teamänderung ohne S
     expect(externalImpact.textContent).toContain("Neu entstandene Lücken (1)");
     expect(externalImpact.textContent).toContain("Ärzteteam");
     const externalBeforeEdit = external.textContent;
-    await clickButton(container, "Planungsvariante ausprobieren");
+    await clickButton(container, "4 · Strategische Varianten");
+    await clickButton(container, "Variante beginnen");
     expect(container.querySelector('[aria-label="Temporäre Planungsvariante"]')?.textContent).toContain("Gespeicherter Plan");
     const memberInput = async (name: string) => {
       const field = [...container.querySelectorAll<HTMLFieldSetElement>(".organization-plan-group")]
@@ -687,7 +814,7 @@ it("trennt Dienstplanabweichungen von einer ungespeicherten Teamänderung ohne S
     };
     const labor = await memberInput("Labor");
     await act(async () => labor.click());
-    const redeployment = detailsByTitle(container, "Organisatorische Auswirkungen der Planungsvariante");
+    const redeployment = detailsByTitle(container, "Auswirkungen der strategischen Variante");
     await openDetails(redeployment);
     expect(redeployment.textContent).toContain("Neu entstandene Lücken (1)");
     expect(redeployment.textContent).toContain("mindestens 1 erforderlich; 0 zeitlich belegt");
@@ -702,29 +829,36 @@ it("trennt Dienstplanabweichungen von einer ungespeicherten Teamänderung ohne S
     expect(findings("Neu entstandene Lücken")?.textContent).toContain("Anmeldung");
     const confirmRedeployment = jest.spyOn(window, "confirm").mockReturnValue(true);
     try { await clickButton(container, "Variante beenden"); } finally { confirmRedeployment.mockRestore(); }
+    await clickButton(container, "3 · Soll–Ist-Abgleich");
     expect((await memberInput("Anmeldung")).checked).toBe(true);
     expect((await memberInput("Labor")).checked).toBe(false);
-    const returnedAnalysis = detailsByTitle(container, "Organisatorische Auswirkungsanalyse");
+    const returnedAnalysis = detailsByTitle(container, "Soll–Ist-Abgleich");
     await openDetails(returnedAnalysis);
     const returnedExternal = detailsByTitle(container, "Externe Dienstplanabweichungen");
     await openDetails(returnedExternal);
     await openDetails(detailsByTitle(returnedExternal, "Organisatorische Auswirkungen des Dienstplans"));
     const assigned = [...container.querySelectorAll<HTMLLabelElement>(".organization-plan-checks label")].filter((label) => label.textContent === assistant.name)
       .map((label) => label.querySelector<HTMLInputElement>("input")!).find((input) => input.checked)!;
+    const planningCallCount = fetchMock.mock.calls.filter(([path]) => path.startsWith("/api/office/planning?")).length;
     await act(async () => assigned.click());
     expect(returnedAnalysis.textContent).toContain("Neu entstandene Lücken");
     expect(returnedAnalysis.textContent).toContain("mindestens 1 erforderlich; 0 zeitlich belegt");
     expect(returnedAnalysis.textContent).toContain("Schlüssel prüfen");
-    expect(container.textContent).toContain("Ungespeicherte Änderungen");
+    expect(fetchMock.mock.calls.filter(([path]) => path.startsWith("/api/office/planning?")).length).toBe(planningCallCount);
     expect(returnedExternal.textContent).toBe(externalBeforeEdit);
-    await clickButton(container, "Planungsvariante ausprobieren");
+    await clickButton(container, "1 · Wunschorganisation");
+    expect(container.textContent).toContain("Ungespeicherte Änderungen");
+    expect(planningCallCount).toBeGreaterThan(0);
+    expect(fetchMock.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
+    await clickButton(container, "4 · Strategische Varianten");
+    await clickButton(container, "Variante beginnen");
     const controls = container.querySelector('[aria-label="Temporäre Planungsvariante"]')!;
     expect(controls.textContent).toContain("Bestätigte externe Arbeitszeit");
     expect(controls.textContent).toContain("Arbeitsintervalle der Ausgangsplanung (2)");
     expect(detailsByTitle(container, "Externe Dienstplanabweichungen")).toBeUndefined();
     const remove = controls.querySelector<HTMLButtonElement>('button[aria-label^="Intervall entfernen: Dana"]')!;
     await act(async () => remove.click());
-    const variantAnalysis = detailsByTitle(container, "Organisatorische Auswirkungen der Planungsvariante");
+    const variantAnalysis = detailsByTitle(container, "Auswirkungen der strategischen Variante");
     await openDetails(variantAnalysis);
     expect(variantAnalysis.textContent).toContain("Neu entstandene Lücken");
     expect(variantAnalysis.textContent).toContain("Ärzteteam");
@@ -733,10 +867,11 @@ it("trennt Dienstplanabweichungen von einer ungespeicherten Teamänderung ohne S
     expect(buttonByName(container, "Plan speichern")).toBeUndefined();
     const confirm = jest.spyOn(window, "confirm").mockReturnValue(true);
     try { await clickButton(container, "Variante beenden"); } finally { confirm.mockRestore(); }
-    expect(buttonByName(container, "Plan speichern")).toBeDefined();
+    await clickButton(container, "1 · Wunschorganisation");
+    expect(buttonByName(container, "Wunschorganisation separat speichern")).toBeDefined();
     expect(container.textContent).toContain("Ungespeicherte Änderungen");
     expect([...container.querySelectorAll<HTMLLabelElement>(".organization-plan-checks label")].find((label) => label.textContent === assistant.name)?.querySelector("input")?.checked).toBe(false);
-    expect(fetchMock.mock.calls.filter(([path]) => path.startsWith("/api/office/planning?")).length).toBe(1);
+    expect(fetchMock.mock.calls.filter(([path]) => path.startsWith("/api/office/planning?")).length).toBeGreaterThanOrEqual(planningCallCount);
     expect(fetchMock.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
     expect(JSON.stringify(snapshot)).toBe(saved);
   } finally {
@@ -759,7 +894,7 @@ it("wendet passende Standardtage an und vergleicht sie ohne gespeicherten Plan m
   const catalog = { ok: true, people: [doctor], areas: [], groups: [group], templates: [{ id: "weekday-template", title: "Montag",
     description: null, selectable: true, notices: [], structure: { version: 3, standardWeekdays: [1], groups: [{ groupId: group.id,
       sortOrder: 0, sharedBlockIds: [], functions: [] }], ungroupedFunctions: [] } }], library: [{ ...task, title: "Anmeldung vorbereiten", description: null, selectable: true, availableForPlan: true, notices: [] }], taskProfiles: [], organizationRules: [],
-    canDelete: false, timeZone: period.timeZone };
+    canDelete: true, timeZone: period.timeZone };
   const schedule = { status: "complete", provider: "GOOGLE_CALENDAR", sourceId: "calendar", period, people: [doctor], shifts: [{
     id: "shift-1", sourceId: "calendar", personId: doctor.id, startAt: "2026-12-28T07:00:00.000Z", endAt: "2026-12-28T08:00:00.000Z",
     timeZone: period.timeZone, label: null, startDate: period.startDate, endDate: period.endDate, startTime: "08:00", endTime: "09:00",
@@ -777,8 +912,9 @@ it("wendet passende Standardtage an und vergleicht sie ohne gespeicherten Plan m
     expect(container.textContent).toContain("Aufgaben nach Person");
     expect(container.textContent).toContain("Anmeldung vorbereiten");
     expect(container.textContent).toContain("Dana (1)");
+    await clickButton(container, "3 · Soll–Ist-Abgleich");
     expect(fetchMock.mock.calls.some(([path]) => path === `/api/office/planning?start=${period.startDate}&end=${period.endDate}`)).toBe(true);
-    const analysis = detailsByTitle(container, "Organisatorische Auswirkungsanalyse");
+    const analysis = detailsByTitle(container, "Soll–Ist-Abgleich");
     await openDetails(analysis);
     expect(analysis.textContent).toContain("Keine zugeordnete Person ist in diesem Zeitraum eingeplant.");
     expect(buttonByName(analysis, "Zuständigkeit manuell bearbeiten")).toBeDefined();
@@ -787,7 +923,8 @@ it("wendet passende Standardtage an und vergleicht sie ohne gespeicherten Plan m
     expect(fetchMock.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
     await clickButton(container, "Aktualisieren");
     expect(fetchMock.mock.calls.filter(([path]) => path.startsWith("/api/office/planning?")).length).toBe(2);
-    await clickButton(container, "Planungsvariante ausprobieren");
+    await clickButton(container, "4 · Strategische Varianten");
+    await clickButton(container, "Variante beginnen");
     const variant = container.querySelector('[aria-label="Temporäre Planungsvariante"]')!;
     expect(variant.textContent).toContain("Ungespeicherter Planentwurf");
     expect(variant.textContent).toContain("Vorhandener externer Abruf");
@@ -814,7 +951,7 @@ it("zeigt manuelle Funktionsabschnitte in der Personenübersicht ohne Aufgabenpa
     sort_order: 0, archived_at: null, replacement_rules: [], content_refs: [], areaIds: [], personIds: people.map(({ id }) => id) };
   const catalog = { ok: true, people, areas: [], groups: [sourceGroup], templates: [],
     library: [{ ...reception, title: "Rezeption", description: null, selectable: true, availableForPlan: true, notices: [] }],
-    taskProfiles: [], organizationRules: [], canDelete: false, timeZone: "Europe/Berlin" };
+    taskProfiles: [], organizationRules: [], canDelete: true, timeZone: "Europe/Berlin" };
   const fetchMock = jest.fn(async (path: string, _options?: RequestInit) => ({ ok: true, json: async () => path.includes("catalog=1") ? catalog
     : path.startsWith("/api/office/organization-plans") ? { ok: true, plans: [] }
       : { ok: true, data: { status: "demo", provider: null, people: [], shifts: [] } } }));

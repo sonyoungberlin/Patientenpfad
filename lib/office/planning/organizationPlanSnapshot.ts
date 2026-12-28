@@ -41,6 +41,7 @@ export type OrganizationPlanReplacement = OrganizationReplacement & {
   content: OrganizationPlanContentSnapshot | null;
   groupName: string | null;
   areaName: string | null;
+  closureAreaName?: string | null;
 };
 
 export type OrganizationPlanFunctionAssignmentInput = {
@@ -109,6 +110,7 @@ export type OrganizationPlanSnapshot = {
   taskProfiles?: OrganizationPlanTaskProfile[];
   organizationRules?: OrganizationPlanRuleSnapshot[];
   strategicVariant?: OrganizationPlanStrategicVariant;
+  operationalPlan?: { sourcePlanId: string };
 };
 
 export type OrganizationPlanTaskProfile = {
@@ -200,7 +202,8 @@ export function isOrganizationPlanSnapshot(value: unknown): value is Organizatio
     !(value.workloadBaseline === null || isWorkloadBaseline(value.workloadBaseline)) ||
     !Array.isArray(value.groups) || value.groups.length > 100 || !Array.isArray(value.ungroupedFunctions) ||
     value.ungroupedFunctions.length > 200 || !validTaskProfiles(value.taskProfiles) || !validOrganizationRules(value.organizationRules) ||
-    (value.strategicVariant !== undefined && !validStrategicVariant(value.strategicVariant))) return false;
+    (value.strategicVariant !== undefined && !validStrategicVariant(value.strategicVariant)) ||
+    (value.operationalPlan !== undefined && (!isRecord(value.operationalPlan) || !validId(value.operationalPlan.sourcePlanId)))) return false;
   const ids = new Set<string>();
   for (const group of value.groups) {
     if (!isRecord(group) || !validId(group.id) || ids.has(group.id) || !validNullableId(group.sourceGroupId) ||
@@ -311,7 +314,8 @@ function validReplacements(value: unknown): boolean {
     (entry.content === null || (validContentSnapshots([entry.content]) && isRecord(entry.content) &&
       entry.content.id === rules[index].action?.id && entry.content.kind === rules[index].action?.kind)) &&
     (entry.groupName === null || validText(entry.groupName, 100, false)) &&
-    (entry.areaName === null || validText(entry.areaName, 100, false)));
+    (entry.areaName === null || validText(entry.areaName, 100, false)) &&
+    (entry.closureAreaName === undefined || entry.closureAreaName === null || validText(entry.closureAreaName, 100, false)));
 }
 
 function validTasks(value: unknown, ids: Set<string>, snapshot: boolean): boolean {

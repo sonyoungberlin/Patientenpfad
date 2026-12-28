@@ -30,8 +30,8 @@ const causeLabels: Record<ImpactCause, string> = {
   other_uncertainty: "Weitere offene Grundlage",
 };
 
-export default function OrganizationPlanImpact({ input, provisional = false, title = "Organisatorische Auswirkungsanalyse", onNavigate }: {
-  input: ImpactInput; provisional?: boolean; title?: string; onNavigate?: (groupId: string | undefined, packageId?: string) => void;
+export default function OrganizationPlanImpact({ input, provisional = false, title = "Organisatorische Auswirkungsanalyse", onNavigate, defaultOpen = false }: {
+  input: ImpactInput; provisional?: boolean; title?: string; onNavigate?: (groupId: string | undefined, packageId?: string) => void; defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const model = open ? input : null;
@@ -41,7 +41,7 @@ export default function OrganizationPlanImpact({ input, provisional = false, tit
     analysisCache.set(model, result);
   }
   const time = model && new Intl.DateTimeFormat("de-DE", { timeZone: model.timeZone, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZoneName: "shortOffset" });
-  return <details className="organization-plan-function" onToggle={(event) => setOpen(event.currentTarget.open)}>
+  return <details className="organization-plan-function" open={defaultOpen} onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>{title}</summary>
     {result && <>
       {provisional && <p role="status">Vorläufige Analyse mit aktuell verfügbaren Organisationsregeln und Aufgabenprofilen. Beim erstmaligen Speichern werden diese Grundlagen erneut im Snapshot aufgelöst; Änderungen bis dahin können das Ergebnis beeinflussen.</p>}
@@ -83,7 +83,9 @@ export default function OrganizationPlanImpact({ input, provisional = false, tit
                   </li>)}</ul></details>}
                   {!!entry.replacements?.length && <details><summary>Vorbereitete Ersatzvorgaben</summary><ul>{entry.replacements.map((rule) => <li key={rule.id}>
                     {[rule.content?.title ?? (rule.action ? model?.after.contentTitles?.get(`${rule.action.kind}:${rule.action.id}`) ?? "Bibliotheksinhalt nicht auflösbar" : null),
-                      rule.groupName ?? (rule.groupId ? "Gruppe nicht auflösbar" : null), rule.areaName ?? (rule.areaId ? "Bereich nicht auflösbar" : null)].filter(Boolean).join(" · ")}
+                      rule.groupName ?? (rule.groupId ? "Gruppe nicht auflösbar" : null), rule.areaName ?? (rule.areaId ? "Bereich nicht auflösbar" : null),
+                      rule.closure ? `${rule.closureAreaName ?? "Bereich"} geschlossen ${formatClock(rule.closure.startMinuteOfDay)}–${formatClock(rule.closure.endMinuteOfDay)}` : null].filter(Boolean).join(" · ")}
+                      {rule.content?.kind === "process" && <a href={`/practice/catalog/${encodeURIComponent(rule.content.id)}`}>Arbeitsprozess öffnen</a>}
                   </li>)}</ul></details>}
                   {!!entry.prerequisites?.length && <p>Manuell prüfen: {entry.prerequisites.join("; ")}</p>}
                 </>;
@@ -112,4 +114,8 @@ function formatInterval(entry: ImpactFinding, time: Intl.DateTimeFormat | null):
 
 function count(planned: number, possible?: number): string {
   return possible !== undefined && possible !== planned ? `${planned} zeitlich belegt, bis zu ${possible} möglich` : `${planned} zeitlich belegt`;
+}
+
+function formatClock(minute: number): string {
+  return `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
 }
