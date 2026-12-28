@@ -17,7 +17,7 @@ import { selectOrganizationPlanRules } from "@/lib/office/planning/organizationP
 import type { OrganizationPlanRuleSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
 import { materializeStandardOrganization, materializeTaskTimings } from "@/lib/office/planning/organizationPlanTemplateApplication";
 
-type Person = { id: string; name: string; initials: string; color: string };
+type Person = { id: string; name: string; initials: string; color: string; workTimeFrame?: import("@/lib/practiceOrganization/validation").OrganizationWorkTimeFrame | null };
 type Area = { id: string; name: string };
 type Group = {
   task_timings?: unknown;
@@ -77,7 +77,7 @@ function snapshotToDraft(snapshot: OrganizationPlanSnapshot): OrganizationPlanDr
         content: group.content.map(contentReference),
         tasks: group.tasks?.map(taskDraft),
         functions: group.functions.map((fn) => ({
-          id: fn.id, title: fn.title, sortOrder: fn.sortOrder, assignedPersonId: fn.assignedPerson?.id ?? null,
+          id: fn.id, title: fn.title, sortOrder: fn.sortOrder, staffingRequirement: fn.staffingRequirement, assignedPersonId: fn.assignedPerson?.id ?? null,
           suggestedPersonId: fn.suggestedPerson?.id ?? null, note: fn.note,
           assignments: fn.assignments?.map(({ person, ...assignment }) => ({ ...assignment, personId: person.id })),
           originTemplate: fn.originTemplate,
@@ -86,7 +86,7 @@ function snapshotToDraft(snapshot: OrganizationPlanSnapshot): OrganizationPlanDr
         })),
       })),
       ungroupedFunctions: snapshot.ungroupedFunctions.map((fn) => ({
-        id: fn.id, title: fn.title, sortOrder: fn.sortOrder, assignedPersonId: fn.assignedPerson?.id ?? null,
+        id: fn.id, title: fn.title, sortOrder: fn.sortOrder, staffingRequirement: fn.staffingRequirement, assignedPersonId: fn.assignedPerson?.id ?? null,
         suggestedPersonId: fn.suggestedPerson?.id ?? null, note: fn.note,
         assignments: fn.assignments?.map(({ person, ...assignment }) => ({ ...assignment, personId: person.id })),
         originTemplate: fn.originTemplate,
@@ -103,6 +103,7 @@ function templateDraft(template: Template, catalog: Catalog, date: string): Draf
     const shared = resolveGroupContent(source.content_refs, placement);
     const functions = placement.functions.map((slot) => ({
       id: newId(), title: slot.title, sortOrder: slot.sortOrder,
+      ...(slot.staffingRequirement ? { staffingRequirement: slot.staffingRequirement } : {}),
       assignedPersonId: slot.assignedPersonId && catalog.people.some((person) => person.id === slot.assignedPersonId) ? slot.assignedPersonId : null,
       suggestedPersonId: catalog.people.some((person) => person.id === slot.suggestedPersonId) ? slot.suggestedPersonId : null, note: "",
       content: slot.blockIds.map((id) => ({ kind: "block" as const, id })),
@@ -130,6 +131,7 @@ function templateDraft(template: Template, catalog: Catalog, date: string): Draf
       groups,
       ungroupedFunctions: template.structure.ungroupedFunctions.map((slot) => ({
         id: newId(), title: slot.title, sortOrder: slot.sortOrder,
+        ...(slot.staffingRequirement ? { staffingRequirement: slot.staffingRequirement } : {}),
         assignedPersonId: slot.assignedPersonId && catalog.people.some((person) => person.id === slot.assignedPersonId) ? slot.assignedPersonId : null,
         suggestedPersonId: catalog.people.some((person) => person.id === slot.suggestedPersonId) ? slot.suggestedPersonId : null, note: "",
         content: slot.blockIds.map((id) => ({ kind: "block" as const, id })),
@@ -287,15 +289,16 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
       const assigned = "people" in pkg ? [...pkg.people, pkg.packagePerson] : [pkg.assignedPerson];
       for (const person of [...assigned, ...(pkg.tasks ?? []).map((task) => task.assignedPerson)]) if (person) people.set(person.id, person);
     }
+    const currentFrames = new Map((catalog?.people ?? []).map(({ id, workTimeFrame }) => [id, workTimeFrame]));
     return {
-      plan: snapshotToDraft(base), people: [...people.values()], taskProfiles: base.taskProfiles, rules: base.organizationRules,
+      plan: snapshotToDraft(base), people: [...people.values()].map((person) => ({ ...person, workTimeFrame: currentFrames.get(person.id) })), taskProfiles: base.taskProfiles, rules: base.organizationRules,
       work: impactWorkFromBaseline(base.workloadBaseline),
       contentTitles: new Map(content.map((item) => [`${item.kind}:${item.id}`, item.title])),
       unresolvedRuleRefs: new Set(content.filter((item) => item.notices.some((notice) => /^(Archiviert|Deaktiviert|Durch neuere .*ersetzt|Kettenschritte fehlen)/.test(notice)))
         .map((item) => `${item.kind}:${item.id}`)),
       replacements: new Map([...savedPackages].map(([id, pkg]) => [id, pkg.replacements ?? []])),
     };
-  }, [draft.baseSnapshot, savedPackages]);
+  }, [catalog?.people, draft.baseSnapshot, savedPackages]);
   const baseProfiles = draft.baseSnapshot ? draft.baseSnapshot.taskProfiles : catalog?.taskProfiles;
   const planProfiles = useMemo(() => variant?.people.length ? [...(variant.before.taskProfiles ?? []), ...variant.people.map(({ profile }) => profile)] : variant ? variant.before.taskProfiles : baseProfiles,
     [baseProfiles, variant]);

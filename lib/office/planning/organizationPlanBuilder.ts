@@ -184,6 +184,7 @@ export async function buildOrganizationPlanSnapshot(input: {
     if (!content || tasks === null) return null;
     return {
       id: fn.id,
+      ...(fn.staffingRequirement ? { staffingRequirement: fn.staffingRequirement } : {}),
       ...(fn.originTemplate ? { originTemplate: fn.originTemplate } : {}),
       title: fn.title,
       sortOrder: fn.sortOrder,

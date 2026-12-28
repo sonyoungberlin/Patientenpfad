@@ -67,6 +67,19 @@ describe("Organisationsplan-Routen", () => {
     }));
   });
 
+  it("gibt vertragliche Arbeitszeitrahmen nur im OWNER-Katalog aus", async () => {
+    mockPeopleFindMany.mockResolvedValue([{ id: "person-1", name: "Alex", initials: "A", color: "#123456", task_profile: null,
+      work_time_frame: { weeklyMinutes: 2400, windows: [] } }]);
+    const url = "https://patientenpfad.teamwork.contact/api/office/organization-plans?catalog=1";
+    const owner = await (await listPlans(request(url))).json();
+    expect(owner.people[0].workTimeFrame).toEqual({ weeklyMinutes: 2400, windows: [] });
+    expect(mockPeopleFindMany).toHaveBeenCalledWith(expect.objectContaining({ select: expect.objectContaining({ work_time_frame: true }) }));
+
+    mockState.role = "USER";
+    const user = await (await listPlans(request(url))).json();
+    expect(user.people[0]).not.toHaveProperty("workTimeFrame");
+  });
+
   it("listet Altpläne unabhängig von defekten Snapshots und meldet den Fehler erst beim Einzelabruf", async () => {
     const url = "https://patientenpfad.teamwork.contact/api/office/organization-plans";
     const old = { id: "old", snapshot: { snapshotVersion: 2, groups: [], ungroupedFunctions: [], workloadBaseline: null } };

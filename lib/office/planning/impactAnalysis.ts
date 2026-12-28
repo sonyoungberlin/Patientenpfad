@@ -1,6 +1,6 @@
 import { addDays, dateTimeInTimeZone, localDateTimeToInstant } from "./dates";
 import type { OrganizationPlanTaskInput } from "./organizationPlanSnapshot";
-import { contentKey, type OrganizationContentRef, type OrganizationRuleRef } from "@/lib/practiceOrganization/validation";
+import { contentKey, type OrganizationContentRef, type OrganizationRuleRef, type OrganizationWorkTimeFrame } from "@/lib/practiceOrganization/validation";
 import { planTaskSuitability, validDateKey, type OrganizationPlanDraft, type OrganizationPlanPersonSnapshot, type OrganizationPlanReplacement, type OrganizationPlanSnapshot, type OrganizationPlanWorkloadBaseline } from "./organizationPlanSnapshot";
 
 type Interval = { start: number; end: number };
@@ -8,9 +8,10 @@ type ImpactReplacement = Omit<OrganizationPlanReplacement, "content"> & { conten
 export type ImpactWorkInterval = { personId: string; startAt: string; endAt: string };
 export type ImpactWork = { intervals: readonly ImpactWorkInterval[]; completeFor?: { startAt: string; endAt: string; personIds?: readonly string[] };
   personCoverage?: readonly ImpactWorkInterval[]; assumedNotPlanned?: readonly ImpactWorkInterval[] };
+type ImpactPerson = Pick<OrganizationPlanPersonSnapshot, "id" | "name"> & { workTimeFrame?: OrganizationWorkTimeFrame | null };
 export type ImpactState = {
   plan: OrganizationPlanDraft;
-  people: Pick<OrganizationPlanPersonSnapshot, "id" | "name">[];
+  people: ImpactPerson[];
   work?: ImpactWork;
   taskProfiles?: OrganizationPlanSnapshot["taskProfiles"];
   rules?: OrganizationPlanSnapshot["organizationRules"];
@@ -115,6 +116,15 @@ function periodIntervals(input: ImpactInput): Interval[] {
       for (const fn of group.functions) for (const assignment of fn.assignments ?? []) {
         add(taskDate(group, assignment.startMinuteOfDay), assignment.startMinuteOfDay, assignment.endMinuteOfDay);
       }
+      for (const fn of group.functions) if (fn.staffingRequirement) {
+        add(group.date, fn.staffingRequirement.startMinuteOfDay, fn.staffingRequirement.endMinuteOfDay);
+      }
+    }
+    for (const person of state.people) for (const window of person.workTimeFrame?.windows ?? []) {
+      for (let date = addDays(startDate, -1); date <= endDate; date = addDays(date, 1)) {
+        const weekday = new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
+        if (window.weekday === weekday) add(date, window.startMinuteOfDay, window.endMinuteOfDay);
+      }
     }
     for (let date = startDate; date <= endDate; date = addDays(date, 1)) {
       for (const task of state.plan.ungroupedFunctions.flatMap((fn) => fn.tasks ?? [])) {
@@ -132,6 +142,38 @@ function periodIntervals(input: ImpactInput): Interval[] {
   for (let date = startDate; date <= endDate; date = addDays(date, 1)) addEdge(localInstant(date, 0, timeZone));
   for (const window of windows) { addEdge(window.start); addEdge(window.end); }
   for (const edge of [...workEdges, ...(input.changeBoundaries ?? []).map(instant)]) addEdge(edge);
+  for (const state of [input.before, input.after]) {
+    if (!state) continue;
+    for (const person of state.people) {
+      if (person.workTimeFrame?.weeklyMinutes == null) continue;
+      const sourceRanges = (state.work?.intervals ?? []).filter(({ personId }) => personId === person.id)
+        .map(({ startAt, endAt }) => ({ start: instant(startAt), end: instant(endAt) })).filter(({ start, end }) => start < end)
+        .sort((left, right) => left.start - right.start);
+      const ranges: Interval[] = [];
+      for (const range of sourceRanges) {
+        const last = ranges.at(-1);
+        if (last && range.start <= last.end) last.end = Math.max(last.end, range.end);
+        else ranges.push(range);
+      }
+      const weeks = new Set<string>();
+      for (const range of ranges) for (const point of [range.start, range.end - 1]) {
+        const date = dateTimeInTimeZone(new Date(point).toISOString(), timeZone).date;
+        const weekday = new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
+        weeks.add(addDays(date, 1 - weekday));
+      }
+      for (const monday of weeks) {
+        const weekStart = localInstant(monday, 0, timeZone);
+        const weekEnd = localInstant(addDays(monday, 7), 0, timeZone);
+        let accumulated = 0;
+        for (const range of ranges.map((item) => ({ start: Math.max(item.start, weekStart), end: Math.min(item.end, weekEnd) }))
+          .filter(({ start, end }) => start < end).sort((left, right) => left.start - right.start)) {
+          const limit = person.workTimeFrame.weeklyMinutes * 60_000;
+          if (accumulated < limit && accumulated + range.end - range.start > limit) addEdge(range.start + limit - accumulated);
+          accumulated += range.end - range.start;
+        }
+      }
+    }
+  }
   const sorted = [...edges].sort((left, right) => left - right);
   return sorted.slice(1).map((boundary, index) => ({ start: sorted[index], end: boundary }));
 }
@@ -176,7 +218,7 @@ type Availability = "planned" | "not_planned" | "unknown";
 type Candidate = { id: string; name: string; suitability: ReturnType<typeof planTaskSuitability>; availability: Availability; otherAssignments: string[] };
 type Status = "gap" | "unknown" | "ok";
 export type ImpactCause = "missing_task_profile" | "pending_task_profile" | "work_coverage_unknown" | "overlapping_assignment" |
-  "ambiguous_area" | "unresolved_rule_reference" | "unclear_rule_time" | "trigger_coverage_unknown" | "other_uncertainty";
+  "ambiguous_area" | "unresolved_rule_reference" | "unclear_rule_time" | "trigger_coverage_unknown" | "work_time_frame_exceeded" | "weekly_work_limit_exceeded" | "other_uncertainty";
 type Entry = {
   key: string; title: string; context?: string; date?: string; window: Interval | null; people: string[];
   refs: string[]; groupId?: string; ref?: OrganizationContentRef; packageId: string; task?: boolean;
@@ -185,6 +227,7 @@ type Entry = {
   point?: boolean;
   requiredWindow?: boolean;
   staffing?: { people: string[]; window: Interval | null }[];
+  staffingRequirement?: boolean;
   replacements: readonly ImpactReplacement[];
 };
 type Assessment = {
@@ -193,6 +236,7 @@ type Assessment = {
   replacements?: readonly ImpactReplacement[]; prerequisites?: string[]; causes?: ImpactCause[];
   untimed?: boolean; groupId?: string; packageId?: string; point?: boolean;
 };
+type ContractViolation = { key: string; title: string; context: string; window: Interval; reason: string; cause: ImpactCause };
 export type ImpactFinding = Assessment & { key: string; interval?: Interval; change: "existing" | "new" | "continuing" | "closed" | "uncertain" | "changed" | "movable"; previousPlanned?: number; previousPeople?: string[] };
 
 function peopleDuring(entry: Entry, interval: Interval) {
@@ -229,6 +273,62 @@ function prepare(state: ImpactState, input: ImpactInput) {
       else merged.push(range);
     }
     work.set(id, merged);
+  }
+  const contractViolations: ContractViolation[] = [];
+  for (const person of state.people) {
+    const frame = person.workTimeFrame;
+    const ranges = work.get(person.id) ?? [];
+    if (!frame || !ranges.length) continue;
+    const title = `Arbeitszeitrahmen · ${person.name}`;
+    if (frame.windows.length) for (const range of ranges) {
+      const startDate = dateTimeInTimeZone(new Date(range.start).toISOString(), input.timeZone).date;
+      const endDate = dateTimeInTimeZone(new Date(range.end - 1).toISOString(), input.timeZone).date;
+      const allowed: Interval[] = [];
+      for (let date = addDays(startDate, -1); date <= endDate; date = addDays(date, 1)) {
+        const weekday = new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
+        for (const window of frame.windows) if (window.weekday === weekday) {
+          const interval = windowFor(date, window.startMinuteOfDay, window.endMinuteOfDay, input.timeZone);
+          if (interval) allowed.push(interval);
+        }
+      }
+      const edges = [...new Set([range.start, range.end, ...allowed.flatMap(({ start, end }) => [start, end])
+        .filter((edge) => edge > range.start && edge < range.end)])].sort((left, right) => left - right);
+      for (let index = 1; index < edges.length; index++) {
+        const window = { start: edges[index - 1], end: edges[index] };
+        if (!allowed.some((candidate) => covers(candidate, window))) {
+          const date = dateTimeInTimeZone(new Date(window.start).toISOString(), input.timeZone).date;
+          contractViolations.push({ key: `contract-window:${person.id}:${date}`, title,
+            context: "Geplante Zeit außerhalb hinterlegter Wochenfenster", window,
+            reason: "Geplante Arbeitszeit liegt außerhalb des hinterlegten vertraglichen Zeitfensters.", cause: "work_time_frame_exceeded" });
+        }
+      }
+    }
+    if (frame.weeklyMinutes !== null) {
+      const weeks = new Set<string>();
+      for (const range of ranges) for (const point of [range.start, range.end - 1]) {
+        const date = dateTimeInTimeZone(new Date(point).toISOString(), input.timeZone).date;
+        const weekday = new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
+        weeks.add(addDays(date, 1 - weekday));
+      }
+      for (const monday of weeks) {
+        const weekStart = localInstant(monday, 0, input.timeZone);
+        const weekEnd = localInstant(addDays(monday, 7), 0, input.timeZone);
+        const parts = ranges.map((range) => ({ start: Math.max(range.start, weekStart), end: Math.min(range.end, weekEnd) }))
+          .filter(({ start, end }) => start < end).sort((left, right) => left.start - right.start);
+        const limit = frame.weeklyMinutes * 60_000;
+        const total = parts.reduce((sum, part) => sum + part.end - part.start, 0);
+        if (total <= limit) continue;
+        let accumulated = 0;
+        for (const part of parts) {
+          const start = Math.max(part.start, weekStart + limit - accumulated);
+          if (start < part.end) contractViolations.push({ key: `contract-week:${person.id}:${monday}`, title,
+            context: "Geplante Zeit über dem Wochenrahmen", window: { start, end: part.end },
+            reason: `Die nachgewiesenen Planintervalle überschreiten den hinterlegten Wochenrahmen um ${Math.ceil((total - limit) / 60_000)} Minuten.`,
+            cause: "weekly_work_limit_exceeded" });
+          accumulated += part.end - part.start;
+        }
+      }
+    }
   }
   const availability = (id: string, interval?: Interval): Availability => {
     if (!interval || !names.has(id)) return "unknown";
@@ -301,7 +401,22 @@ function prepare(state: ImpactState, input: ImpactInput) {
     const inherited = group.packagePersonId === undefined ? group.personIds : group.packagePersonId ? [group.packagePersonId] : [];
     addPackage(group, label, inherited, refs, window, group.date, group);
     entries.push({ key: `roster:${group.id}`, title: label, date: group.date, window, refs, people: group.personIds, packageId: group.id, groupId: group.id, replacements: [] });
-    for (const fn of group.functions) addPackage(fn, `${label} / ${fn.title}`, fn.assignedPersonId ? [fn.assignedPersonId] : [], refs, window, group.date, group, fn.assignments);
+    for (const fn of group.functions) {
+      addPackage(fn, `${label} / ${fn.title}`, fn.assignedPersonId ? [fn.assignedPersonId] : [], refs, window, group.date, group, fn.assignments);
+      if (fn.staffingRequirement) {
+        const requiredWindow = windowFor(group.date, fn.staffingRequirement.startMinuteOfDay, fn.staffingRequirement.endMinuteOfDay, input.timeZone);
+        const slotWindow = window && requiredWindow ? intersection(window, requiredWindow) : requiredWindow;
+        const staffing = fn.assignments?.length ? fn.assignments.map((assignment) => {
+          const assigned = windowFor(taskDate(group, assignment.startMinuteOfDay), assignment.startMinuteOfDay, assignment.endMinuteOfDay, input.timeZone);
+          return { people: [assignment.personId], window: assigned && slotWindow ? intersection(assigned, slotWindow) : null };
+        }) : fn.assignedPersonId ? [{ people: [fn.assignedPersonId], window: slotWindow }] : undefined;
+        entries.push({ key: `staffing:${fn.id}`, title: `Sollbesetzung · ${label} / ${fn.title}`,
+          context: "Gleichzeitig erforderliche Funktionsplätze", date: group.date, window: slotWindow,
+          people: fn.assignedPersonId ? [fn.assignedPersonId] : (fn.assignments ?? []).map(({ personId }) => personId),
+          staffing, staffingRequirement: true, minimum: fn.staffingRequirement.count,
+          groupId: group.id, packageId: fn.id, refs, replacements: [] });
+      }
+    }
   }
   for (const fn of state.plan.ungroupedFunctions) addPackage(fn, fn.title, fn.assignedPersonId ? [fn.assignedPersonId] : [], [], null,
     input.startDate === input.endDate ? input.startDate : undefined, undefined, fn.assignments);
@@ -333,7 +448,7 @@ function prepare(state: ImpactState, input: ImpactInput) {
   }
   const prerequisites = (refs: string[]) => (state.rules ?? []).flatMap(({ definition }) =>
     definition.type === "prerequisite_check" && (!definition.scope || refs.includes(refKey(definition.scope))) ? [definition.instruction] : []);
-  return { entries, byRef, byPerson, availability, display, prerequisites, minimumWindows };
+  return { entries, byRef, byPerson, availability, display, prerequisites, minimumWindows, contractViolations };
 }
 
 function fixedDuring(entries: Entry[], interval: Interval) {
@@ -346,8 +461,13 @@ function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interv
   const active = fixedDuring(entries, interval);
   const groupsByPerson = new Map<string, Set<string>>();
   const confirmedGroupsByPerson = new Map<string, Set<string>>();
+  const staffingSlotsByPerson = new Map<string, Set<string>>();
   for (const entry of active) {
     for (const id of peopleDuring(entry, interval)) {
+      if (entry.staffingRequirement) {
+        if (!staffingSlotsByPerson.has(id)) staffingSlotsByPerson.set(id, new Set());
+        staffingSlotsByPerson.get(id)!.add(entry.key);
+      }
       if (!entry.groupId) continue;
       if (!groupsByPerson.has(id)) groupsByPerson.set(id, new Set());
       groupsByPerson.get(id)!.add(entry.groupId);
@@ -360,6 +480,7 @@ function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interv
   }
   const conflict = (id: string) => (groupsByPerson.get(id)?.size ?? 0) > 1;
   const confirmedConflict = (id: string) => (confirmedGroupsByPerson.get(id)?.size ?? 0) > 1;
+  const staffingConflict = (id: string) => (staffingSlotsByPerson.get(id)?.size ?? 0) > 1;
   const candidates = (entry: Entry): Candidate[] => !entry.ref ? [] : state.people.filter(({ id }) => !entry.people.includes(id)).map(({ id, name }) => ({
     id, name, suitability: planTaskSuitability(state.taskProfiles, id, entry.ref!), availability: availability(id, entry.window ? interval : undefined),
     otherAssignments: [...new Set((byPerson.get(id) ?? []).filter((other) => other.key !== entry.key &&
@@ -383,7 +504,7 @@ function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interv
         if (suitability === "unknown") causes.add("missing_task_profile");
         if (available === "unknown") causes.add("work_coverage_unknown");
         if (conflict(id)) causes.add("overlapping_assignment");
-        if (available === "not_planned" || (excludeConflicted && confirmedConflict(id))) continue;
+        if (available === "not_planned" || (excludeConflicted && (confirmedConflict(id) || staffingConflict(id)))) continue;
         possible.add(id);
         const ambiguousArea = ref.kind === "area" && entry.refs.filter((key) => key.startsWith("area:")).length > 1;
         if (ambiguousArea) causes.add("ambiguous_area");
@@ -425,31 +546,34 @@ function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interv
   }
   for (const entry of active) {
     const people = peopleDuring(entry, interval);
-    const risks = people.map((id) => ({ id, time: availability(id, interval), overlap: conflict(id),
+    const risks = people.map((id) => ({ id, time: availability(id, interval), overlap: conflict(id) || (!!entry.staffingRequirement && staffingConflict(id)),
       suitability: entry.ref ? planTaskSuitability(state.taskProfiles, id, entry.ref) : "included" as const }));
     const capable = risks.filter(({ suitability }) => suitability !== "excluded");
     const planned = capable.filter(({ suitability, overlap, time }) => suitability === "included" && !overlap && time === "planned").length;
-    const possible = capable.filter(({ id, time }) => time !== "not_planned" && (!entry.minimum || !confirmedConflict(id))).length;
+    const possible = capable.filter(({ id, time }) => time !== "not_planned" && (!entry.minimum || (!confirmedConflict(id) && !staffingConflict(id)))).length;
     const required = entry.minimum ?? 1;
     const confirmed = planned >= required;
     const uncertain = !confirmed && (possible >= required || !entry.minimum && entry.task &&
       capable.some(({ suitability, overlap }) => suitability === "pending" || suitability === "unknown" || overlap));
     const allExcluded = entry.task && risks.length > 0 && capable.length === 0;
-    const causes: ImpactCause[] = uncertain ? [...new Set([
+    const causes: ImpactCause[] = [...new Set([
+      ...(uncertain ? [
       ...(risks.some(({ suitability }) => suitability === "pending") ? ["pending_task_profile" as const] : []),
       ...(risks.some(({ suitability }) => suitability === "unknown") ? ["missing_task_profile" as const] : []),
       ...(risks.some(({ time }) => time === "unknown") ? ["work_coverage_unknown" as const] : []),
+      ] : []),
       ...(risks.some(({ overlap }) => overlap) ? ["overlapping_assignment" as const] : []),
-      ...(!risks.some(({ suitability, time, overlap }) => suitability === "pending" || suitability === "unknown" || time === "unknown" || overlap)
+      ...(uncertain && !risks.some(({ suitability, time, overlap }) => suitability === "pending" || suitability === "unknown" || time === "unknown" || overlap)
         ? ["other_uncertainty" as const] : []),
-    ])].sort() : [];
+    ])].sort();
     const reason = confirmed
       ? "Zuständigkeit zeitlich abgedeckt."
       : allExcluded ? "Die zugewiesene Person hat diese Aufgabe ausdrücklich ausgeschlossen; sie bleibt offen."
         : uncertain ? entry.task && capable.some(({ suitability }) => suitability === "pending") ? "Fähigkeit zu prüfen; eine bestätigte Abdeckung liegt nicht vor."
           : entry.task && capable.some(({ suitability }) => suitability === "unknown") ? "Profilinformation zur Fähigkeit fehlt; eine bestätigte Abdeckung liegt nicht vor."
             : "Geplante Arbeitszeit oder überlappende Zuständigkeit nicht eindeutig."
-          : entry.minimum ? "Die zeitgebundene Aufgabe unterschreitet die Mindestbesetzung." : people.length ? "Keine zugeordnete Person ist in diesem Zeitraum eingeplant." : "Keine konkrete Zuständigkeit zugeordnet.";
+          : entry.staffingRequirement && risks.some(({ overlap }) => overlap) ? "Eine Person ist mehreren gleichzeitig erforderlichen Funktionen zugeordnet und wird nur einmal gezählt."
+            : entry.minimum ? "Die zeitgebundene Aufgabe unterschreitet die Mindestbesetzung." : people.length ? "Keine zugeordnete Person ist in diesem Zeitraum eingeplant." : "Keine konkrete Zuständigkeit zugeordnet.";
     result.set(entry.key, {
       title: entry.title, context: entry.context, status: confirmed ? "ok" : uncertain ? "unknown" : "gap",
       reason, causes: causes.length ? causes : undefined,
@@ -457,6 +581,9 @@ function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interv
       people: display(people), candidates: confirmed ? undefined : candidates(entry), replacements: entry.replacements, prerequisites: prerequisites(entry.refs),
       groupId: entry.groupId, packageId: entry.packageId,
     });
+  }
+  for (const violation of prepared.contractViolations) if (covers(violation.window, interval)) {
+    result.set(violation.key, { title: violation.title, context: violation.context, status: "gap", reason: violation.reason, causes: [violation.cause] });
   }
   return result;
 }
@@ -477,6 +604,10 @@ export function analyzeOrganizationImpact(input: ImpactInput): { findings: Impac
     const covered = work?.personCoverage?.map(({ personId }) => personId) ?? work?.completeFor?.personIds;
     return covered && people.some(({ id }) => !covered.includes(id));
   })) missing.push("Für einzelne Planpersonen ist keine vollständige Arbeitszeitabdeckung belegt.");
+  const assignedPeople = new Set([...after.entries, ...(before?.entries ?? [])].flatMap(({ people }) => people));
+  if ([...new Set([input.after, ...(input.before ? [input.before] : [])])].some(({ people }) => people.some(({ id, workTimeFrame }) => assignedPeople.has(id) && !workTimeFrame))) {
+    missing.push("Vertragliche Arbeitszeitrahmen fehlen für einzelne Planpersonen; Überschreitungen sind dort nicht beurteilbar.");
+  }
   const manualChecks = (input.after.rules ?? []).flatMap(({ id, definition, referenceLabels }) => {
     if (definition.type !== "prerequisite_check") return [];
     const unresolved = !!definition.scope && (!referenceLabels.scope || referenceLabels.scope === "Nicht mehr verfügbar" || !!input.after.unresolvedRuleRefs?.has(refKey(definition.scope)));

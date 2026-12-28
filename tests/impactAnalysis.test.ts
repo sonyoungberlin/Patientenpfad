@@ -90,6 +90,52 @@ it("wertet eine nachgewiesene gleichzeitige Besetzungskollision nicht als mögli
   });
 });
 
+it("zählt eine Person nicht doppelt über gleichzeitige Sollfunktionen, aber getrennte Zeitfenster einzeln", () => {
+  const staffedFunction = (id: string, title: string, startMinuteOfDay: number, endMinuteOfDay: number, count = 1) => ({
+    id, title, sortOrder: 0, assignedPersonId: null, suggestedPersonId: null, note: "", content: [],
+    staffingRequirement: { count, startMinuteOfDay, endMinuteOfDay },
+    assignments: [{ id: `${id}-assignment`, personId: "alex", startMinuteOfDay, endMinuteOfDay }],
+  });
+  const groupWithFunctions = (functions: ReturnType<typeof staffedFunction>[]) => ({
+    ...group("Praxis", []), functions,
+  });
+  const simultaneous = state([groupWithFunctions([
+    staffedFunction("labor", "Labor", 480, 540), staffedFunction("reception", "Rezeption", 480, 540),
+  ])], []);
+  simultaneous.work = { completeFor: { startAt: at("00:00"), endAt: "2026-12-29T00:00:00+01:00" },
+    intervals: [{ personId: "alex", startAt: at("08:00"), endAt: at("09:00") }] };
+  expect(analyze(simultaneous).findings.filter(({ key }) => key.startsWith("staffing:"))).toEqual(expect.arrayContaining([
+    expect.objectContaining({ key: "staffing:labor", status: "gap", planned: 0, required: 1, causes: expect.arrayContaining(["overlapping_assignment"]) }),
+    expect.objectContaining({ key: "staffing:reception", status: "gap", planned: 0, required: 1, causes: expect.arrayContaining(["overlapping_assignment"]) }),
+  ]));
+
+  const consecutive = state([groupWithFunctions([
+    staffedFunction("labor", "Labor", 480, 540, 2), staffedFunction("reception", "Rezeption", 540, 600, 2),
+  ])], []);
+  consecutive.work = { completeFor: { startAt: at("00:00"), endAt: "2026-12-29T00:00:00+01:00" },
+    intervals: [{ personId: "alex", startAt: at("08:00"), endAt: at("10:00") }] };
+  expect(analyze(consecutive).findings.filter(({ key }) => key.startsWith("staffing:"))).toEqual(expect.arrayContaining([
+    expect.objectContaining({ key: "staffing:labor", status: "gap", planned: 1, required: 2, causes: undefined }),
+    expect.objectContaining({ key: "staffing:reception", status: "gap", planned: 1, required: 2, causes: undefined }),
+  ]));
+});
+
+it("unterscheidet Vertragsrahmenüberschreitungen von fehlenden Arbeitszeitrahmen", () => {
+  const person = { id: "alex", name: "Alex", workTimeFrame: { weeklyMinutes: 60,
+    windows: [{ weekday: 1, startMinuteOfDay: 540, endMinuteOfDay: 720 }] } };
+  const planned: ImpactState = { ...empty, plan: { ...empty.plan, groups: [group("Labor", ["alex"])] }, people: [person],
+    work: { intervals: [{ personId: "alex", startAt: at("08:00"), endAt: at("10:00") }] } };
+  const findings = analyze(planned).findings;
+  expect(findings).toEqual(expect.arrayContaining([
+    expect.objectContaining({ key: "contract-window:alex:2026-12-28", change: "existing", status: "gap", causes: ["work_time_frame_exceeded"] }),
+    expect.objectContaining({ key: "contract-week:alex:2026-12-28", change: "existing", status: "gap", causes: ["weekly_work_limit_exceeded"] }),
+  ]));
+
+  const unknown = analyze({ ...planned, people: [{ id: "alex", name: "Alex", workTimeFrame: null }] });
+  expect(unknown.findings.filter(({ key }) => key.startsWith("contract-"))).toEqual([]);
+  expect(unknown.missing).toContain("Vertragliche Arbeitszeitrahmen fehlen für einzelne Planpersonen; Überschreitungen sind dort nicht beurteilbar.");
+});
+
 it("trennt neue, geschlossene und unveränderte Lücken beim Wechsel vom Labor zur Anmeldung", () => {
   const rules = [rule("Anmeldung"), rule("Labor"), rule("Weitere")];
   const before = state([group("Arzt", ["arzt"]), group("Labor", ["alex"]), group("Anmeldung", [])], rules);

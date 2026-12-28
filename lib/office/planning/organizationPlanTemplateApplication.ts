@@ -102,6 +102,7 @@ function materializeFunction(
   const content = slot.blockIds.map((id) => ({ kind: "block" as const, id }));
   return {
     id: createId(), title: slot.title, sortOrder: slot.sortOrder,
+    ...(slot.staffingRequirement ? { staffingRequirement: slot.staffingRequirement } : {}),
     assignedPersonId: slot.assignedPersonId && personIds.has(slot.assignedPersonId) ? slot.assignedPersonId : null,
     suggestedPersonId: slot.suggestedPersonId && personIds.has(slot.suggestedPersonId) ? slot.suggestedPersonId : null,
     note: "", content, tasks: materializeTaskTimings(slot.taskTimings, content, content, createId),

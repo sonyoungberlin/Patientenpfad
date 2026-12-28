@@ -1,4 +1,4 @@
-import { contentKey, parseContentRefs, parseOrganizationRuleDefinition, parseReplacements, parseTaskTiming, type OrganizationContentRef, type OrganizationReplacement, type OrganizationRuleDefinition, type TaskTiming } from "@/lib/practiceOrganization/validation";
+import { contentKey, parseContentRefs, parseOrganizationRuleDefinition, parseReplacements, parseTaskTiming, type OrganizationContentRef, type OrganizationReplacement, type OrganizationRuleDefinition, type OrganizationStaffingRequirement, type TaskTiming } from "@/lib/practiceOrganization/validation";
 import type { PlanningCoverage } from "./types";
 import type { PlanningProviderId } from "./provider";
 
@@ -61,6 +61,7 @@ export type OrganizationPlanTask = Omit<OrganizationPlanTaskInput, "ref" | "assi
 
 export type OrganizationPlanFunction = {
   id: string;
+  staffingRequirement?: OrganizationStaffingRequirement;
   originTemplate?: { templateId: string; slotId: string };
   title: string;
   sortOrder: number;
@@ -232,9 +233,16 @@ function isFunctionSnapshot(value: unknown, ids: Set<string>): value is Organiza
     !validOrder(value.sortOrder) || !(value.assignedPerson === null || isPersonSnapshot(value.assignedPerson)) ||
     !(value.suggestedPerson === null || isPersonSnapshot(value.suggestedPerson)) || !validText(value.note, 1000, true) ||
     !validContentSnapshots(value.content) || !validFunctionAssignments(value.assignments, true) ||
-    (value.originTemplate !== undefined && !isTemplateOrigin(value.originTemplate))) return false;
+    (value.originTemplate !== undefined && !isTemplateOrigin(value.originTemplate)) ||
+    (value.staffingRequirement !== undefined && !isStaffingRequirement(value.staffingRequirement))) return false;
   ids.add(value.id);
   return validTasks(value.tasks, ids, true) && validReplacements(value.replacements);
+}
+
+function isStaffingRequirement(value: unknown): value is OrganizationStaffingRequirement {
+  if (!isRecord(value) || !Number.isInteger(value.count) || (value.count as number) < 1 || (value.count as number) > 100 ||
+    !validMinute(value.startMinuteOfDay) || !validMinute(value.endMinuteOfDay)) return false;
+  return value.startMinuteOfDay !== value.endMinuteOfDay;
 }
 
 function validReplacements(value: unknown): boolean {

@@ -12,7 +12,7 @@ import { readOrganizationPlanRuleSnapshots } from "@/lib/office/planning/organiz
 import { isOrganizationPlanSnapshot, parseOrganizationPlanDraft, validDateKey, type OrganizationPlanDraft } from "@/lib/office/planning/organizationPlanSnapshot";
 import { readOrganizationLibrary } from "@/lib/practiceOrganization/library";
 import { templateReplacements } from "@/lib/practiceOrganization/replacements";
-import { contentKey, parseContentRefs, parseReplacements, replacementActions, resolveGroupContent, validateTemplateStructure, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
+import { contentKey, parseContentRefs, parseReplacements, parseWorkTimeFrame, replacementActions, resolveGroupContent, validateTemplateStructure, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
 
 export async function GET(request: NextRequest) {
   const auth = await requireOrganizationPlanAccess(request);
@@ -21,7 +21,7 @@ export async function GET(request: NextRequest) {
   try {
     if (request.nextUrl.searchParams.get("catalog") === "1") {
       const [people, areas, groups, templates, blocks] = await Promise.all([
-        prisma.practicePlanningPerson.findMany({ where: { practice_id: practiceId }, orderBy: [{ position: "asc" }, { name: "asc" }], select: { id: true, name: true, initials: true, color: true, task_profile: true } }),
+        prisma.practicePlanningPerson.findMany({ where: { practice_id: practiceId }, orderBy: [{ position: "asc" }, { name: "asc" }], select: { id: true, name: true, initials: true, color: true, task_profile: true, work_time_frame: true } }),
         prisma.practicePlanningArea.findMany({ where: { practice_id: practiceId, archived_at: null }, orderBy: [{ sort_order: "asc" }, { name: "asc" }], select: { id: true, name: true, sort_order: true } }),
         prisma.practiceOrganizationGroup.findMany({ where: { practice_id: practiceId }, orderBy: [{ sort_order: "asc" }, { name: "asc" }], include: { area_memberships: true, person_memberships: true } }),
         prisma.practiceOrganizationTemplate.findMany({ where: { practice_id: practiceId, archived_at: null }, orderBy: [{ sort_order: "asc" }, { title: "asc" }] }),
@@ -73,11 +73,13 @@ export async function GET(request: NextRequest) {
         }
         return [{ id: template.id, title: template.title, description: template.description, structure, selectable: !missingGroup, notices: [...notices] }];
       });
+      const isOwner = getCurrentPracticeRole(auth.account) === PracticeRole.OWNER;
       return NextResponse.json({
         ok: true,
         timeZone: PLANNING_TIME_ZONE,
-        canDelete: getCurrentPracticeRole(auth.account) === PracticeRole.OWNER,
-        people: people.map(({ id, name, initials, color }) => ({ id, name, initials, color })),
+        canDelete: isOwner,
+        people: people.map(({ id, name, initials, color, work_time_frame }) => ({ id, name, initials, color,
+          ...(isOwner ? { workTimeFrame: parseWorkTimeFrame(work_time_frame) ?? null } : {}) })),
         taskProfiles,
         organizationRules,
         areas,
