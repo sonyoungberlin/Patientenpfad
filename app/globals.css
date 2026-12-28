@@ -1,3 +1,198 @@
+.organization-user-share {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 0;
+  border-top: 1px solid var(--border, #d7ddda);
+}
+
+.organization-user-share > div {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.organization-team-print-page {
+  width: min(100% - 2rem, 76rem);
+  margin: 1.5rem auto 4rem;
+  color: #202a27;
+}
+
+.organization-team-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.65rem;
+  margin-bottom: 1.5rem;
+}
+
+.organization-team-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 2rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 2px solid #536b60;
+}
+
+.organization-team-heading h1 {
+  margin: 0.2rem 0 0;
+  font-size: 1.8rem;
+}
+
+.organization-team-eyebrow {
+  margin: 0;
+  color: #536b60;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.organization-team-period {
+  display: grid;
+  grid-template-columns: repeat(3, max-content);
+  gap: 1rem 1.4rem;
+  margin: 0;
+}
+
+.organization-team-period dt {
+  color: #58625e;
+  font-size: 0.8rem;
+}
+
+.organization-team-period dd {
+  margin: 0.2rem 0 0;
+  font-weight: 650;
+}
+
+.organization-team-readonly,
+.organization-team-copy-status {
+  color: #58625e;
+}
+
+.organization-team-section {
+  padding: 1.2rem 0;
+  border-bottom: 1px solid #cbd2ce;
+}
+
+.organization-team-section h2 {
+  margin: 0 0 0.8rem;
+  font-size: 1.2rem;
+}
+
+.organization-team-member,
+.organization-team-unassigned {
+  padding: 0.8rem 0;
+  border-top: 1px solid #e0e5e2;
+}
+
+.organization-team-member h3,
+.organization-team-unassigned h3 {
+  margin: 0 0 0.4rem;
+  font-size: 1rem;
+}
+
+.organization-team-tasks,
+.organization-team-alternatives {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.organization-team-tasks li > span,
+.organization-team-tasks li > small {
+  display: block;
+  margin-top: 0.2rem;
+  color: #58625e;
+}
+
+.organization-team-task-title,
+.organization-team-alternatives li > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.organization-team-change,
+.organization-team-alternatives li > div span {
+  color: #435c50;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.organization-team-alternatives li p {
+  margin: 0.25rem 0;
+}
+
+.organization-team-footer {
+  padding-top: 1rem;
+  color: #58625e;
+  font-size: 0.82rem;
+}
+
+@media (max-width: 700px) {
+  .organization-user-share,
+  .organization-team-heading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .organization-team-actions {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .organization-team-period {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@page {
+  margin: 12mm;
+}
+
+@media print {
+  body {
+    background: #fff !important;
+    color: #111 !important;
+    font-size: 10pt;
+  }
+
+  .app-nav,
+  .organization-team-actions,
+  .organization-team-copy-status {
+    display: none !important;
+  }
+
+  .organization-team-print-page {
+    width: 100%;
+    margin: 0;
+    color: #111;
+  }
+
+  .organization-team-heading,
+  .organization-team-section,
+  .organization-team-member,
+  .organization-team-unassigned,
+  .organization-team-tasks li,
+  .organization-team-alternatives li {
+    break-inside: avoid;
+  }
+
+  .organization-team-heading h1 {
+    font-size: 18pt;
+  }
+
+  .organization-team-section h2 {
+    font-size: 12pt;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+}
 /* ============================================================
    GLOBAL THEME – CSS Custom Properties & Base Styles
    ============================================================

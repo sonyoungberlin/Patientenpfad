@@ -1,0 +1,85 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import type { OrganizationPlanTeamTask, OrganizationPlanTeamView } from "@/lib/office/planning/organizationPlanTeamView";
+
+export default function OrganizationPlanTeamShare({ view }: { view: OrganizationPlanTeamView }) {
+  const [copyStatus, setCopyStatus] = useState("");
+  const sharePath = `/office/organization-plans/${encodeURIComponent(view.id)}/team`;
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(new URL(sharePath, window.location.origin).toString());
+      setCopyStatus("Praxisinterner Link kopiert.");
+    } catch {
+      setCopyStatus("Kopieren nicht möglich. Den Link aus der Adresszeile verwenden.");
+    }
+  }
+
+  return <main className="organization-team-print-page">
+    <div className="organization-team-actions" aria-label="Teamplan-Aktionen">
+      <Link href="/office/planning">Zur Dienstplanung</Link>
+      <button type="button" onClick={copyLink}>Link kopieren</button>
+      <button type="button" onClick={() => window.print()}>Drucken / PDF</button>
+    </div>
+    <header className="organization-team-heading">
+      <div>
+        <p className="organization-team-eyebrow">Praxisinterner Teamplan · Version {view.version}</p>
+        <h1>{view.title}</h1>
+      </div>
+      <dl className="organization-team-period">
+        <div><dt>Gültig von</dt><dd>{formatDate(view.startDate)}</dd></div>
+        <div><dt>Gültig bis</dt><dd>{formatDate(view.endDate)}</dd></div>
+        <div><dt>Gespeichert</dt><dd>{formatDate(view.savedDate)}</dd></div>
+      </dl>
+    </header>
+    <p className="organization-team-readonly">Nur lesender Praxiszugriff. Angezeigt wird der zuletzt gespeicherte operative Stand, nicht ein persönlicher Entwurf.</p>
+    {copyStatus && <p className="organization-team-copy-status" role="status">{copyStatus}</p>}
+
+    <section className="organization-team-section" aria-labelledby="organization-team-members-heading">
+      <h2 id="organization-team-members-heading">Zuständigkeiten und Aufgaben</h2>
+      {view.members.length ? view.members.map((member) => <section className="organization-team-member" key={member.id}>
+        <h3>{member.name}</h3>
+        <TaskList tasks={member.tasks} />
+      </section>) : <p>Für diesen Zeitraum sind keine Teamzuständigkeiten eingetragen.</p>}
+      {view.unassigned.length > 0 && <section className="organization-team-unassigned">
+        <h3>Noch ohne Zuständigkeit</h3>
+        <TaskList tasks={view.unassigned} />
+      </section>}
+    </section>
+
+    <section className="organization-team-section" aria-labelledby="organization-team-alternatives-heading">
+      <h2 id="organization-team-alternatives-heading">Alternativlösungen und Bereichsschließungen</h2>
+      {view.alternatives.length ? <ul className="organization-team-alternatives">{view.alternatives.map((alternative) => <li key={alternative.id}>
+        <div><strong>{alternative.title}</strong><span>{alternative.status}</span></div>
+        <p>Für: {alternative.target}{alternative.groupName ? ` · Alternative Gruppe: ${alternative.groupName}` : ""}{alternative.areaName ? ` · Alternativer Bereich: ${alternative.areaName}` : ""}</p>
+        {alternative.closure && <p>Bereichsschließung: {alternative.closure}</p>}
+      </li>)}</ul> : <p>Keine übernommene Alternativlösung oder Bereichsschließung gespeichert.</p>}
+    </section>
+
+    <section className="organization-team-section" aria-labelledby="organization-team-questions-heading">
+      <h2 id="organization-team-questions-heading">Offene organisatorische Fragen</h2>
+      {view.openQuestions.length ? <ul>{view.openQuestions.map((question) => <li key={question}>{question}</li>)}</ul>
+        : <p>Aus dem gespeicherten Stand sind keine offenen organisatorischen Fragen abgeleitet.</p>}
+    </section>
+    <footer className="organization-team-footer">Version {view.version} · Gespeichert am {formatDate(view.savedDate)} · Nur für angemeldete Mitglieder dieser Praxis</footer>
+  </main>;
+}
+
+function TaskList({ tasks }: { tasks: OrganizationPlanTeamTask[] }) {
+  return <ul className="organization-team-tasks">{tasks.map((task) => <li key={task.id}>
+    <div className="organization-team-task-title">
+      <strong>{task.title}</strong>
+      {task.change !== "unchanged" && <span className={`organization-team-change organization-team-change-${task.change}`}>
+        {task.change === "additional" ? "Zusätzlich übernommen" : task.change === "changed" ? "Zuständigkeit geändert" : "Vergleich nicht möglich"}
+      </span>}
+    </div>
+    <span>{formatDate(task.date)} · {task.time} · {task.packageName}{task.areas.length ? ` · ${task.areas.join(", ")}` : ""}</span>
+    {task.sourceAssignees.length > 0 && task.change === "changed" && <small>Vorher: {task.sourceAssignees.join(", ")}</small>}
+  </li>)}</ul>;
+}
+
+function formatDate(value: string): string {
+  return new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(`${value}T12:00:00Z`));
+}

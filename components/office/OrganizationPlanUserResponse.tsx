@@ -30,6 +30,7 @@ type View = "day" | "person" | "area";
 export default function OrganizationPlanUserResponse({
   startDate, endDate, plans, selectedId, tasks, people, schedule, scheduleLoading, absence,
   dirty, saving, error, savedMessage, onRangeChange, onPlanSelect, onAssign, onAdoptReplacement, onAbsence, onClearAbsence, onRefresh, onSave,
+  shareHref, savedVersion,
 }: {
   startDate: string; endDate: string; plans: Plan[]; selectedId: string | null; tasks: OperationalTask[]; people: Person[];
   schedule: PlanningDataResult | null; scheduleLoading: boolean; absence: Absence;
@@ -37,10 +38,12 @@ export default function OrganizationPlanUserResponse({
   onRangeChange: (start: string, end: string) => void; onPlanSelect: (id: string) => void;
   onAssign: (task: OperationalTask, personId: string | null) => void;
   onAdoptReplacement: (task: OperationalTask, replacementId: string) => void;
+  shareHref: string | null; savedVersion: number | null;
   onAbsence: (personId: string, start: string, end: string) => void; onClearAbsence: () => void;
   onRefresh: () => void; onSave: () => void;
 }) {
   const [view, setView] = useState<View>("day");
+  const [copyStatus, setCopyStatus] = useState("");
   const [absencePersonId, setAbsencePersonId] = useState(people[0]?.id ?? "");
   const [absenceStart, setAbsenceStart] = useState(startDate);
   const [absenceEnd, setAbsenceEnd] = useState(endDate);
@@ -134,6 +137,18 @@ export default function OrganizationPlanUserResponse({
 
       {error && <p className="organization-plan-warning" role="alert">{error}</p>}
       {savedMessage && <p role="status">{savedMessage}</p>}
+      {shareHref && savedVersion !== null && <section className="organization-user-share" aria-label="Praxisintern teilen">
+        <div><strong>Gespeicherter Teamstand · Version {savedVersion}</strong><a href={shareHref}>Teamansicht öffnen</a></div>
+        <button type="button" onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(new URL(shareHref, window.location.origin).toString());
+            setCopyStatus("Praxisinterner Link kopiert.");
+          } catch {
+            setCopyStatus("Kopieren nicht möglich. Teamansicht öffnen und den Link aus der Adresszeile verwenden.");
+          }
+        }}>Praxisinternen Link kopieren</button>
+        {copyStatus && <small role="status">{copyStatus}</small>}
+      </section>}
       <footer className="organization-user-savebar"><span>{dirty ? "Operative Änderungen noch nicht gespeichert" : "Ausgangsorganisation unverändert"}</span>
         <button type="button" onClick={onSave} disabled={!dirty || saving}>{saving ? "Wird gespeichert …" : "Operativen Plan separat speichern"}</button>
       </footer>

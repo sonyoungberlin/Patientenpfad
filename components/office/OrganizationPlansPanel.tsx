@@ -928,6 +928,8 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
       onClearAbsence={() => setUserAbsence(null)}
       onRefresh={() => setScheduleRefresh((count) => count + 1)}
       onSave={() => void saveOperationalPlan()}
+      shareHref={selectedId && draft.baseSnapshot?.operationalPlan ? `/office/organization-plans/${encodeURIComponent(selectedId)}/team` : null}
+      savedVersion={draft.baseSnapshot?.operationalPlan ? version : null}
     />
     {selectedId && <OrganizationPlanImpact title="Betroffene Aufgaben und organisatorische Probleme" input={impactInput}
       onNavigate={navigateToFinding} defaultOpen />}

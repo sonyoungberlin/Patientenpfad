@@ -220,12 +220,15 @@ it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum s
     expect(body.snapshot.groups[0].functions[0].tasks[1]).toMatchObject({ replacementId: "rule-1", assignedPersonId: null });
     expect(fetchMock.mock.calls.some(([, options]) => options?.method === "PATCH")).toBe(false);
     expect(container.textContent).toContain("Die vorgesehene Organisation blieb unverändert.");
+    expect(container.textContent).toContain("Gespeicherter Teamstand · Version 1");
+    expect(container.querySelector<HTMLAnchorElement>('a[href="/office/organization-plans/operational-plan/team"]')).not.toBeNull();
     const operationalSelector = container.querySelector<HTMLSelectElement>(".organization-user-plan-select select")!;
     await choose(operationalSelector, "operational-plan");
     expect(container.textContent).toContain("Telefonische Rückmeldung");
     await choose(container.querySelector<HTMLSelectElement>('select[aria-label="Zuständigkeit für Telefonische Rückmeldung"]')!, first.id);
     await clickButton(container, "Operativen Plan separat speichern");
     expect(fetchMock.mock.calls.some(([path, options]) => path === "/api/office/organization-plans/operational-plan" && options?.method === "PATCH")).toBe(true);
+    expect(container.textContent).toContain("Gespeicherter Teamstand · Version 2");
     expect(fetchMock.mock.calls.some(([path, options]) => path === "/api/office/organization-plans" && options?.method === "POST")).toBe(true);
   } finally {
     await act(async () => root.unmount());

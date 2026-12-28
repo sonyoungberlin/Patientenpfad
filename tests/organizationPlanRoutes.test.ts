@@ -26,11 +26,13 @@ jest.mock("@/lib/prisma", () => ({ prisma: {
 jest.mock("@/lib/office/planning/organizationPlanBaseline", () => ({ captureOrganizationPlanWorkloadBaseline: mockCaptureBaseline }));
 jest.mock("@/lib/practiceOrganization/library", () => ({ readOrganizationLibrary: mockReadLibrary }));
 jest.mock("@/lib/office/planning/organizationPlanAccess", () => ({
+  ...jest.requireActual("@/lib/office/planning/organizationPlanAccess"),
   requireOrganizationPlanAccess: jest.fn(async () => ({ account: mockAccount, error: null })),
 }));
 jest.mock("@/lib/authz", () => ({ getCurrentPracticeRole: jest.fn(() => mockState.role) }));
 
 import { NextRequest } from "next/server";
+import { canAccessOrganizationPlans } from "@/lib/office/planning/organizationPlanAccess";
 import { GET as listPlans, POST as createPlan } from "@/app/api/office/organization-plans/route";
 import { DELETE as deletePlan, GET as getPlan, PATCH as updatePlan } from "@/app/api/office/organization-plans/[id]/route";
 
@@ -57,6 +59,21 @@ describe("Organisationsplan-Routen", () => {
     mockBlocksFindMany.mockReset().mockResolvedValue([]);
     mockRulesFindMany.mockReset().mockResolvedValue([]);
     mockReadLibrary.mockReset().mockResolvedValue([]);
+  });
+
+  it("erlaubt die interne Teamansicht nur für OWNER und USER einer aktiven Praxis mit Organisationsplanung", () => {
+    const account = (practice = {}) => ({ current_practice: {
+      id: "practice-1", is_approved: true, disabled_at: null, organization_planning_enabled: true, ...practice,
+    }, memberships: [] }) as unknown as Parameters<typeof canAccessOrganizationPlans>[0];
+    mockState.role = "OWNER";
+    expect(canAccessOrganizationPlans(account())).toBe(true);
+    mockState.role = "USER";
+    expect(canAccessOrganizationPlans(account())).toBe(true);
+    mockState.role = "ADMIN";
+    expect(canAccessOrganizationPlans(account())).toBe(false);
+    mockState.role = "USER";
+    expect(canAccessOrganizationPlans(account({ organization_planning_enabled: false }))).toBe(false);
+    expect(canAccessOrganizationPlans(account({ disabled_at: new Date() }))).toBe(false);
   });
 
   it("begrenzt Planlisten immer auf die Praxis aus der Session", async () => {

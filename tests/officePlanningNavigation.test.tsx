@@ -9,7 +9,7 @@ it("behält einen ungespeicherten Organisationsentwurf beim internen Tabwechsel"
   const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   environment.IS_REACT_ACT_ENVIRONMENT = true;
   const originalFetch = globalThis.fetch;
-  const catalog = { ok: true, people: [], areas: [], groups: [], templates: [], library: [], taskProfiles: [], organizationRules: [], canDelete: false, timeZone: "Europe/Berlin" };
+  const catalog = { ok: true, people: [], areas: [], groups: [], templates: [], library: [], taskProfiles: [], organizationRules: [], canDelete: true, timeZone: "Europe/Berlin" };
   globalThis.fetch = jest.fn(async (path: string) => ({ ok: true, json: async () => path.includes("catalog=1") ? catalog : { ok: true, plans: [] } })) as unknown as typeof fetch;
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
