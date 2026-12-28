@@ -8,6 +8,7 @@ import { removePersonFromPeriod, variantLocalChoices, variantWorkFromSchedule } 
 import type { OrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
 import type { PlanningDataResult } from "@/lib/office/planning/types";
 import OrganizationPlanImpact from "@/components/office/OrganizationPlanImpact";
+import * as impactAnalysis from "@/lib/office/planning/impactAnalysis";
 
 const detailsByTitle = (container: ParentNode, title: string) => [...container.querySelectorAll("details")]
   .find((element) => element.firstChild?.textContent === title)!;
@@ -255,9 +256,9 @@ it("bündelt gleichartige Befunde mehrerer Tage mit eigener Navigation je Termin
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
   try {
-    await act(async () => root.render(<OrganizationPlanImpact onNavigate={navigate} input={() => ({ startDate, endDate, timeZone: "Europe/Berlin",
+    await act(async () => root.render(<OrganizationPlanImpact onNavigate={navigate} input={{ startDate, endDate, timeZone: "Europe/Berlin",
       after: { plan: { snapshotVersion: 2, groups, ungroupedFunctions: [] }, people: [], rules: [], taskProfiles: [] },
-    })} />));
+    }} />));
     await openDetails(detailsByTitle(container, "Organisatorische Auswirkungsanalyse"));
     const section = detailsByTitle(container, "Bestehende organisatorische Lücken (1)");
     expect(section.textContent).toContain("Rezeption · 2 Einträge");
@@ -265,6 +266,61 @@ it("bündelt gleichartige Befunde mehrerer Tage mit eigener Navigation je Termin
     expect(buttons).toHaveLength(2);
     await act(async () => buttons[1].click());
     expect(navigate).toHaveBeenCalledWith(endDate, endDate);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    delete environment.IS_REACT_ACT_ENVIRONMENT;
+  }
+});
+
+it("berechnet ein unverändertes Analysemodell beim Rendern und erneuten Öffnen nur einmal", async () => {
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const analyze = jest.spyOn(impactAnalysis, "analyzeOrganizationImpact");
+  const input = { startDate: "2026-12-28", endDate: "2026-12-28", timeZone: "Europe/Berlin",
+    after: { plan: { snapshotVersion: 2 as const, groups: [], ungroupedFunctions: [] }, people: [], rules: [], taskProfiles: [] } };
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<OrganizationPlanImpact input={input} />));
+    const analysis = detailsByTitle(container, "Organisatorische Auswirkungsanalyse");
+    await openDetails(analysis);
+    expect(analyze).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(<OrganizationPlanImpact input={input} />));
+    expect(analyze).toHaveBeenCalledTimes(1);
+    await act(async () => { analysis.open = false; analysis.dispatchEvent(new Event("toggle")); });
+    await openDetails(analysis);
+    expect(analyze).toHaveBeenCalledTimes(1);
+    const changed = { ...input, after: { ...input.after, people: [{ id: "mfa", name: "MFA" }] } };
+    await act(async () => root.render(<OrganizationPlanImpact input={changed} />));
+    expect(analyze).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    analyze.mockRestore();
+    delete environment.IS_REACT_ACT_ENVIRONMENT;
+  }
+});
+
+it("zeigt eine bestätigte aktuelle Lücke trotz unklarem Altstand zuerst an", async () => {
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const day = "2026-12-28";
+  const group = { id: "desk", date: day, sourceGroupId: null, name: "Rezeption", sortOrder: 0,
+    startMinuteOfDay: 480, endMinuteOfDay: 540, areaIds: [], personIds: [], content: [], functions: [], note: "" };
+  const after = { plan: { snapshotVersion: 2 as const, groups: [group], ungroupedFunctions: [] },
+    people: [{ id: "mfa", name: "MFA" }], rules: [], taskProfiles: [] };
+  const before = { ...after, plan: { ...after.plan, groups: [{ ...group, personIds: ["mfa"] }] } };
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<OrganizationPlanImpact input={{ startDate: day, endDate: day, timeZone: "Europe/Berlin", before, after }} />));
+    const analysis = detailsByTitle(container, "Organisatorische Auswirkungsanalyse");
+    await openDetails(analysis);
+    const gaps = detailsByTitle(analysis, "Bestätigte Lücken mit unklarem Verlauf (1)");
+    expect(analysis.querySelector("details")).toBe(gaps);
+    expect(gaps.open).toBe(true);
+    expect(gaps.textContent).toContain("Keine konkrete Zuständigkeit zugeordnet.");
   } finally {
     await act(async () => root.unmount());
     container.remove();
@@ -314,6 +370,75 @@ it("bewahrt bei Ladefehlern den offenen Plan und ignoriert verspätete Einzelabr
     await act(async () => root.unmount());
     container.remove();
     globalThis.fetch = originalFetch;
+    delete environment.IS_REACT_ACT_ENVIRONMENT;
+  }
+});
+
+it("öffnet einen umfangreichen gespeicherten Plan wiederholt und bündelt 66 Unsicherheiten nach Ursache", async () => {
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const originalFetch = globalThis.fetch;
+  const analyze = jest.spyOn(impactAnalysis, "analyzeOrganizationImpact");
+  const day = getTodayDateInTimeZone();
+  const person = { id: "mfa", name: "MFA", initials: "M", color: "#225588" };
+  const makeFunction = (index: number) => {
+    const content = { kind: "block" as const, id: `task-${index}`, title: `Aufgabe ${index + 1}`, description: null, version: 1, notices: [] };
+    return { id: `function-${index}`, title: `Funktion ${index + 1}`, sortOrder: index, assignedPerson: person, suggestedPerson: null,
+      note: "", content: [content], tasks: [{ id: `task-entry-${index}`, content, context: "", startMinuteOfDay: null, endMinuteOfDay: null,
+        timing: { mode: "period" as const, start: 480, end: 600, minimum: 1 }, assignedPerson: person, fromPackage: true as const }] };
+  };
+  const snapshot: OrganizationPlanSnapshot = {
+    snapshotVersion: 2, workloadBaseline: null, taskProfiles: [], organizationRules: [], ungroupedFunctions: [],
+    groups: Array.from({ length: 11 }, (_, groupIndex) => ({ id: `group-${groupIndex}`, sourceGroupId: null, date: day,
+      name: `Team ${groupIndex + 1}`, sortOrder: groupIndex, startMinuteOfDay: 480, endMinuteOfDay: 600,
+      areaIds: [], areaNames: [], people: [person], note: "", content: [],
+      functions: Array.from({ length: 6 }, (_, functionIndex) => makeFunction(groupIndex * 6 + functionIndex)) })),
+  };
+  const metadata = { id: "large", title: "Großer Pilotplan", start_date: day, end_date: day, source_template_title: null };
+  const plan = { ...metadata, time_zone: "Europe/Berlin", note: null, source_template_id: null, snapshot, version: 1, updated_at: "" };
+  globalThis.fetch = jest.fn(async (path: string) => ({ ok: true, json: async () => path.includes("catalog=1")
+    ? { ok: true, people: [], areas: [], groups: [], templates: [], library: [], canDelete: false, timeZone: "Europe/Berlin" }
+    : path.endsWith("/large") ? { ok: true, plan }
+    : path.startsWith("/api/office/organization-plans") ? { ok: true, plans: [metadata] }
+    : { ok: true, data: { status: "demo", provider: null, people: [], shifts: [] } } })) as unknown as typeof fetch;
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<OrganizationPlansPanel initialStartDate={day} initialEndDate={day} />));
+    const selector = container.querySelector<HTMLSelectElement>("#organization-plan-select")!;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await choose(selector, plan.id);
+      expect(inputByLabel(container, "Titel")?.value).toBe(plan.title);
+      const analysis = detailsByTitle(container, "Organisatorische Auswirkungsanalyse");
+      await openDetails(analysis);
+      expect(analyze).toHaveBeenCalledTimes(attempt + 1);
+      const uncertainty = [...analysis.querySelectorAll("details")].find((item) =>
+        item.querySelector("summary")?.textContent?.startsWith("Nicht ausreichend beurteilbar"));
+      expect(uncertainty?.querySelector("summary")?.textContent).toContain("66 Punkte · 1 Ursache");
+      const sharedCause = [...(uncertainty?.querySelectorAll("details") ?? [])].find((item) =>
+        item.querySelector("summary")?.textContent?.startsWith("Aufgabenprofile fehlen"));
+      expect(sharedCause?.textContent).toContain("66 Einträge");
+      const individual = [...(sharedCause?.querySelectorAll("details") ?? [])].find((item) =>
+        item.querySelector("summary")?.textContent?.startsWith("Aufgabe 1"));
+      expect(individual?.open).toBe(false);
+      await openDetails(individual!);
+      expect(individual?.textContent).toContain("Profilinformation zur Fähigkeit fehlt");
+      if (attempt === 0) {
+        const groupToggle = container.querySelector<HTMLFieldSetElement>(".organization-plan-group legend button")!;
+        await act(async () => groupToggle.click());
+        expect(analyze).toHaveBeenCalledTimes(1);
+        const closeGroup = container.querySelector<HTMLFieldSetElement>(".organization-plan-group legend button")!;
+        await act(async () => closeGroup.click());
+        expect(analyze).toHaveBeenCalledTimes(1);
+      }
+      if (attempt < 2) await clickButton(container, "Direkten Abgleich öffnen");
+    }
+    expect((globalThis.fetch as jest.Mock).mock.calls.filter(([path]) => path.endsWith("/large"))).toHaveLength(3);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    globalThis.fetch = originalFetch;
+    analyze.mockRestore();
     delete environment.IS_REACT_ACT_ENVIRONMENT;
   }
 });
@@ -448,8 +573,10 @@ it("trennt Dienstplanabweichungen von einer ungespeicherten Teamänderung ohne S
     await act(async () => labor.click());
     const redeployment = detailsByTitle(container, "Organisatorische Auswirkungen der Planungsvariante");
     await openDetails(redeployment);
-    expect(redeployment.textContent).toContain("Nicht ausreichend beurteilbar");
-    expect(redeployment.textContent).toContain("0 zeitlich belegt, bis zu 1 möglich");
+    expect(redeployment.textContent).toContain("Neu entstandene Lücken (1)");
+    expect(redeployment.textContent).toContain("mindestens 1 erforderlich; 0 zeitlich belegt");
+    expect([...redeployment.querySelectorAll("details")].find((entry) =>
+      entry.querySelector("summary")?.textContent?.startsWith("Neu entstandene Lücken"))?.open).toBe(true);
     expect(redeployment.textContent).not.toContain("Geschlossene Lücken");
     const registration = await memberInput("Anmeldung");
     await act(async () => registration.click());

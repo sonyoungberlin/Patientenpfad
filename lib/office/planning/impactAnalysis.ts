@@ -175,6 +175,8 @@ export function impactWorkFromBaseline(baseline: OrganizationPlanWorkloadBaselin
 type Availability = "planned" | "not_planned" | "unknown";
 type Candidate = { id: string; name: string; suitability: ReturnType<typeof planTaskSuitability>; availability: Availability; otherAssignments: string[] };
 type Status = "gap" | "unknown" | "ok";
+export type ImpactCause = "missing_task_profile" | "pending_task_profile" | "work_coverage_unknown" | "overlapping_assignment" |
+  "ambiguous_area" | "unresolved_rule_reference" | "unclear_rule_time" | "trigger_coverage_unknown" | "other_uncertainty";
 type Entry = {
   key: string; title: string; context?: string; date?: string; window: Interval | null; people: string[];
   refs: string[]; groupId?: string; ref?: OrganizationContentRef; packageId: string; task?: boolean;
@@ -188,7 +190,7 @@ type Entry = {
 type Assessment = {
   status: Status; title: string; context?: string; reason: string; required?: number; planned?: number; possible?: number;
   triggerRequired?: number; triggerPlanned?: number; triggerPossible?: number; people?: string[]; candidates?: Candidate[];
-  replacements?: readonly ImpactReplacement[]; prerequisites?: string[];
+  replacements?: readonly ImpactReplacement[]; prerequisites?: string[]; causes?: ImpactCause[];
   untimed?: boolean; groupId?: string; packageId?: string; point?: boolean;
 };
 export type ImpactFinding = Assessment & { key: string; interval?: Interval; change: "existing" | "new" | "continuing" | "closed" | "uncertain" | "changed" | "movable"; previousPlanned?: number; previousPeople?: string[] };
@@ -343,43 +345,58 @@ function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interv
   const { entries, availability, display, byRef, byPerson, minimumWindows, prerequisites } = prepared;
   const active = fixedDuring(entries, interval);
   const groupsByPerson = new Map<string, Set<string>>();
+  const confirmedGroupsByPerson = new Map<string, Set<string>>();
   for (const entry of active) {
     for (const id of peopleDuring(entry, interval)) {
+      if (!entry.groupId) continue;
       if (!groupsByPerson.has(id)) groupsByPerson.set(id, new Set());
-      if (entry.groupId) groupsByPerson.get(id)!.add(entry.groupId);
+      groupsByPerson.get(id)!.add(entry.groupId);
+      if (availability(id, interval) === "planned" &&
+        (!entry.ref || planTaskSuitability(state.taskProfiles, id, entry.ref) === "included")) {
+        if (!confirmedGroupsByPerson.has(id)) confirmedGroupsByPerson.set(id, new Set());
+        confirmedGroupsByPerson.get(id)!.add(entry.groupId);
+      }
     }
   }
   const conflict = (id: string) => (groupsByPerson.get(id)?.size ?? 0) > 1;
+  const confirmedConflict = (id: string) => (confirmedGroupsByPerson.get(id)?.size ?? 0) > 1;
   const candidates = (entry: Entry): Candidate[] => !entry.ref ? [] : state.people.filter(({ id }) => !entry.people.includes(id)).map(({ id, name }) => ({
     id, name, suitability: planTaskSuitability(state.taskProfiles, id, entry.ref!), availability: availability(id, entry.window ? interval : undefined),
     otherAssignments: [...new Set((byPerson.get(id) ?? []).filter((other) => other.key !== entry.key &&
       (other.window ? covers(other.window, interval) : other.date === undefined || other.date === date) &&
       (other.task || other.packageId !== entry.packageId)).map((other) => other.context ? `${other.title} (${other.context})` : other.title))],
   }));
-  const count = (ref: OrganizationRuleRef) => {
+  const count = (ref: OrganizationRuleRef, excludeConflicted: boolean) => {
     const relevant = (byRef.get(refKey(ref)) ?? []).filter((entry) => !entry.flexible && (!entry.task || (ref.kind !== "group" && ref.kind !== "area") || entry.window !== null));
     const possible = new Set<string>();
     const definite = new Set<string>();
+    const causes = new Set<ImpactCause>();
     for (const entry of relevant) {
       const timed = entry.window ? covers(entry.window, interval) : false;
       if (!timed && (entry.window || (entry.date !== undefined && entry.date !== date))) continue;
+      if (!timed) causes.add("work_coverage_unknown");
       for (const id of peopleDuring(entry, interval)) {
         const suitability = entry.ref ? planTaskSuitability(state.taskProfiles, id, entry.ref) : "included";
         if (suitability === "excluded") continue;
         const available = availability(id, interval);
-        if (available === "not_planned") continue;
+        if (suitability === "pending") causes.add("pending_task_profile");
+        if (suitability === "unknown") causes.add("missing_task_profile");
+        if (available === "unknown") causes.add("work_coverage_unknown");
+        if (conflict(id)) causes.add("overlapping_assignment");
+        if (available === "not_planned" || (excludeConflicted && confirmedConflict(id))) continue;
         possible.add(id);
         const ambiguousArea = ref.kind === "area" && entry.refs.filter((key) => key.startsWith("area:")).length > 1;
+        if (ambiguousArea) causes.add("ambiguous_area");
         if (suitability === "included" && timed && available === "planned" && !conflict(id) && !ambiguousArea) definite.add(id);
       }
     }
-    return { planned: definite.size, possible: possible.size, people: display([...possible]), entries: relevant };
+    return { planned: definite.size, possible: possible.size, people: display([...possible]), entries: relevant, causes: [...causes].sort() };
   };
   for (const rule of state.rules ?? []) {
     const definition = rule.definition;
     if (definition.type !== "minimum_count") continue;
-    const trigger = count(definition.trigger);
-    const target = count(definition.target);
+    const trigger = count(definition.trigger, false);
+    const target = count(definition.target, true);
     const key = `rule:${rule.id}`;
     const title = `${rule.referenceLabels.trigger ?? "Unbekannter Auslöser"}: ${rule.referenceLabels.target ?? "Unbekanntes Ziel"}`;
     const timing = minimumWindows.get(rule.id);
@@ -394,14 +411,16 @@ function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interv
       groupId: target.entries.find((entry) => entry.groupId)?.groupId, packageId: target.entries.find((entry) => entry.groupId)?.packageId,
       replacements: [...new Set(target.entries.flatMap((entry) => entry.replacements))], prerequisites: prerequisites([refKey(definition.trigger), refKey(definition.target)]) };
     if (unresolvedTime) {
-      result.set(key, { title, status: "unknown", untimed: true, reason: "Zeitliche Geltung der Regel nicht eindeutig.", triggerRequired: definition.triggerCount, required: definition.requiredCount });
+      result.set(key, { title, status: "unknown", untimed: true, reason: "Zeitliche Geltung der Regel nicht eindeutig.", triggerRequired: definition.triggerCount, required: definition.requiredCount, causes: ["unclear_rule_time"] });
     } else if (unresolved || trigger.planned < definition.triggerCount) {
       result.set(key, { ...details, status: "unknown", reason: unresolved ? "Regelbezug nicht auflösbar."
-        : "Auslöseschwelle wegen fehlender Arbeitszeiten, Zeitfenster oder mehrdeutiger Zuordnungen nicht sicher prüfbar." });
+        : "Auslöseschwelle wegen fehlender Arbeitszeiten, Zeitfenster oder mehrdeutiger Zuordnungen nicht sicher prüfbar.",
+      causes: unresolved ? ["unresolved_rule_reference"] : trigger.causes.length ? trigger.causes : ["trigger_coverage_unknown"] });
     } else if (target.possible < definition.requiredCount) {
       result.set(key, { ...details, status: "gap", reason: "Die geplante Besetzung unterschreitet die Mindestbesetzung." });
     } else if (target.planned < definition.requiredCount) {
-      result.set(key, { ...details, status: "unknown", reason: "Zielbesetzung wegen fehlender Arbeitszeiten, Zeitfenster oder mehrdeutiger Zuordnungen nicht sicher prüfbar." });
+      result.set(key, { ...details, status: "unknown", reason: "Zielbesetzung wegen fehlender Arbeitszeiten, Zeitfenster oder mehrdeutiger Zuordnungen nicht sicher prüfbar.",
+        causes: target.causes.length ? target.causes : ["other_uncertainty"] });
     } else result.set(key, { ...details, status: "ok", reason: "Mindestbesetzung erreicht." });
   }
   for (const entry of active) {
@@ -410,12 +429,20 @@ function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interv
       suitability: entry.ref ? planTaskSuitability(state.taskProfiles, id, entry.ref) : "included" as const }));
     const capable = risks.filter(({ suitability }) => suitability !== "excluded");
     const planned = capable.filter(({ suitability, overlap, time }) => suitability === "included" && !overlap && time === "planned").length;
-    const possible = capable.filter(({ time }) => time !== "not_planned").length;
+    const possible = capable.filter(({ id, time }) => time !== "not_planned" && (!entry.minimum || !confirmedConflict(id))).length;
     const required = entry.minimum ?? 1;
     const confirmed = planned >= required;
     const uncertain = !confirmed && (possible >= required || !entry.minimum && entry.task &&
       capable.some(({ suitability, overlap }) => suitability === "pending" || suitability === "unknown" || overlap));
     const allExcluded = entry.task && risks.length > 0 && capable.length === 0;
+    const causes: ImpactCause[] = uncertain ? [...new Set([
+      ...(risks.some(({ suitability }) => suitability === "pending") ? ["pending_task_profile" as const] : []),
+      ...(risks.some(({ suitability }) => suitability === "unknown") ? ["missing_task_profile" as const] : []),
+      ...(risks.some(({ time }) => time === "unknown") ? ["work_coverage_unknown" as const] : []),
+      ...(risks.some(({ overlap }) => overlap) ? ["overlapping_assignment" as const] : []),
+      ...(!risks.some(({ suitability, time, overlap }) => suitability === "pending" || suitability === "unknown" || time === "unknown" || overlap)
+        ? ["other_uncertainty" as const] : []),
+    ])].sort() : [];
     const reason = confirmed
       ? "Zuständigkeit zeitlich abgedeckt."
       : allExcluded ? "Die zugewiesene Person hat diese Aufgabe ausdrücklich ausgeschlossen; sie bleibt offen."
@@ -425,7 +452,7 @@ function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interv
           : entry.minimum ? "Die zeitgebundene Aufgabe unterschreitet die Mindestbesetzung." : people.length ? "Keine zugeordnete Person ist in diesem Zeitraum eingeplant." : "Keine konkrete Zuständigkeit zugeordnet.";
     result.set(entry.key, {
       title: entry.title, context: entry.context, status: confirmed ? "ok" : uncertain ? "unknown" : "gap",
-      reason,
+      reason, causes: causes.length ? causes : undefined,
       ...(entry.minimum ? { planned, possible, required, point: entry.point } : {}),
       people: display(people), candidates: confirmed ? undefined : candidates(entry), replacements: entry.replacements, prerequisites: prerequisites(entry.refs),
       groupId: entry.groupId, packageId: entry.packageId,
@@ -519,9 +546,15 @@ export function analyzeOrganizationImpact(input: ImpactInput): { findings: Impac
   const flexibleAssessment = (entry: Entry, state: ImpactState, prepared: typeof after, hasRoom: boolean): Assessment => {
     const suitable = entry.people.map((id) => planTaskSuitability(state.taskProfiles, id, entry.ref!));
     const gap = !suitable.length || suitable.every((value) => value === "excluded");
+    const causes: ImpactCause[] = [
+      ...(suitable.includes("pending") ? ["pending_task_profile" as const] : []),
+      ...(suitable.includes("unknown") ? ["missing_task_profile" as const] : []),
+      ...(!suitable.includes("included") ? [] : ["work_coverage_unknown" as const]),
+    ];
     return { title: entry.title, context: entry.context, groupId: entry.groupId, packageId: entry.packageId,
       people: prepared.display(entry.people), replacements: entry.replacements, prerequisites: prepared.prerequisites(entry.refs),
       status: gap ? "gap" : hasRoom ? "ok" : "unknown",
+      causes: !gap && !hasRoom ? causes.length ? [...new Set(causes)].sort() : ["other_uncertainty"] : undefined,
       reason: gap ? suitable.length ? "Die zugewiesene Person hat diese Aufgabe ausdrücklich ausgeschlossen; sie bleibt offen." : "Für die flexible Aufgabe fehlt eine geeignete Zuständigkeit."
         : hasRoom ? "Zeitlich verschiebbar: Ein freier Arbeitsabschnitt ist belegt. Ob er für die Erledigung ausreicht, bleibt offen."
           : !suitable.includes("included") ? suitable.includes("pending") ? "Fähigkeit zu prüfen; eine bestätigte Abdeckung liegt nicht vor."
@@ -550,6 +583,7 @@ export function analyzeOrganizationImpact(input: ImpactInput): { findings: Impac
     record(`${entry.key}:assignment`, {
       title: entry.title, context: entry.context, status: entry.window ? "ok" : "unknown",
       reason: removed ? "Zuordnung im Entwurf entfernt." : !entry.window ? (changed ? "Zuordnung geändert; zeitliche Abdeckung nicht bestimmbar." : "Kein eindeutig bestimmbares Zeitfenster; zeitliche Abdeckung offen.") : "Konkrete Zuordnung oder Planzeit geändert.",
+      causes: !entry.window && !removed ? ["work_coverage_unknown"] : undefined,
       groupId: entry.groupId, packageId: entry.packageId,
       people: prepared.display(entry.people), replacements: entry.replacements, prerequisites: prepared.prerequisites(entry.refs),
       candidates: entry.ref && !entry.window && !removed ? state.people.filter(({ id }) => !entry.people.includes(id)).map(({ id, name }) => ({

@@ -49,6 +49,34 @@ it("meldet auch ohne Zielgruppe eine Lücke und ignoriert nicht erreichte Auslö
   expect(analyze(input)).toEqual(result);
 });
 
+it("wertet eine nachgewiesene gleichzeitige Besetzungskollision nicht als mögliche Mindestbesetzung", () => {
+  const minimum = rule("Labor", 2);
+  const input = state([
+    group("Arzt", ["arzt"]),
+    group("Labor", ["alex", "bea"]),
+    group("Anmeldung", ["bea"]),
+  ], [minimum]);
+
+  expect(analyze(input).findings.find(({ key }) => key === "rule:Labor")).toMatchObject({
+    status: "gap", planned: 1, possible: 1, required: 2,
+    reason: "Die geplante Besetzung unterschreitet die Mindestbesetzung.",
+  });
+
+  const uncertain = { ...input, work: { intervals: input.work!.intervals.filter(({ personId }) => personId !== "bea") } };
+  expect(analyze(uncertain).findings.find(({ key }) => key === "rule:Labor")).toMatchObject({
+    status: "unknown", planned: 1, possible: 2, required: 2,
+  });
+
+  const conflictedTrigger = state([
+    group("Arzt", ["arzt"]),
+    group("Sprechzimmer", ["arzt"]),
+    group("Labor", ["alex"]),
+  ], [rule("Labor")]);
+  expect(analyze(conflictedTrigger).findings.find(({ key }) => key === "rule:Labor")).toMatchObject({
+    status: "unknown", triggerPlanned: 0, triggerPossible: 1,
+  });
+});
+
 it("trennt neue, geschlossene und unveränderte Lücken beim Wechsel vom Labor zur Anmeldung", () => {
   const rules = [rule("Anmeldung"), rule("Labor"), rule("Weitere")];
   const before = state([group("Arzt", ["arzt"]), group("Labor", ["alex"]), group("Anmeldung", [])], rules);
@@ -60,8 +88,8 @@ it("trennt neue, geschlossene und unveränderte Lücken beim Wechsel vom Labor z
   expect(result.filter(({ key }) => key.startsWith("roster:")).map(({ title }) => title)).toEqual(["Labor", "Anmeldung"]);
   const overlap = state([group("Arzt", ["arzt"]), group("Labor", ["alex"]), group("Anmeldung", ["alex"])], rules.slice(0, 2));
   expect(analyze(overlap).findings.filter(({ key }) => key.startsWith("rule:"))).toEqual([
-    expect.objectContaining({ status: "unknown", planned: 0, possible: 1 }),
-    expect.objectContaining({ status: "unknown", planned: 0, possible: 1 }),
+    expect.objectContaining({ status: "gap", planned: 0, possible: 0 }),
+    expect.objectContaining({ status: "gap", planned: 0, possible: 0 }),
   ]);
 });
 

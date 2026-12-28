@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { comparePlanningWorkload } from "@/lib/office/planning/workloadComparison";
 import type { ImpactState, ImpactWorkInterval } from "@/lib/office/planning/impactAnalysis";
 import type { OrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanSnapshot";
@@ -33,17 +33,27 @@ export default function OrganizationPlanWorkloadComparison({ baseline, current, 
   baseline: OrganizationPlanWorkloadBaseline | null;
   current: PlanningDataResult | null;
   period: OrganizationPlanWorkloadBaseline["period"];
-  organization: () => ImpactState;
+  organization: ImpactState;
 }) {
   const [open, setOpen] = useState(false);
-  const frozen = open ? organization() : null;
-  const names = new Map(current?.provider ? current.people.map(({ id, name }) => [id, name]) : []);
-  for (const { personId, personName } of baseline?.intervals ?? []) names.set(personId, personName);
-  for (const { id, name } of frozen?.people ?? []) names.set(id, name);
-  for (const { personId } of baseline?.baselineVersion === 2 ? baseline.coverage.people : []) {
-    if (!names.has(personId)) names.set(personId, "Frühere Planperson");
-  }
-  const result = frozen && comparePlanningWorkload(baseline, current, period, [...names.keys()]);
+  const frozen = open ? organization : null;
+  const baselineCoverage = baseline?.baselineVersion === 2 ? baseline.coverage.people : undefined;
+  const names = useMemo(() => {
+    const items = new Map(current?.provider ? current.people.map(({ id, name }) => [id, name]) : []);
+    for (const { personId, personName } of baseline?.intervals ?? []) items.set(personId, personName);
+    for (const { id, name } of frozen?.people ?? []) items.set(id, name);
+    for (const { personId } of baselineCoverage ?? []) {
+      if (!items.has(personId)) items.set(personId, "Frühere Planperson");
+    }
+    return items;
+  }, [current?.provider, current?.people, baseline?.intervals, baselineCoverage, frozen?.people]);
+  const result = useMemo(() => frozen && comparePlanningWorkload(baseline, current, period, [...names.keys()]),
+    [frozen, baseline, current, period.startDate, period.endDate, period.timeZone, names]);
+  const impactInput = useMemo(() => result?.work && frozen ? {
+    ...period,
+    before: { ...frozen, people: [...names].map(([id, name]) => ({ id, name })), work: result.work.before },
+    after: { ...frozen, people: [...names].map(([id, name]) => ({ id, name })), work: result.work.after },
+  } : null, [result?.work, frozen, period.startDate, period.endDate, period.timeZone, names]);
   const time = new Intl.DateTimeFormat("de-DE", { timeZone: period.timeZone, dateStyle: "short", timeStyle: "short" });
   const intervalOptions = { timeZone: period.timeZone, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZoneName: "shortOffset" } as const;
   const intervalTime = new Intl.DateTimeFormat("de-DE", intervalOptions);
@@ -77,11 +87,7 @@ export default function OrganizationPlanWorkloadComparison({ baseline, current, 
       {result.people.length > 0 && <details><summary>Eingeschränkt oder nicht vergleichbar ({result.people.length})</summary>
         <ul>{result.people.map(({ personId, limitation, window }) => <li key={personId}>{names.get(personId)}: {limitations[limitation]}{window && ` (${range(window)})`}</li>)}</ul>
       </details>}
-      {result.work && <OrganizationPlanImpact title="Organisatorische Auswirkungen des Dienstplans" input={() => ({
-        ...period,
-        before: { ...frozen, people: [...names].map(([id, name]) => ({ id, name })), work: result.work!.before },
-        after: { ...frozen, people: [...names].map(([id, name]) => ({ id, name })), work: result.work!.after },
-      })} />}
+      {result.work && impactInput && <OrganizationPlanImpact title="Organisatorische Auswirkungen des Dienstplans" input={impactInput} />}
     </>}
   </details>;
 }
