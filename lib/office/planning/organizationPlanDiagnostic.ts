@@ -4,7 +4,7 @@ const lifetime = 86_400_000;
 const captureWindow = 300_000;
 const perPhase = 6;
 const maxBytes = 16_384;
-const phases = ["fetch", "response_json", "server_read", "server_validation", "http_status", "response_bytes",
+const phases = ["activation", "selection_handler", "fetch", "response_json", "server_read", "server_validation", "http_status", "response_bytes",
   "snapshot_draft", "historical_draft", "historical_library", "baseline_work", "baseline_rows", "baseline_intervals", "baseline_version",
   "workload_comparison", "assignment_index", "assignment_rows", "impact_input", "impact_analysis", "impact_cached", "impact_render",
   "impact_commit", "editor_render", "editor_commit", "load_failed", "draft_ready"] as const;
@@ -32,14 +32,13 @@ export function readPlanDiagnostic(storage: Storage): Report | null {
 }
 
 export function armPlanDiagnostic(storage: Storage) {
-  storage.setItem(diagnosticKey, JSON.stringify({ startedAt: Date.now(), entries: [] }));
-}
-
-export function beginPlanDiagnostic(storage: Storage) {
-  const report: Report = { startedAt: Date.now(), entries: [] };
-  const start = performance.now();
+  const report: Report = { startedAt: Date.now(), entries: [["activation", "start", 0]] };
+  const armedAt = performance.now();
+  let start = armedAt;
   const counts = new Map<Phase, number>();
+  const selectionKinds = new Set<boolean>();
   let stopped = false;
+  let started = false;
   let lastWrite: string | undefined;
   const persist = () => {
     if (lastWrite !== undefined && storage.getItem(diagnosticKey) !== lastWrite) { stopped = true; return; }
@@ -50,6 +49,7 @@ export function beginPlanDiagnostic(storage: Storage) {
     } else stopped = true;
   };
   persist();
+  if (JSON.stringify(readPlanDiagnostic(storage)) !== lastWrite) throw new Error("Diagnostic activation could not be verified");
   const record = (phase: Phase, event: Entry[1], value?: number) => {
     if (stopped || performance.now() - start > captureWindow || report.entries.length >= maxDiagnosticEntries) return;
     const time = Math.round(performance.now() - start);
@@ -67,7 +67,7 @@ export function beginPlanDiagnostic(storage: Storage) {
     counts.set(phase, count + 1);
     return true;
   };
-  return {
+  const run = {
     start(phase: Phase) {
       if (!reserve(phase)) return undefined;
       record(phase, "start");
@@ -84,9 +84,28 @@ export function beginPlanDiagnostic(storage: Storage) {
     },
     stop() { stopped = true; },
   };
+  return {
+    markSelection(saved: boolean) {
+      if (stopped || started || selectionKinds.has(saved)) return;
+      if (Date.now() - report.startedAt >= lifetime) { stopped = true; return; }
+      selectionKinds.add(saved);
+      report.entries.push(["selection_handler", "value", Math.round(performance.now() - armedAt), Number(saved)]);
+      try { persist(); } catch { stopped = true; }
+    },
+    begin(): PlanDiagnostic | undefined {
+      if (stopped || started) return undefined;
+      started = true;
+      start = performance.now();
+      return run;
+    },
+  };
 }
 
-export type PlanDiagnostic = ReturnType<typeof beginPlanDiagnostic>;
+export type PlanDiagnostic = {
+  start(phase: Phase): (() => void) | undefined;
+  value(phase: Phase, value: number): void;
+  stop(): void;
+};
 
 export function measurePlanPhase<T>(diagnostic: PlanDiagnostic | undefined, phase: Phase, action: () => T): T {
   const end = diagnostic?.start(phase);

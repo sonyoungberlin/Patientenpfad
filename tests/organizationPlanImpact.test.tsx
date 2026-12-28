@@ -367,18 +367,32 @@ it("bewahrt bei Ladefehlern den offenen Plan und ignoriert verspätete Einzelabr
     expect(fetchMock.mock.lastCall?.[1]).not.toHaveProperty("headers");
     expect(localStorage.getItem(diagnosticKey)).toBeNull();
     await clickButton(container, "Nächsten Planabruf diagnostizieren");
+    expect(container.querySelector("output")?.textContent).toContain("aktiviert");
+    const fetchesBeforeSelection = fetchMock.mock.calls.length;
+    await act(async () => reportRoot.render(<PlanDiagnosticPage />));
+    expect(JSON.parse(reportContainer.querySelector("pre")!.textContent!)).toEqual([["activation", "start", 0]]);
+    expect(fetchMock).toHaveBeenCalledTimes(fetchesBeforeSelection);
+    await choose(selector, "");
+    const newPlanTitle = title();
+    expect(readPlanDiagnostic(localStorage)?.entries.at(-1)).toEqual(["selection_handler", "value", expect.any(Number), 0]);
     await choose(selector, slow.id);
     expect(fetchMock.mock.lastCall?.[1]?.headers).toEqual({ [diagnosticHeader]: "1" });
     const fetches = fetchMock.mock.calls.length;
-    await act(async () => reportRoot.render(<PlanDiagnosticPage />));
-    expect(reportContainer.querySelector("pre")?.textContent).toContain('["fetch","start",');
-    expect(reportContainer.querySelector("pre")?.textContent).not.toContain('["fetch","end",');
+    await act(async () => reportRoot.render(<PlanDiagnosticPage key="fresh-tab" />));
+    const stalledReport = reportContainer.querySelector("pre")!.textContent!;
+    expect(JSON.parse(stalledReport).slice(0, 4)).toEqual([
+      ["activation", "start", 0],
+      ["selection_handler", "value", expect.any(Number), 0],
+      ["selection_handler", "value", expect.any(Number), 1],
+      ["fetch", "start", expect.any(Number)],
+    ]);
+    expect(stalledReport).not.toContain('["fetch","end",');
     expect(reportContainer.textContent).not.toContain(slow.title);
     expect(fetchMock).toHaveBeenCalledTimes(fetches);
     await choose(selector, broken.id);
     expect(fetchMock.mock.lastCall?.[1]).not.toHaveProperty("headers");
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("Snapshot nicht lesbar");
-    expect(title()).toBe(saved.title);
+    expect(title()).toBe(newPlanTitle);
     await clickButton(container, "Erneut versuchen");
     expect(title()).toBe(broken.title);
     await act(async () => releaseSlow(response({ ok: true, plan: record(slow) })));

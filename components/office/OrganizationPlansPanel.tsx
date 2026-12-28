@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { armPlanDiagnostic, beginPlanDiagnostic, diagnosticHeader, measurePlanPhase, recordPlanResponse, type PlanDiagnostic } from "@/lib/office/planning/organizationPlanDiagnostic";
+import { armPlanDiagnostic, diagnosticHeader, measurePlanPhase, recordPlanResponse, type PlanDiagnostic } from "@/lib/office/planning/organizationPlanDiagnostic";
 import { addDays, formatPlanningDate, PLANNING_TIME_ZONE } from "@/lib/office/planning/dates";
 import type { PlanningDataResult } from "@/lib/office/planning/types";
 import { contentKey, contentReference, contentVersionKey, formatClockTime, parseReplacements, resolveGroupContent, type OrganizationContentRef, type OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
@@ -154,7 +154,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [plans, setPlans] = useState<PlanListItem[]>([]);
   const planRequest = useRef<AbortController | null>(null);
-  const diagnosticArmed = useRef(false);
+  const diagnosticArmed = useRef<ReturnType<typeof armPlanDiagnostic> | undefined>(undefined);
   const diagnosticRun = useRef<PlanDiagnostic | undefined>(undefined);
   const diagnosticStatus = useRef<HTMLOutputElement>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
@@ -363,6 +363,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
   }, [catalog, draft.baseSnapshot, draft.snapshot]);
 
   async function switchPlan(id: string | null) {
+    diagnosticArmed.current?.markSelection(id !== null);
     if (variant || saving) return;
     if (dirty && !window.confirm("Ungespeicherte Änderungen verwerfen?")) return;
     planRequest.current?.abort();
@@ -375,13 +376,9 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
       return;
     }
     if (diagnosticArmed.current) {
-      diagnosticArmed.current = false;
-      try {
-        diagnosticRun.current = beginPlanDiagnostic(window.localStorage);
-        if (diagnosticStatus.current) diagnosticStatus.current.textContent = "Diagnose gestartet.";
-      } catch {
-        if (diagnosticStatus.current) diagnosticStatus.current.textContent = "Diagnose nicht möglich: Browserspeicher nicht verfügbar.";
-      }
+      diagnosticRun.current = diagnosticArmed.current.begin();
+      diagnosticArmed.current = undefined;
+      if (diagnosticStatus.current) diagnosticStatus.current.textContent = diagnosticRun.current ? "Diagnose gestartet." : "Diagnoseprotokoll nicht mehr verfügbar.";
     }
     const run = diagnosticRun.current;
     const request = new AbortController();
@@ -704,12 +701,11 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
             <summary>Planöffnungsdiagnose</summary>
             <button type="button" disabled={!!openingId || saving} onClick={() => {
               try {
-                armPlanDiagnostic(window.localStorage);
+                diagnosticArmed.current = armPlanDiagnostic(window.localStorage);
                 diagnosticRun.current?.stop();
-                diagnosticArmed.current = true;
                 if (diagnosticStatus.current) diagnosticStatus.current.textContent = "Für den nächsten gespeicherten Plan aktiviert.";
               } catch {
-                diagnosticArmed.current = false;
+                diagnosticArmed.current = undefined;
                 if (diagnosticStatus.current) diagnosticStatus.current.textContent = "Browserspeicher nicht verfügbar.";
               }
             }}>Nächsten Planabruf diagnostizieren</button>
