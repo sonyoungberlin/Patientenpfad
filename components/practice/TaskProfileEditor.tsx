@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
 import { collectTaskStandards, confirmTaskStandard, emptyTaskProfile, taskProfileStatus, type TaskProfile, type TaskProfileGroup, type TaskProfileTemplate, type TaskStandard } from "@/lib/practiceOrganization/taskProfile";
-import { contentKey, validateTemplateStructure, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
+import { contentKey, contentVersionKey, validateTemplateStructure, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
 import OrganizationContentPicker, { OrganizationContentPreview } from "./OrganizationContentPicker";
 
 export default function TaskProfileEditor({ saved, groups, templates, library, busy, onSave }: {
@@ -36,25 +36,25 @@ export default function TaskProfileEditor({ saved, groups, templates, library, b
   }
 
   const standards = visited ? collectTaskStandards(profile, groups, templates) : new Map<string, TaskStandard>();
-  const byKey = new Map(visited ? library.map((item) => [contentKey(item), item] as const) : []);
+  const byKey = new Map(visited ? library.map((item) => [contentVersionKey(item), item] as const) : []);
   const current = [...standards.values()];
   const status = (standard: TaskStandard) => taskProfileStatus(profile, standard);
-  const pending = current.filter((standard) => byKey.get(contentKey(standard.ref))?.selectable &&
+  const pending = current.filter((standard) => byKey.get(contentVersionKey(standard.ref))?.selectable &&
     (status(standard) === "unknown" || status(standard) === "added"));
   const confirmationCount = new Set([...profile.confirmed, ...pending].map(({ ref }) => contentKey(ref))).size;
-  const confirmed = current.filter((standard) => byKey.get(contentKey(standard.ref))?.selectable && status(standard) === "confirmed");
+  const confirmed = current.filter((standard) => byKey.get(contentVersionKey(standard.ref))?.selectable && status(standard) === "confirmed");
   const excluded = current.filter((standard) => status(standard) === "excluded");
   const previousExclusions = profile.excluded.filter((ref) => !standards.has(contentKey(ref)))
     .map((ref) => ({ ref, origins: [] }));
   const unavailable = [
-    ...current.filter((standard) => !byKey.get(contentKey(standard.ref))?.selectable && status(standard) !== "excluded"),
+    ...current.filter((standard) => !byKey.get(contentVersionKey(standard.ref))?.selectable && status(standard) !== "excluded"),
     ...profile.confirmed.filter(({ ref }) => !standards.has(contentKey(ref))).map(({ ref }) => ({ ref, origins: [] })),
   ];
 
   function renderStandard(standard: TaskStandard, display: "pending" | "confirmed" | "excluded" | "previousExclusions" | "unavailable") {
     const { ref, origins } = standard;
     const key = contentKey(ref);
-    const item = byKey.get(key);
+    const item = byKey.get(contentVersionKey(ref));
     const name = item?.title ?? ref.id;
     const wasConfirmed = profile.confirmed.some((entry) => contentKey(entry.ref) === key);
     const canConfirm = !busy && (profile.confirmed.length < 500 || wasConfirmed);

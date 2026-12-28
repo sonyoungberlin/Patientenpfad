@@ -16,6 +16,8 @@ const mockPrisma = {
   practicePlanningResourceMapping: { count: jest.fn() },
   googleCalendarSelection: { count: jest.fn() },
   practiceCatalogEntry: { findMany: jest.fn() },
+  libraryCaseProfile: { findMany: jest.fn() },
+  libraryCheckpoint: { findMany: jest.fn() },
   practiceCaseChain: { findMany: jest.fn() },
 };
 mockPrisma.$transaction.mockImplementation((callback: (transaction: unknown) => unknown) => callback(mockPrisma));
@@ -117,6 +119,8 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     db.practicePlanningResourceMapping.count.mockResolvedValue(0);
     db.googleCalendarSelection.count.mockResolvedValue(0);
     db.practiceCatalogEntry.findMany.mockResolvedValue([]);
+    db.libraryCaseProfile.findMany.mockResolvedValue([]);
+    db.libraryCheckpoint.findMany.mockResolvedValue([]);
     db.practiceCaseChain.findMany.mockResolvedValue([]);
   });
 
@@ -298,6 +302,44 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     const response = await POST(request("POST", { kind: "group", name: "Vormittag", content: [ref] }));
     expect(response.status).toBe(422);
     expect(db.practiceOrganizationGroup.create).not.toHaveBeenCalled();
+  });
+
+  it("ordnet zentrale Profile ohne Veröffentlichung zu und bietet nur markierte Tätigkeiten separat an", async () => {
+    db.libraryCaseProfile.findMany.mockResolvedValue([{ id: "profile-1", title: "Vorbereitung", description: null,
+      checkpoint_refs: [{ checkpointId: "check-1" }, { checkpointId: "unmarked" }] }]);
+    db.libraryCheckpoint.findMany.mockResolvedValue([
+      { id: "check-1", title: "Arbeitsplatz vorbereiten", organizationally_delegable: true, anchors: [{ id: "anchor-1", text: "Fachliches Kriterium" }] },
+      { id: "unmarked", title: "Prüfen", organizationally_delegable: false, anchors: [] },
+    ]);
+    const profile = { kind: "case-profile", id: "profile-1" };
+    const delegated = { kind: "delegated-task", id: "profile-1:check-1" };
+    const unmarked = { kind: "delegated-task", id: "profile-1:unmarked" };
+    const content = [profile, delegated];
+    expect((await POST(request("POST", { kind: "group", name: "Früh", content }))).status).toBe(201);
+    expect(db.practiceOrganizationGroup.create).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ content_refs: content }) }));
+    expect((await POST(request("POST", { kind: "group", name: "Früh", content: [unmarked] }))).status).toBe(422);
+
+    const linked = { ...profile, standardEntryId: processEntry.id };
+    const requestLink = () => POST(request("POST", { kind: "group", name: "Früh", content: [linked] }));
+    expect((await requestLink()).status).toBe(422);
+    db.practiceCatalogEntry.findMany.mockResolvedValue([{ ...processEntry, source_case_profile_id: "other-profile" }]);
+    expect((await requestLink()).status).toBe(422);
+    db.practiceCatalogEntry.findMany.mockResolvedValue([
+      { ...processEntry, catalog_case_id: "series-a", source_case_profile_id: "profile-1" },
+      { ...processEntry, id: "process-2", catalog_case_id: "series-b", source_case_profile_id: "profile-1" },
+    ]);
+    expect((await requestLink()).status).toBe(201);
+    expect(db.practiceCatalogEntry.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: expect.objectContaining({ practice_id: "practice-1" }) }));
+    const { library } = await (await GET(request("GET"))).json();
+    expect(library).toEqual(expect.arrayContaining([
+      expect.objectContaining({ ...profile, notices: ["Kein veröffentlichter Praxisstandard verknüpft"] }),
+      expect.objectContaining({ ...delegated, description: null }),
+      expect.objectContaining({ ...linked, standards: [expect.objectContaining({ implementation: "Material bereitstellen" })] }),
+      expect.objectContaining({ kind: "process", id: processEntry.id, origin: expect.stringContaining("series-a") }),
+      expect.objectContaining({ kind: "process", id: "process-2", origin: expect.stringContaining("series-b") }),
+    ]));
+    expect(library.find((item: { id: string }) => item.id === delegated.id)).not.toHaveProperty("standards");
+    expect(library).not.toContainEqual(expect.objectContaining(unmarked));
   });
 
   it("weist eine praxisfremde oder fehlende Prozessfassung innerhalb einer Kette ab", async () => {

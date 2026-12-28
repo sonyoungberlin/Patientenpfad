@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
+import type { ExistingCatalogSeries } from "@/lib/practiceCatalog/types";
 import {
   isPracticeWorkflowBuilderProjection,
   isPracticeWorkflowDraftSnapshot,
@@ -24,6 +26,7 @@ export default function PracticeWorkflowM4Client() {
   const [finishing, setFinishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [alreadyPublished, setAlreadyPublished] = useState(false);
+  const [existingSeries, setExistingSeries] = useState<ExistingCatalogSeries[]>([]);
 
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get("sessionId");
@@ -68,7 +71,7 @@ export default function PracticeWorkflowM4Client() {
     }
   }
 
-  async function handlePublishToCatalog() {
+  async function handlePublishToCatalog(confirmNewSeries = false) {
     if (!snapshot || !sessionId) return;
     setFinishing(true);
     setError(null);
@@ -88,7 +91,7 @@ export default function PracticeWorkflowM4Client() {
       publishRes = await fetch("/api/practice-catalog/publish", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId: saveResult.id, title }),
+        body: JSON.stringify({ sessionId: saveResult.id, title, confirmNewSeries }),
       });
     } catch {
       setFinishing(false);
@@ -101,10 +104,15 @@ export default function PracticeWorkflowM4Client() {
       id?: string;
       alreadyPublished?: boolean;
       error?: string;
+      existingSeries?: ExistingCatalogSeries[];
     };
 
     setFinishing(false);
 
+    if (publishRes.status === 409 && publishData.existingSeries?.length) {
+      setExistingSeries(publishData.existingSeries);
+      return;
+    }
     if (!publishRes.ok || !publishData.ok) {
       setError(publishData.error ?? "Fehler beim Publizieren.");
       return;
@@ -167,6 +175,14 @@ export default function PracticeWorkflowM4Client() {
 
       {error && <p style={{ color: "red" }}>{error}</p>}
 
+      {!alreadyPublished && existingSeries.length > 0 && <section aria-label="Vorhandene Versionsreihen">
+        <p>Im Praxiskatalog gibt es bereits passende Versionsreihen. Eine Überarbeitung starten Sie beim vorhandenen Katalogeintrag. Ihr aktueller Entwurf bleibt erhalten.</p>
+        <ul>{existingSeries.map((series) => <li key={series.seriesId}>
+          <Link href={`/practice/catalog/${series.id}`}>{series.title} · Fassung {series.version} · Reihe {series.seriesId}{series.active ? "" : " · Deaktiviert"}</Link>
+        </li>)}</ul>
+        <button type="button" disabled={finishing} onClick={() => void handlePublishToCatalog(true)}>Bewusst neue Reihe als Fassung 1 anlegen</button>
+      </section>}
+
       {alreadyPublished && (
         <p style={{ color: "#555", fontStyle: "italic", margin: 0 }}>
           Dieser Prozess wurde bereits in Ihren Praxiskatalog aufgenommen.
@@ -181,7 +197,7 @@ export default function PracticeWorkflowM4Client() {
           ← Zurück zu M3
         </button>
 
-        {!alreadyPublished && (
+        {!alreadyPublished && existingSeries.length === 0 && (
           <button
             type="button"
             onClick={() => void handlePublishToCatalog()}

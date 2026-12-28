@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { parseOrganizationRuleDefinition, type OrganizationRuleRef } from "@/lib/practiceOrganization/validation";
+import { isOrganizationContentRef, parseOrganizationRuleDefinition, type OrganizationRuleRef } from "@/lib/practiceOrganization/validation";
 import { readOrganizationLibrary } from "@/lib/practiceOrganization/library";
 import type { OrganizationPlanRuleSnapshot } from "./organizationPlanSnapshot";
 import { organizationPlanRuleIsRelevant } from "./organizationPlanRuleSelection";
@@ -23,8 +23,7 @@ export async function readOrganizationPlanRuleSnapshots(
     : definition.scope ? [definition.scope] : []);
   const areaIds = [...new Set(refs.flatMap((ref) => ref.kind === "area" ? [ref.id] : []))];
   const groupIds = [...new Set(refs.flatMap((ref) => ref.kind === "group" ? [ref.id] : []))];
-  const contentRefs = refs.filter((ref): ref is Extract<OrganizationRuleRef, { kind: "process" | "chain" | "block" }> =>
-    ref.kind === "process" || ref.kind === "chain" || ref.kind === "block");
+  const contentRefs = refs.filter(isOrganizationContentRef);
   const [areas, groups, library] = await Promise.all([
     areaIds.length ? prisma.practicePlanningArea.findMany({ where: { practice_id: practiceId, id: { in: areaIds } }, select: { id: true, name: true } }) : [],
     groupIds.length ? prisma.practiceOrganizationGroup.findMany({ where: { practice_id: practiceId, id: { in: groupIds } }, select: { id: true, name: true } }) : [],

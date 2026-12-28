@@ -10,6 +10,7 @@ type CheckpointDraft = {
   title: string;
   description: string;
   orientationHint: string;
+  organizationallyDelegable?: boolean;
   orientationAnchors: PracticeCheckpointAnchor[];
 };
 
@@ -137,6 +138,7 @@ export default function CheckpointDetailClient({
             title: string;
             description?: string;
             orientationHint?: string;
+            organizationallyDelegable?: boolean;
             orientationAnchors?: PracticeCheckpointAnchor[];
           };
         };
@@ -151,6 +153,7 @@ export default function CheckpointDetailClient({
           title: json.checkpoint.title,
           description: json.checkpoint.description ?? "",
           orientationHint: json.checkpoint.orientationHint ?? "",
+          organizationallyDelegable: json.checkpoint.organizationallyDelegable ?? false,
           orientationAnchors: [...(json.checkpoint.orientationAnchors ?? [])],
         };
         setDraft(persistedDraft);
@@ -233,6 +236,7 @@ export default function CheckpointDetailClient({
       title: draft.title.trim(),
       description: draft.description,
       orientationHint: draft.orientationHint,
+      organizationallyDelegable: draft.organizationallyDelegable ?? false,
       orientationAnchors: draft.orientationAnchors,
     };
   }
@@ -283,6 +287,11 @@ export default function CheckpointDetailClient({
               : "Dieser Titel existiert bereits in der Bibliothek."}
           </p>
         )}
+
+        <label><input type="checkbox" name="organizationallyDelegable" checked={draft.organizationallyDelegable ?? false}
+          onChange={(event) => setDraft((current) => ({ ...current, organizationallyDelegable: event.target.checked }))} />
+          Als organisatorisch delegierbare Tätigkeit anbieten
+        </label>
 
         {/* Orientierungshinweis — kein fachlicher Definitionsbestandteil */}
         <div style={{ marginTop: "0.5rem" }}>

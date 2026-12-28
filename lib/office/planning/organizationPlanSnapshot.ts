@@ -1,4 +1,4 @@
-import { contentKey, parseOrganizationRuleDefinition, parseReplacements, type OrganizationContentRef, type OrganizationReplacement, type OrganizationRuleDefinition } from "@/lib/practiceOrganization/validation";
+import { contentKey, parseContentRefs, parseOrganizationRuleDefinition, parseReplacements, type OrganizationContentRef, type OrganizationReplacement, type OrganizationRuleDefinition } from "@/lib/practiceOrganization/validation";
 import type { PlanningCoverage } from "./types";
 
 export const ORGANIZATION_PLAN_SNAPSHOT_VERSION = 2 as const;
@@ -13,6 +13,7 @@ export type OrganizationPlanWorkloadBaseline = {
 } & ({ baselineVersion: 1 } | { baselineVersion: 2; coverage: PlanningCoverage });
 
 export type OrganizationPlanContentSnapshot = OrganizationContentRef & {
+  origin?: string;
   title: string;
   description: string | null;
   version: number | null;
@@ -270,7 +271,7 @@ function isPersonSnapshot(value: unknown): value is OrganizationPlanPersonSnapsh
 
 function validContentSnapshots(value: unknown): value is OrganizationPlanContentSnapshot[] {
   return Array.isArray(value) && value.length <= 100 && value.every((item) => isRecord(item) &&
-    (item.kind === "process" || item.kind === "chain" || item.kind === "block") && validId(item.id) &&
+    parseContentRefs([item]) !== null && (item.origin === undefined || validText(item.origin, 1000, true)) &&
     validText(item.title, 200, false) && (item.description === null || validText(item.description, 2000, true)) &&
     (item.version === null || validOrder(item.version)) && validStringList(item.notices, 20) &&
     (item.standards === undefined || validStandards(item.standards)) && (item.steps === undefined || validSteps(item.steps)));
@@ -376,15 +377,7 @@ function validTaskProfiles(value: unknown): boolean {
 }
 
 function validContentRefs(value: unknown, maximum = 100): value is OrganizationContentRef[] {
-  if (!Array.isArray(value) || value.length > maximum) return false;
-  const keys = new Set<string>();
-  for (const item of value) {
-    if (!isRecord(item) || (item.kind !== "process" && item.kind !== "chain" && item.kind !== "block") || !validId(item.id)) return false;
-    const key = `${item.kind}:${item.id}`;
-    if (keys.has(key)) return false;
-    keys.add(key);
-  }
-  return true;
+  return parseContentRefs(value, maximum) !== null;
 }
 
 function validIdList(value: unknown, maximum: number): value is string[] {

@@ -15,7 +15,7 @@ export default function OrganizationReplacementEditor({ rules, tasks, groups, ar
   busy: boolean;
   onChange: (rules: OrganizationReplacement[]) => void;
 }) {
-  const itemFor = (ref: OrganizationContentRef) => library.find((item) => contentKey(item) === contentKey(ref));
+  const itemFor = (ref: OrganizationContentRef) => library.find((item) => contentKey(item) === contentKey(ref) && item.standardEntryId === ref.standardEntryId);
   function change(id: string, update: Partial<OrganizationReplacement>) {
     onChange(rules.map((rule) => rule.id === id ? { ...rule, ...update } : rule));
   }

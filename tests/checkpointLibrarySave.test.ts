@@ -153,6 +153,18 @@ describe("getCheckpointFromLib", () => {
 // 2. Titel/Beschreibung/Hinweis ändern und speichern (PUT)
 // ---------------------------------------------------------------------------
 describe("PUT /api/admin/checkpoints/[id]", () => {
+  it("speichert die zentrale Kennzeichnung ohne Änderungen an den fachlichen Ankern", async () => {
+    pm.libraryCheckpoint.upsert.mockResolvedValue({ ...DB_ROW, organizationally_delegable: true });
+    const res = await PUT(makePutRequest("mein-checkpoint", {
+      title: DB_ROW.title, orientationAnchors: DB_ROW.anchors, organizationallyDelegable: true,
+    }), makePutParams("mein-checkpoint"));
+    expect(res.status).toBe(200);
+    expect(pm.libraryCheckpoint.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({ organizationally_delegable: true, anchors: DB_ROW.anchors }),
+    }));
+    expect(await res.json()).toMatchObject({ checkpoint: { organizationallyDelegable: true, orientationAnchors: DB_ROW.anchors } });
+  });
+
   it("speichert geänderten Titel und gibt ok:true zurück", async () => {
     pm.libraryCheckpoint.upsert.mockResolvedValue({
       ...DB_ROW,

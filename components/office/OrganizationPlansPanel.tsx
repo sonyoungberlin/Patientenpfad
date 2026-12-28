@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { addDays, formatPlanningDate, PLANNING_TIME_ZONE } from "@/lib/office/planning/dates";
 import type { PlanningDataResult } from "@/lib/office/planning/types";
-import { formatClockTime, parseReplacements, resolveGroupContent, type OrganizationContentRef, type OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
+import { contentKey, contentReference, contentVersionKey, formatClockTime, parseReplacements, resolveGroupContent, type OrganizationContentRef, type OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
+import { organizationContentLabel, OrganizationStandardSelect } from "@/components/practice/OrganizationContentPicker";
 import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
 import { ORGANIZATION_PLAN_SNAPSHOT_VERSION, planTaskSuitability, type OrganizationPlanBaselineAction, type OrganizationPlanDraft, type OrganizationPlanDraftFunctionInput, type OrganizationPlanSnapshot, type OrganizationPlanTask, type OrganizationPlanTaskInput, type OrganizationPlanTaskProfile, type OrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanSnapshot";
 import OrganizationPlanTasks, { type PlanReplacementOption } from "./OrganizationPlanTasks";
@@ -62,7 +63,7 @@ function planToDraft(plan: PlanRecord): DraftPlan {
 
 function snapshotToDraft(snapshot: OrganizationPlanSnapshot): OrganizationPlanDraft {
   const taskDraft = ({ content, assignedPerson, ...task }: OrganizationPlanTask): OrganizationPlanTaskInput => ({
-    ...task, ref: { kind: content.kind, id: content.id }, assignedPersonId: assignedPerson?.id ?? null,
+    ...task, ref: contentReference(content), assignedPersonId: assignedPerson?.id ?? null,
   });
   return {
       snapshotVersion: ORGANIZATION_PLAN_SNAPSHOT_VERSION,
@@ -71,14 +72,14 @@ function snapshotToDraft(snapshot: OrganizationPlanSnapshot): OrganizationPlanDr
         sortOrder: group.sortOrder, startMinuteOfDay: group.startMinuteOfDay, endMinuteOfDay: group.endMinuteOfDay,
         areaIds: group.areaIds, personIds: group.people.map((person) => person.id), note: group.note,
         packagePersonId: group.packagePerson === undefined ? undefined : group.packagePerson?.id ?? null,
-        content: group.content.map(({ kind, id }) => ({ kind, id })),
+        content: group.content.map(contentReference),
         tasks: group.tasks?.map(taskDraft),
         functions: group.functions.map((fn) => ({
           id: fn.id, title: fn.title, sortOrder: fn.sortOrder, assignedPersonId: fn.assignedPerson?.id ?? null,
           suggestedPersonId: fn.suggestedPerson?.id ?? null, note: fn.note,
           assignments: fn.assignments?.map(({ person, ...assignment }) => ({ ...assignment, personId: person.id })),
           originTemplate: fn.originTemplate,
-          content: fn.content.map(({ kind, id }) => ({ kind, id })),
+          content: fn.content.map(contentReference),
           tasks: fn.tasks?.map(taskDraft),
         })),
       })),
@@ -87,7 +88,7 @@ function snapshotToDraft(snapshot: OrganizationPlanSnapshot): OrganizationPlanDr
         suggestedPersonId: fn.suggestedPerson?.id ?? null, note: fn.note,
         assignments: fn.assignments?.map(({ person, ...assignment }) => ({ ...assignment, personId: person.id })),
         originTemplate: fn.originTemplate,
-        content: fn.content.map(({ kind, id }) => ({ kind, id })),
+        content: fn.content.map(contentReference),
         tasks: fn.tasks?.map(taskDraft),
       })),
   };
@@ -300,12 +301,12 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     }));
   }
   const planLibrary = useMemo(() => {
-    const items = new Map((catalog?.library ?? []).map((item) => [`${item.kind}:${item.id}`, item]));
+    const items = new Map((catalog?.library ?? []).map((item) => [contentVersionKey(item), item]));
     if (draft.baseSnapshot) {
       const packages = [...draft.baseSnapshot.groups, ...draft.baseSnapshot.groups.flatMap((group) => group.functions), ...draft.baseSnapshot.ungroupedFunctions];
       const contents = packages.flatMap((pkg) => [...pkg.content, ...(pkg.tasks ?? []).map((task) => task.content), ...(pkg.replacements ?? []).flatMap((rule) => rule.content ? [rule.content] : [])]);
       for (const content of contents) {
-        const key = `${content.kind}:${content.id}`;
+        const key = contentVersionKey(content);
         const current = items.get(key);
         items.set(key, {
           ...content,
@@ -319,7 +320,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     const draftPackages = [...draft.snapshot.groups, ...draft.snapshot.groups.flatMap((group) => group.functions), ...draft.snapshot.ungroupedFunctions];
     const draftRefs = draftPackages.flatMap((pkg) => [...pkg.content, ...(pkg.tasks ?? []).map((task) => task.ref)]);
     for (const ref of draftRefs) {
-      const key = `${ref.kind}:${ref.id}`;
+      const key = contentVersionKey(ref);
       if (!items.has(key)) items.set(key, {
         ...ref,
         title: `Nicht verfügbar (${ref.kind}) · ${ref.id}`,
@@ -716,7 +717,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
                   <option value="">Unbesetzt</option>{planPeople.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
                 </select></label>
                 <label className="organization-plan-note">Gruppennotiz<textarea maxLength={1000} value={group.note} onChange={(event) => updateGroup(group.id, (current) => ({ ...current, note: event.target.value }))} /></label>
-                <ContentPicker items={planLibrary} selected={group.content} onChange={(content) => updateGroup(group.id, (current) => ({ ...current, content }))} label="Gemeinsame Inhalte" />
+                <ContentPicker items={planLibrary} selected={group.content} tasks={group.tasks} onChange={(content) => updateGroup(group.id, (current) => ({ ...current, content }))} label="Gemeinsame Inhalte" />
                 <OrganizationPlanTasks id={group.id} content={group.content} entries={group.tasks} inheritedIds={group.packagePersonId === undefined ? group.personIds : group.packagePersonId ? [group.packagePersonId] : []} people={planPeople} profiles={planProfiles} library={planLibrary}
                   replacements={packageReplacements(group, group.sourceGroupId)} onChange={(tasks) => updateGroup(group.id, (current) => ({ ...current, tasks }))} />
                 <div className="organization-plan-functions-heading"><strong>Funktionen</strong><button type="button" onClick={() => updateGroup(group.id, (current) => ({ ...current, functions: [...current.functions, emptyFunction(current.functions.length)] }))}>Funktion hinzufügen</button></div>
@@ -771,20 +772,29 @@ function FunctionEditor({ fn, group, people, items, profiles, replacements, onCh
     </fieldset>}
     <label>Vorgeschlagene Person<select value={fn.suggestedPersonId ?? ""} onChange={(event) => onChange({ ...fn, suggestedPersonId: event.target.value || null })}><option value="">Keine Vorgabe</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
     <label>Funktionsnotiz<input maxLength={1000} value={fn.note} onChange={(event) => onChange({ ...fn, note: event.target.value })} /></label>
-    <ContentPicker items={items} selected={fn.content} onChange={(content) => onChange({ ...fn, content })} label="Inhalte" />
+    <ContentPicker items={items} selected={fn.content} tasks={fn.tasks} onChange={(content) => onChange({ ...fn, content })} label="Inhalte" />
     <OrganizationPlanTasks id={fn.id} content={fn.content} entries={fn.tasks} inheritedIds={fn.assignments?.length ? [...new Set(fn.assignments.map(({ personId }) => personId))] : fn.assignedPersonId ? [fn.assignedPersonId] : []} people={people}
       profiles={profiles} library={items} replacements={replacements} onChange={(tasks) => onChange({ ...fn, tasks })} />
     <button type="button" className="button-subtle" onClick={onRemove}>Entfernen</button>
   </div>;
 }
 
-function ContentPicker({ items, selected, onChange, label }: { items: LibraryItem[]; selected: OrganizationContentRef[]; onChange: (refs: OrganizationContentRef[]) => void; label: string }) {
-  const available = items.filter((item) => item.availableForPlan || selected.some((ref) => ref.kind === item.kind && ref.id === item.id));
+function ContentPicker({ items, selected, tasks, onChange, label }: { items: LibraryItem[]; selected: OrganizationContentRef[]; tasks?: OrganizationPlanTaskInput[]; onChange: (refs: OrganizationContentRef[]) => void; label: string }) {
+  const selectedByKey = new Map(selected.map((ref) => [contentKey(ref), ref]));
+  const delegated = new Set(tasks?.flatMap((task) => !task.fromPackage && task.ref.kind === "delegated-task" ? [task.ref.id] : []));
+  const available = items.filter((item) => {
+    const ref = selectedByKey.get(contentKey(item));
+    return ref ? contentVersionKey(ref) === contentVersionKey(item) : item.availableForPlan && !item.standardEntryId &&
+      (item.kind !== "delegated-task" || !delegated.has(item.id));
+  });
   if (!available.length) return <p className="organization-plan-empty-content">Keine verfügbaren Inhalte</p>;
   return <fieldset className="organization-plan-checks organization-plan-content"><legend>{label}</legend>{available.map((item) => {
-    const checked = selected.some((ref) => ref.kind === item.kind && ref.id === item.id);
-    return <div className="organization-content-option" key={`${item.kind}:${item.id}`}>
-      <label title={item.notices.join(" · ")}><input type="checkbox" checked={checked} onChange={() => onChange(checked ? selected.filter((ref) => !(ref.kind === item.kind && ref.id === item.id)) : [...selected, { kind: item.kind, id: item.id }])} />{item.title}{item.version ? ` · v${item.version}` : ""}{item.notices.length > 0 && <small>{item.notices.join(", ")}</small>}</label>
+    const key = contentKey(item);
+    const selectedRef = selectedByKey.get(key);
+    return <div className="organization-content-option" key={key}>
+      <label title={item.notices.join(" · ")}><input type="checkbox" checked={!!selectedRef} onChange={() => onChange(selectedRef ? selected.filter((ref) => contentKey(ref) !== key) : [...selected, contentReference(item)])} />{organizationContentLabel(item)}{item.notices.length > 0 && <small>{item.notices.join(", ")}</small>}</label>
+      {selectedRef && <OrganizationStandardSelect reference={selectedRef} library={items}
+        onChange={(next) => onChange(selected.map((ref) => contentKey(ref) === key ? next : ref))} />}
       {(item.description || item.standards?.length || item.steps?.length) && <details><summary>Inhalt ansehen</summary>
         {item.description && <p>{item.description}</p>}
         {item.standards?.map((standard, index) => <article key={`${item.id}-standard-${index}`}><strong>{standard.title}</strong>{standard.decision && <span> · {standard.decision}</span>}{standard.criteria.length > 0 && <p>{standard.criteria.join(" · ")}</p>}{standard.implementation && <p>{standard.implementation}</p>}</article>)}

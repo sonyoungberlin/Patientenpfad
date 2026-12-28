@@ -34,6 +34,7 @@ export default async function AdminCheckpointDetailPage({
         title: checkpoint.title,
         description: checkpoint.description ?? "",
         orientationHint: checkpoint.orientationHint ?? "",
+        organizationallyDelegable: checkpoint.organizationallyDelegable ?? false,
         orientationAnchors: [...(checkpoint.orientationAnchors ?? [])],
       }}
       fixedId={checkpoint.id}

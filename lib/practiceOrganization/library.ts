@@ -1,7 +1,9 @@
 import { prisma } from "@/lib/prisma";
 import { parseChainDefinition, validateChainDefinition } from "@/lib/practiceChains/validate";
 import { isPublishedPracticeWorkflowSnapshot, type PublishedPracticeWorkflowSnapshot } from "@/lib/practiceProcesses/workflowSnapshot";
-import { contentKey, parseContentRefs, type OrganizationContentRef, type OrganizationTemplateStructure } from "./validation";
+import { listCaseProfilesFromLib } from "@/lib/practiceProcesses/caseProfileLibrary";
+import { listCheckpointsFromLib } from "@/lib/practiceProcesses/checkpointLibrary";
+import { contentKey, contentVersionKey, parseContentRefs, type OrganizationContentRef, type OrganizationTemplateStructure } from "./validation";
 
 type Standard = {
   title: string;
@@ -14,6 +16,7 @@ export type OrganizationLibraryItem = OrganizationContentRef & {
   title: string;
   description: string | null;
   version?: number;
+  origin?: string;
   selectable: boolean;
   availableForPlan: boolean;
   notices: string[];
@@ -42,7 +45,9 @@ export async function readOrganizationLibrary(practiceId: string, refs: Organiza
   const ids = (kind: OrganizationContentRef["kind"]) => [...new Set(refs.filter((ref) => ref.kind === kind).map((ref) => ref.id))];
   const chainIds = ids("chain");
   const blockIds = ids("block");
-  const [chainRows, blocks] = await Promise.all([
+  const profileIds = ids("case-profile");
+  const delegatedIds = new Set(ids("delegated-task"));
+  const [chainRows, blocks, centralProfiles, centralCheckpoints] = await Promise.all([
     browse || chainIds.length ? prisma.practiceCaseChain.findMany({
       where: { practice_id: practiceId, OR: [{ id: { in: chainIds } }, ...(browse ? [{ status: "READY" }] : [])], status: { in: ["READY", "DEACTIVATED"] } },
       select: { id: true, name: true, status: true, version: true, definition: true,
@@ -52,13 +57,15 @@ export async function readOrganizationLibrary(practiceId: string, refs: Organiza
       where: { practice_id: practiceId, ...(browse ? {} : { id: { in: blockIds } }) },
       select: { id: true, title: true, description: true, archived_at: true },
     }) : [],
+    browse || profileIds.length || delegatedIds.size ? listCaseProfilesFromLib() : [],
+    browse || delegatedIds.size ? listCheckpointsFromLib() : [],
   ]);
   const chains = chainRows.map((chain) => ({ ...chain, parsed: parseChainDefinition(chain.definition) }));
   const processIds = ids("process");
-  const entryIds = [...new Set([...processIds, ...chains.flatMap(({ parsed }) => parsed?.steps.map((step) => step.catalogEntryId) ?? [])])];
+  const entryIds = [...new Set([...processIds, ...refs.flatMap((ref) => ref.standardEntryId ?? []), ...chains.flatMap(({ parsed }) => parsed?.steps.map((step) => step.catalogEntryId) ?? [])])];
   const entries = browse || entryIds.length ? await prisma.practiceCatalogEntry.findMany({
     where: { practice_id: practiceId, OR: [{ id: { in: entryIds } }, ...(browse ? [{ is_catalog_active: true, is_current_version: true }] : [])] },
-    select: { id: true, title: true, description: true, version: true, snapshot: true, is_catalog_active: true, is_current_version: true },
+    select: { id: true, title: true, description: true, version: true, snapshot: true, is_catalog_active: true, is_current_version: true, catalog_case_id: true, source_case_profile_id: true },
   }) : [];
   const entryById = new Map(entries.map((entry) => [entry.id, entry]));
   const requestedProcesses = new Set(processIds);
@@ -76,7 +83,38 @@ export async function readOrganizationLibrary(practiceId: string, refs: Organiza
       ...(!entry.is_current_version ? ["Durch neuere Fassung ersetzt"] : []),
     ];
     items.push({ kind: "process", id: entry.id, title: entry.title, description: entry.description,
-      version: entry.version, selectable: notices.length === 0, availableForPlan: entry.is_catalog_active, notices, standards: projectStandards(snapshot) });
+      version: entry.version, origin: `Praxiskatalog · Reihe ${entry.catalog_case_id}`, selectable: notices.length === 0, availableForPlan: entry.is_catalog_active, notices, standards: projectStandards(snapshot) });
+  }
+
+  const marked = new Map(centralCheckpoints.filter((checkpoint) => checkpoint.organizationallyDelegable).map((checkpoint) => [checkpoint.id, checkpoint]));
+  const requestedVersions = new Set(refs.map(contentVersionKey));
+  for (const profile of centralProfiles) {
+    const base: OrganizationLibraryItem = { kind: "case-profile", id: profile.id, title: profile.title,
+      description: profile.description ?? null, origin: "Zentrale Bibliothek", selectable: true, availableForPlan: true,
+      notices: ["Kein veröffentlichter Praxisstandard verknüpft"] };
+    if (browse || profileIds.includes(profile.id)) {
+      items.push(base);
+      for (const entry of entries) {
+        if (entry.source_case_profile_id !== profile.id ||
+          !isPublishedPracticeWorkflowSnapshot(entry.snapshot) || entry.snapshot.caseProfileId !== profile.id) continue;
+        const linked = { ...base, standardEntryId: entry.id };
+        const selectable = entry.is_catalog_active && entry.is_current_version;
+        if (!requestedVersions.has(contentVersionKey(linked)) && !(browse && selectable)) continue;
+        items.push({ ...linked, version: entry.version, selectable, availableForPlan: entry.is_catalog_active,
+          origin: `Zentrale Bibliothek · Praxisstandard ${entry.title} · Reihe ${entry.catalog_case_id}`,
+          notices: !entry.is_catalog_active ? ["Verknüpfte Standardfassung deaktiviert"] :
+            entry.is_current_version ? ["Veröffentlichter Praxisstandard verknüpft"] : ["Ältere Standardfassung"],
+          standards: projectStandards(entry.snapshot) });
+      }
+    }
+    for (const { checkpointId } of profile.checkpointRefs) {
+      const checkpoint = marked.get(checkpointId);
+      const id = `${profile.id}:${checkpointId}`;
+      if (!checkpoint || id.length > 191 || (!browse && !delegatedIds.has(id))) continue;
+      items.push({ kind: "delegated-task", id, title: checkpoint.title, description: null,
+        origin: `Zentrale Bibliothek · ${profile.title}`, selectable: true, availableForPlan: true,
+        notices: [] });
+    }
   }
 
   for (const chain of chains) {
@@ -100,18 +138,18 @@ export async function readOrganizationLibrary(practiceId: string, refs: Organiza
     const availableForPlan = chain.status === "READY" && Boolean(complete) && !inactiveSteps;
     if (steps.some((step) => !entryById.get(step.processId)?.is_current_version)) notices.push("Enthält ältere Prozessfassungen");
     items.push({ kind: "chain", id: chain.id, title: chain.name, description: null,
-      version: chain.version, selectable, availableForPlan, notices, steps: complete ? steps : undefined });
+      version: chain.version, origin: `Praxisbibliothek · Kettenfassung ${chain.id}`, selectable, availableForPlan, notices, steps: complete ? steps : undefined });
   }
 
   return items.sort((left, right) => left.title.localeCompare(right.title, "de"));
 }
 
 export async function canAddOrganizationContent(practiceId: string, next: OrganizationContentRef[], previous: OrganizationContentRef[] = []): Promise<boolean> {
-  const retained = new Set(previous.map(contentKey));
-  const added = next.filter((ref) => !retained.has(contentKey(ref)));
+  const retained = new Set(previous.map(contentVersionKey));
+  const added = next.filter((ref) => !retained.has(contentVersionKey(ref)));
   if (!added.length) return true;
-  const selectable = new Set((await readOrganizationLibrary(practiceId, added)).filter((item) => item.selectable).map(contentKey));
-  return added.every((ref) => selectable.has(contentKey(ref)));
+  const selectable = new Set((await readOrganizationLibrary(practiceId, added)).filter((item) => item.selectable).map(contentVersionKey));
+  return added.every((ref) => selectable.has(contentVersionKey(ref)));
 }
 
 export async function validateTemplateContent(practiceId: string, next: OrganizationTemplateStructure, previous: OrganizationTemplateStructure | null = null): Promise<boolean> {
@@ -119,9 +157,9 @@ export async function validateTemplateContent(practiceId: string, next: Organiza
   const omissions: { groupId: string; refs: OrganizationContentRef[] }[] = [];
   for (const group of next.groups) {
     const prior = previous?.groups.find((entry) => entry.groupId === group.groupId);
-    const priorAdditions = new Set((prior?.additionalContent ?? []).map(contentKey));
+    const priorAdditions = new Set((prior?.additionalContent ?? []).map(contentVersionKey));
     const priorOmissions = new Set((prior?.omittedContent ?? []).map(contentKey));
-    additions.push(...(group.additionalContent ?? []).filter((ref) => !priorAdditions.has(contentKey(ref))));
+    additions.push(...(group.additionalContent ?? []).filter((ref) => !priorAdditions.has(contentVersionKey(ref))));
     const refs = (group.omittedContent ?? []).filter((ref) => !priorOmissions.has(contentKey(ref)));
     if (refs.length) omissions.push({ groupId: group.groupId, refs });
   }

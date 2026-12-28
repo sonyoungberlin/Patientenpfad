@@ -1449,6 +1449,7 @@ model LibraryCheckpoint {
   orientation_hint String?
   /// Array<{ id: string; text: string }>
   anchors          Json
+  organizationally_delegable Boolean @default(false)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 }

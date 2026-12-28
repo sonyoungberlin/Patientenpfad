@@ -27,6 +27,7 @@ export interface PracticeCheckpoint {
   readonly description?: string;
   /** Orientierungshinweis zur Anwendung des Checkpoints — kein fachlicher Definitionsbestandteil. */
   readonly orientationHint?: string;
+  readonly organizationallyDelegable?: boolean;
   readonly orientationAnchors?: readonly PracticeCheckpointAnchor[];
 }
 

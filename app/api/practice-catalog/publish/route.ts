@@ -18,7 +18,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let body: { sessionId?: unknown; title?: unknown; description?: unknown };
+  let body: { sessionId?: unknown; title?: unknown; description?: unknown; confirmNewSeries?: unknown };
   try {
     body = (await req.json()) as typeof body;
   } catch {
@@ -40,8 +40,10 @@ export async function POST(req: NextRequest) {
         typeof body.description === "string" ? body.description.trim() : undefined,
       practiceId,
       accountId: account.id,
+      confirmNewSeries: body.confirmNewSeries === true,
     });
 
+    if (!result.ok) return NextResponse.json(result, { status: 409 });
     if (result.alreadyPublished) {
       return NextResponse.json({ ok: true, id: result.id, alreadyPublished: true });
     }

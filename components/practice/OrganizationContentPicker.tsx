@@ -1,15 +1,35 @@
 "use client";
 
 import { useState } from "react";
-import { contentKey, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
+import { contentKey, contentReference, contentVersionKey, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
 import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
 
-const KIND_LABELS = { process: "Arbeitsprozess", chain: "Prozesskette", block: "Organisationsbaustein" };
+const KIND_LABELS = { process: "Arbeitsprozess", chain: "Prozesskette", block: "Organisationsbaustein", "case-profile": "Zentrales Fallprofil", "delegated-task": "Delegierbare Tätigkeit" };
+
+export function organizationContentLabel(item: OrganizationLibraryItem): string {
+  return [item.title, KIND_LABELS[item.kind], item.origin, item.version !== undefined ? `Fassung ${item.version}` : null].filter(Boolean).join(" · ");
+}
+
+export function OrganizationStandardSelect({ reference, library, disabled, onChange }: {
+  reference: OrganizationContentRef; library: OrganizationLibraryItem[]; disabled?: boolean; onChange: (ref: OrganizationContentRef) => void;
+}) {
+  if (reference.kind !== "case-profile") return null;
+  const standards = library.filter((item) => item.kind === reference.kind && item.id === reference.id && item.standardEntryId &&
+    (item.selectable || item.standardEntryId === reference.standardEntryId));
+  if (!standards.length && !reference.standardEntryId) return null;
+  return <label>Praxisstandard <select disabled={disabled} value={reference.standardEntryId ?? ""} onChange={(event) =>
+    onChange(contentReference({ ...reference, standardEntryId: event.target.value || undefined }))}>
+    <option value="">Nicht verknüpft</option>
+    {reference.standardEntryId && !standards.some((item) => item.standardEntryId === reference.standardEntryId) &&
+      <option value={reference.standardEntryId}>Verknüpfte Fassung nicht verfügbar</option>}
+    {standards.map((item) => <option key={item.standardEntryId} value={item.standardEntryId}>{organizationContentLabel(item)}</option>)}
+  </select></label>;
+}
 
 export function OrganizationContentPreview({ item, reference }: { item?: OrganizationLibraryItem; reference: OrganizationContentRef }) {
   if (!item) return <span>{KIND_LABELS[reference.kind]}: Quelle {reference.id} nicht verfügbar</span>;
   return <details>
-    <summary>{item.title} · {KIND_LABELS[item.kind]}{item.version !== undefined ? ` · Fassung ${item.version}` : ""}
+    <summary>{organizationContentLabel(item)}
       {item.notices.length ? ` · ${item.notices.join(", ")}` : ""}
     </summary>
     {item.description && <p>{item.description}</p>}
@@ -45,11 +65,11 @@ export default function OrganizationContentPicker({ label, library, selected, ex
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState("");
   const [choice, setChoice] = useState("");
-  const byKey = new Map(library.map((item) => [contentKey(item), item]));
+  const byKey = new Map(library.map((item) => [contentVersionKey(item), item]));
   const occupied = new Set([...selected, ...excluded].map(contentKey));
   const search = query.trim().toLocaleLowerCase("de");
-  const options = library.filter((item) => item.selectable && !occupied.has(contentKey(item)) &&
-    (!kind || item.kind === kind) && `${item.title} ${item.description ?? ""}`.toLocaleLowerCase("de").includes(search));
+  const options = library.filter((item) => item.selectable && !item.standardEntryId && !occupied.has(contentKey(item)) &&
+    (!kind || item.kind === kind) && `${organizationContentLabel(item)} ${item.description ?? ""}`.toLocaleLowerCase("de").includes(search));
   const current = options.find((item) => contentKey(item) === choice);
 
   function move(index: number, offset: number) {
@@ -63,10 +83,12 @@ export default function OrganizationContentPicker({ label, library, selected, ex
     <legend>{label}</legend>
     {selected.length > 0 && <ol>{selected.map((ref, index) => {
       const key = contentKey(ref);
-      const item = byKey.get(key);
+      const item = byKey.get(contentVersionKey(ref));
       const name = item?.title ?? KIND_LABELS[ref.kind];
       return <li key={key}>
         <OrganizationContentPreview item={item} reference={ref} />
+        <OrganizationStandardSelect reference={ref} library={library} disabled={disabled}
+          onChange={(next) => onChange(selected.map((entry, position) => position === index ? next : entry))} />
         <div className="practice-organization-actions">
           <button type="button" aria-label={`${name} nach oben`} title="Nach oben" disabled={disabled || index === 0} onClick={() => move(index, -1)}>↑</button>
           <button type="button" aria-label={`${name} nach unten`} title="Nach unten" disabled={disabled || index === selected.length - 1} onClick={() => move(index, 1)}>↓</button>
@@ -82,14 +104,14 @@ export default function OrganizationContentPicker({ label, library, selected, ex
     <label>Bibliotheksinhalt <select value={current ? choice : ""} onChange={(event) => setChoice(event.target.value)} disabled={disabled}>
       <option value="">{options.length ? "Inhalt auswählen" : "Keine passenden Inhalte"}</option>
       {options.map((item) => <option key={contentKey(item)} value={contentKey(item)}>
-        {item.title} · {KIND_LABELS[item.kind]}{item.version !== undefined ? ` · Fassung ${item.version}` : ""}
+        {organizationContentLabel(item)}
           {item.notices.length ? ` · ${item.notices.join(", ")}` : ""}
       </option>)}
     </select></label>
     {current && <OrganizationContentPreview item={current} reference={current} />}
     <button type="button" disabled={disabled || !current || selected.length >= 100} onClick={() => {
       if (!current) return;
-      onChange([...selected, { kind: current.kind, id: current.id }]);
+      onChange([...selected, contentReference(current)]);
       setChoice("");
     }}>Inhalt hinzufügen</button>
   </fieldset>;

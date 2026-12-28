@@ -47,6 +47,36 @@ beforeEach(() => {
 });
 
 describe("Organisationsplan-Snapshotbuilder", () => {
+  it("friert Fallprofil und Standardfassung getrennt ein und zählt delegierte Arbeit nur einmal je Paket", async () => {
+    const profile = { kind: "case-profile", id: "profile-1" } as const;
+    const delegated = { kind: "delegated-task", id: "profile-1:check-1" } as const;
+    const linked = { ...profile, standardEntryId: "process-1" };
+    const base = { ...profile, title: "Vorbereitung", description: null, availableForPlan: true, notices: ["Kein Standard verknüpft"] };
+    const standards = [{ title: "Arbeitsplatz", criteria: ["Kriterium"], implementation: "Material bereitstellen" }];
+    const linkedItem = { ...base, ...linked, version: 2, standards, notices: [] };
+    mockReadLibrary.mockResolvedValue([base, { ...delegated, title: "Arbeitsplatz vorbereiten", availableForPlan: true, description: null, notices: [] }]);
+    const input = { ...draft, groups: [{ ...draft.groups[0], content: [profile, delegated] }] };
+    const saved = await build(input);
+    expect(saved?.groups[0].tasks?.map(({ content }) => content.kind)).toEqual([profile.kind, delegated.kind]);
+    expect(isOrganizationPlanSnapshot(JSON.parse(JSON.stringify(saved)))).toBe(true);
+
+    mockReadLibrary.mockClear().mockResolvedValue([linkedItem]);
+    const unchanged = await build(input, { previous: saved! });
+    expect(mockReadLibrary).not.toHaveBeenCalled();
+    expect(unchanged?.groups[0].content).toEqual(saved?.groups[0].content);
+
+    const explicit = await build({ ...input, groups: [{ ...input.groups[0], content: [linked, delegated] }] }, { previous: saved! });
+    expect(explicit?.groups[0].content[0]).toMatchObject({ ...linked, version: 2, standards });
+    expect(explicit?.groups[0].tasks?.[0].content).toMatchObject({ ...linked, standards });
+    expect(explicit?.groups[0].tasks?.[1].content).not.toHaveProperty("standards");
+    expect(explicit?.groups[0].tasks).toHaveLength(2);
+    expect(isOrganizationPlanSnapshot(JSON.parse(JSON.stringify(explicit)))).toBe(true);
+
+    const duplicate = { ...task("duplicate", "Doppelt"), ref: delegated };
+    const invalid = { ...input, groups: [{ ...input.groups[0], tasks: [duplicate] }] };
+    expect(await build(invalid, { previous: saved! })).toBeNull();
+  });
+
   it("materialisiert nur ausdrücklich gesetzte Standardtage mit eindeutigen Instanzen und erhaltener Slot-Herkunft", () => {
     let id = 0;
     const group = { id: "group-1", name: "Früh", startMinuteOfDay: 480, endMinuteOfDay: 720,

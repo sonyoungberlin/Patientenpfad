@@ -40,6 +40,7 @@ function dbRowToCheckpoint(row: {
   title: string;
   description: string | null;
   orientation_hint: string | null;
+  organizationally_delegable?: boolean;
   anchors: unknown;
 }): PracticeCheckpoint {
   return {
@@ -47,6 +48,7 @@ function dbRowToCheckpoint(row: {
     title: row.title,
     ...(row.description != null ? { description: row.description } : {}),
     ...(row.orientation_hint != null ? { orientationHint: row.orientation_hint } : {}),
+    ...(row.organizationally_delegable ? { organizationallyDelegable: true } : {}),
     orientationAnchors: parseAnchors(row.anchors),
   };
 }
@@ -97,6 +99,7 @@ export interface CheckpointWriteInput {
   title: string;
   description: string;
   orientationHint: string;
+  organizationallyDelegable?: boolean;
   orientationAnchors: PracticeCheckpointAnchor[];
 }
 
@@ -111,12 +114,14 @@ export async function upsertLibraryCheckpoint(
     where: { id: input.id },
     update: {
       title: input.title,
+      organizationally_delegable: input.organizationallyDelegable,
       description: input.description || null,
       orientation_hint: input.orientationHint || null,
       anchors: input.orientationAnchors as unknown as object[],
     },
     create: {
       id: input.id,
+      organizationally_delegable: input.organizationallyDelegable,
       title: input.title,
       description: input.description || null,
       orientation_hint: input.orientationHint || null,

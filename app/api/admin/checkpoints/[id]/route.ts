@@ -53,6 +53,9 @@ export async function PUT(
   const description = typeof b.description === "string" ? b.description : "";
   const orientationHint = typeof b.orientationHint === "string" ? b.orientationHint : "";
   const orientationAnchors = b.orientationAnchors;
+  if (b.organizationallyDelegable !== undefined && typeof b.organizationallyDelegable !== "boolean") {
+    return NextResponse.json({ ok: false, error: "Ungültige organisatorische Kennzeichnung." }, { status: 422 });
+  }
 
   if (!title) {
     return NextResponse.json({ ok: false, error: "Titel ist erforderlich." }, { status: 422 });
@@ -83,6 +86,7 @@ export async function PUT(
     title,
     description,
     orientationHint,
+    organizationallyDelegable: b.organizationallyDelegable,
     orientationAnchors: normalizedAnchors,
   }).catch(() => null);
 

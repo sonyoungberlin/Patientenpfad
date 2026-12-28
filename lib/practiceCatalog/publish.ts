@@ -116,6 +116,19 @@ export async function publishToCatalog(
 
   try {
     const result = await prisma.$transaction(async (tx) => {
+      if (!session.source_catalog_entry_id && !input.confirmNewSeries) {
+        const existing = await tx.practiceCatalogEntry.findMany({
+          where: { practice_id: practiceId, is_current_version: true, OR: [
+            { title: { equals: title, mode: "insensitive" } },
+            { source_case_profile_id: rawSnapshot.caseProfileId },
+          ] },
+          orderBy: [{ title: "asc" }, { catalog_case_id: "asc" }],
+          select: { id: true, title: true, version: true, catalog_case_id: true, is_catalog_active: true },
+        });
+        if (existing.length) return { ok: false as const, existingSeries: existing.map((entry) => ({
+          id: entry.id, title: entry.title, version: entry.version, seriesId: entry.catalog_case_id, active: entry.is_catalog_active,
+        })) };
+      }
       if (nextVersion > 1) {
         await tx.practiceCatalogEntry.updateMany({
           where: { catalog_case_id: catalogCaseId, is_current_version: true },
@@ -142,15 +155,16 @@ export async function publishToCatalog(
 
       await tx.workflowSession.delete({ where: { id: sessionId } });
 
-      return entry;
-    });
+      return { ok: true as const, id: entry.id };
+    }, !session.source_catalog_entry_id && !input.confirmNewSeries ? { isolationLevel: "Serializable" } : undefined);
 
+    if (!result.ok) return result;
     newEntryId = result.id;
   } catch (err: unknown) {
     // @@unique([catalog_case_id, version]) Verletzung → Nebenläufigkeit
     const isUniqueViolation =
       err instanceof Error && err.message.includes("Unique constraint failed");
-    if (isUniqueViolation) {
+    if (isUniqueViolation || (err as { code?: string })?.code === "P2034") {
       const concurrentEntry = await prisma.practiceCatalogEntry.findFirst({
         where: { source_session_id: sessionId, practice_id: practiceId },
         select: { id: true },

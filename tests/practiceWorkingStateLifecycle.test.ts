@@ -9,6 +9,7 @@ jest.mock("@/lib/prisma", () => ({
     },
     practiceCatalogEntry: {
       findFirst: jest.fn(),
+      findMany: jest.fn(),
       create: jest.fn(),
       aggregate: jest.fn(),
       updateMany: jest.fn(),
@@ -45,6 +46,7 @@ const pm = prisma as unknown as {
   workflowSession: { findFirst: jest.Mock; create: jest.Mock; delete: jest.Mock };
   practiceCatalogEntry: {
     findFirst: jest.Mock;
+    findMany: jest.Mock;
     create: jest.Mock;
     aggregate: jest.Mock;
     updateMany: jest.Mock;
@@ -77,6 +79,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   pm.$transaction.mockImplementation(async (callback: (tx: typeof prisma) => unknown) => callback(prisma));
   pm.practiceCatalogEntry.aggregate.mockResolvedValue({ _max: { version: 1 } });
+  pm.practiceCatalogEntry.findMany.mockResolvedValue([]);
   pm.practiceCatalogEntry.create.mockResolvedValue({ id: "entry-2" });
   pm.workflowSession.create.mockResolvedValue({ id: "session-1" });
   pm.workflowSession.delete.mockResolvedValue({ id: "session-1" });
@@ -192,6 +195,18 @@ describe("practice working-state lifecycle", () => {
     expect(pm.workflowSession.delete).toHaveBeenCalledWith({ where: { id: "session-1" } });
   });
 
+  it("übernimmt einen vorhandenen Entwurf nur für die ausdrücklich gewählte Ausgangsfassung", async () => {
+    const revision = input({ sourceCatalogEntryId: "entry-1" });
+    pm.workflowSession.findFirst.mockResolvedValueOnce({ id: "open", source_catalog_entry_id: null })
+      .mockResolvedValueOnce({ id: "other-revision", source_catalog_entry_id: "entry-2" })
+      .mockResolvedValueOnce({ id: "same-revision", source_catalog_entry_id: "entry-1" });
+    await expect(ensurePracticeWorkingSession(revision)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(ensurePracticeWorkingSession(revision)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(ensurePracticeWorkingSession(revision)).resolves.toEqual({ id: "same-revision", alreadyExists: true });
+    expect(pm.workflowSession.create).not.toHaveBeenCalled();
+    expect(pm.workflowSession.delete).not.toHaveBeenCalled();
+  });
+
   it("blockiert Publish solange eine Praxisdefinition eine stale Anchor-ID enthält", async () => {
     pm.practiceCatalogEntry.findFirst.mockResolvedValue(null);
     pm.workflowSession.findFirst.mockResolvedValue({
@@ -215,6 +230,41 @@ describe("practice working-state lifecycle", () => {
     })).rejects.toMatchObject({ statusCode: 422 });
     expect(pm.practiceCatalogEntry.create).not.toHaveBeenCalled();
     expect(pm.workflowSession.delete).not.toHaveBeenCalled();
+  });
+
+  it("warnt vor vorhandenen Reihen und legt erst nach ausdrücklicher Bestätigung eine neue Fassung 1 an", async () => {
+    pm.practiceCatalogEntry.findFirst.mockResolvedValue(null);
+    pm.workflowSession.findFirst.mockResolvedValue({ id: "session-1", source_catalog_entry_id: null,
+      process_snapshot: { ...snapshot, checkpoints: [{ ...snapshot.checkpoints[0], decision: "PFLICHT" }] } });
+    pm.practiceCatalogEntry.findMany.mockResolvedValue([{ id: "entry-1", title: "Fall A", version: 2,
+      catalog_case_id: "series-1", is_catalog_active: true }]);
+    const params = { sessionId: "session-1", title: "Fall A", practiceId: "practice-1", accountId: "account-1" };
+
+    await expect(publishToCatalog(params)).resolves.toEqual({ ok: false,
+      existingSeries: [{ id: "entry-1", title: "Fall A", version: 2, seriesId: "series-1", active: true }] });
+    expect(pm.practiceCatalogEntry.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {
+      practice_id: "practice-1", is_current_version: true,
+      OR: [{ title: { equals: "Fall A", mode: "insensitive" } }, { source_case_profile_id: "case-a" }],
+    } }));
+    expect(pm.practiceCatalogEntry.create).not.toHaveBeenCalled();
+    expect(pm.workflowSession.delete).not.toHaveBeenCalled();
+
+    await expect(publishToCatalog({ ...params, confirmNewSeries: true })).resolves.toMatchObject({ ok: true });
+    expect(pm.practiceCatalogEntry.create.mock.calls[0][0].data).toMatchObject({ version: 1, source_case_profile_id: "case-a" });
+    expect(pm.practiceCatalogEntry.create.mock.calls[0][0].data.catalog_case_id).not.toBe("series-1");
+    expect(pm.practiceCatalogEntry.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("publiziert einen Revisionsentwurf weiterhin in seiner bestehenden Reihe", async () => {
+    pm.practiceCatalogEntry.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ catalog_case_id: "series-1" });
+    pm.workflowSession.findFirst.mockResolvedValue({ id: "session-1", source_catalog_entry_id: "entry-1",
+      process_snapshot: { ...snapshot, checkpoints: [{ ...snapshot.checkpoints[0], decision: "PFLICHT" }] } });
+
+    await expect(publishToCatalog({ sessionId: "session-1", title: "Fall A", practiceId: "practice-1", accountId: "account-1" }))
+      .resolves.toMatchObject({ ok: true });
+    expect(pm.practiceCatalogEntry.findMany).not.toHaveBeenCalled();
+    expect(pm.practiceCatalogEntry.create.mock.calls[0][0].data).toMatchObject({ catalog_case_id: "series-1", version: 2 });
+    expect(pm.practiceCatalogEntry.updateMany).toHaveBeenCalledTimes(1);
   });
 
   it("9. liefert beim Publish-Retry den bestehenden Eintrag ohne Duplikat", async () => {

@@ -32,11 +32,15 @@ export type PublishToCatalogInput = {
   description?: string;
   practiceId: string;
   accountId: string;
+  confirmNewSeries?: boolean;
 };
+
+export type ExistingCatalogSeries = { id: string; title: string; version: number; seriesId: string; active: boolean };
 
 export type PublishToCatalogResult =
   | { ok: true; id: string; alreadyPublished?: false }
-  | { ok: true; id: string; alreadyPublished: true };
+  | { ok: true; id: string; alreadyPublished: true }
+  | { ok: false; existingSeries: ExistingCatalogSeries[] };
 
 // ─── start-revision ──────────────────────────────────────────────────────────
 

@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { randomUUID } from "node:crypto";
-import { contentKey, parseReplacements, replacementActions, validateTemplateStructure, type OrganizationContentRef, type OrganizationReplacement } from "@/lib/practiceOrganization/validation";
+import { contentKey, contentReference, contentVersionKey, parseReplacements, replacementActions, validateTemplateStructure, type OrganizationContentRef, type OrganizationReplacement } from "@/lib/practiceOrganization/validation";
 import { readOrganizationLibrary } from "@/lib/practiceOrganization/library";
 import { readPlanTaskProfiles } from "./organizationPlanProfiles";
 import { organizationPlanRuleReferenceKeys } from "./organizationPlanRuleSelection";
@@ -53,15 +53,15 @@ export async function buildOrganizationPlanSnapshot(input: {
     if (fn.suggestedPerson) priorPeople.set(fn.suggestedPerson.id, fn.suggestedPerson);
   }
   const priorContent = new Map<string, OrganizationPlanContentSnapshot>();
-  for (const content of (previous?.groups.flatMap((group) => group.content) ?? [])) priorContent.set(contentKey(content), content);
+  for (const content of (previous?.groups.flatMap((group) => group.content) ?? [])) priorContent.set(contentVersionKey(content), content);
   for (const fn of [...(previous?.groups.flatMap((group) => group.functions) ?? []), ...(previous?.ungroupedFunctions ?? [])]) {
-    for (const content of fn.content) priorContent.set(contentKey(content), content);
+    for (const content of fn.content) priorContent.set(contentVersionKey(content), content);
   }
   for (const pkg of priorPackages) for (const task of pkg.tasks ?? []) {
-    priorContent.set(contentKey(task.content), task.content);
+    priorContent.set(contentVersionKey(task.content), task.content);
     if (task.assignedPerson) priorPeople.set(task.assignedPerson.id, task.assignedPerson);
   }
-  for (const pkg of priorPackages) for (const rule of pkg.replacements ?? []) if (rule.content) priorContent.set(contentKey(rule.content), rule.content);
+  for (const pkg of priorPackages) for (const rule of pkg.replacements ?? []) if (rule.content) priorContent.set(contentVersionKey(rule.content), rule.content);
 
   const groupsInput = input.draft.groups;
   const groupIds = [...new Set(groupsInput.flatMap((group) => group.sourceGroupId ? [group.sourceGroupId] : []))];
@@ -132,7 +132,7 @@ export async function buildOrganizationPlanSnapshot(input: {
   const rules = [...candidates.values()].flat();
   const alternativeGroupIds = [...new Set(rules.flatMap(({ groupId }) => groupId ? [groupId] : []))];
   const alternativeAreaIds = [...new Set(rules.flatMap(({ areaId }) => areaId ? [areaId] : []))];
-  const newRefs = [...refs, ...replacementActions(rules)].filter((ref) => !priorContent.has(contentKey(ref)));
+  const newRefs = [...refs, ...replacementActions(rules)].filter((ref) => !priorContent.has(contentVersionKey(ref)));
   const [library, alternativeGroups, alternativeAreas] = await Promise.all([
     newRefs.length ? readOrganizationLibrary(input.practiceId, newRefs) : [],
     alternativeGroupIds.length ? prisma.practiceOrganizationGroup.findMany({ where: { practice_id: input.practiceId, id: { in: alternativeGroupIds } }, select: { id: true, name: true } }) : [],
@@ -151,21 +151,21 @@ export async function buildOrganizationPlanSnapshot(input: {
     ...priorPeople,
   ]);
   if (personIds.some((id) => !peopleById.has(id))) return null;
-  const libraryByKey = new Map(library.map((item) => [contentKey(item), item]));
+  const libraryByKey = new Map(library.map((item) => [contentVersionKey(item), item]));
 
   function snapshotContent(contentRefs: OrganizationContentRef[]): OrganizationPlanContentSnapshot[] | null {
     const result: OrganizationPlanContentSnapshot[] = [];
     for (const ref of contentRefs) {
-      const existing = priorContent.get(contentKey(ref));
+      const existing = priorContent.get(contentVersionKey(ref));
       if (existing) {
         result.push(existing);
         continue;
       }
-      const item = libraryByKey.get(contentKey(ref));
+      const item = libraryByKey.get(contentVersionKey(ref));
       if (!item || !item.availableForPlan) return null;
       result.push({
-        kind: item.kind,
-        id: item.id,
+        ...contentReference(item),
+        ...(item.origin ? { origin: item.origin } : {}),
         title: item.title,
         description: item.description,
         version: item.version ?? null,
@@ -213,9 +213,11 @@ export async function buildOrganizationPlanSnapshot(input: {
     const old = priorPackageById.get(pkg.id);
     if (old && !old.tasks && !pkg.tasks) return undefined;
     const keys = new Set(pkg.content.map(contentKey));
+    const packageRefs = new Map(pkg.content.map((ref) => [contentKey(ref), ref]));
     const entries = (pkg.tasks ?? old?.tasks?.map(({ content, assignedPerson, ...task }) => ({
       ...task, ref: content, assignedPersonId: assignedPerson?.id ?? null,
-    })) ?? []).filter((task) => !task.fromPackage || keys.has(contentKey(task.ref)));
+    })) ?? []).filter((task) => !task.fromPackage || keys.has(contentKey(task.ref)))
+      .map((task) => task.fromPackage ? { ...task, ref: packageRefs.get(contentKey(task.ref))! } : task);
     const standardKeys = new Set(entries.filter((entry) => entry.fromPackage).map((entry) => contentKey(entry.ref)));
     if (standardKeys.size !== entries.filter((entry) => entry.fromPackage).length) return null;
     for (const ref of pkg.content) {
@@ -226,20 +228,26 @@ export async function buildOrganizationPlanSnapshot(input: {
     }
     const tasks: OrganizationPlanTask[] = [];
     const adopted = new Set<string>();
+    const delegated = new Set<string>();
     for (const { ref, assignedPersonId, id, context, startMinuteOfDay, endMinuteOfDay, flexible, replacementId, replacesTaskId, fromPackage } of entries) {
       const original = old?.tasks?.find((task) => task.id === id);
       if (original && (contentKey(original.content) !== contentKey(ref) || original.replacementId !== replacementId ||
         original.replacesTaskId !== replacesTaskId || original.fromPackage !== fromPackage)) return null;
       const rule = replacementId ? replacements?.find((entry) => entry.id === replacementId) : undefined;
       if (replacementId) {
-        if (!rule?.content || !rule.action || contentKey(rule.action) !== contentKey(ref)) return null;
+        if (!rule?.content || !rule.action || contentVersionKey(rule.action) !== contentVersionKey(ref)) return null;
         const target = entries.find((task) => task.id === replacesTaskId && !task.replacementId);
         if (!original && (rule.task ? !target || contentKey(target.ref) !== contentKey(rule.task) : replacesTaskId !== undefined)) return null;
         const adoptionKey = JSON.stringify([replacementId, replacesTaskId]);
         if (adopted.has(adoptionKey)) return null;
         adopted.add(adoptionKey);
       }
-      const content = original?.content ?? rule?.content ?? snapshotContent([ref])?.[0];
+      if (ref.kind === "delegated-task") {
+        if (delegated.has(ref.id)) return null;
+        delegated.add(ref.id);
+      }
+      const content = original && contentVersionKey(original.content) === contentVersionKey(ref)
+        ? original.content : rule?.content ?? snapshotContent([ref])?.[0];
       if (!content) return null;
       tasks.push({ id, context, startMinuteOfDay, endMinuteOfDay, ...(flexible === undefined ? {} : { flexible }), content,
         assignedPerson: assignedPersonId ? peopleById.get(assignedPersonId)! : null,

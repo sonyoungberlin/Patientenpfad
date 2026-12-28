@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requirePracticeOrganizationOwner } from "@/lib/practiceOrganization/access";
 import { parseTaskProfile } from "@/lib/practiceOrganization/taskProfile";
 import { templateReplacements, validateReplacementReferences } from "@/lib/practiceOrganization/replacements";
-import { contentKey, parseOrganizationRuleDefinition, parseReplacements, replacementActions, type OrganizationRuleRef } from "@/lib/practiceOrganization/validation";
+import { contentKey, isOrganizationContentRef, parseOrganizationRuleDefinition, parseReplacements, replacementActions } from "@/lib/practiceOrganization/validation";
 import { canAddOrganizationContent, readOrganizationLibrary, templateContentRefs, validateTemplateContent } from "@/lib/practiceOrganization/library";
 import {
   parseContentRefs,
@@ -243,8 +243,7 @@ async function hasOrganizationRuleReferences(
     : definition.scope ? [definition.scope] : [];
   const areaIds = [...new Set(refs.flatMap((ref) => ref.kind === "area" ? [ref.id] : []))];
   const groupIds = [...new Set(refs.flatMap((ref) => ref.kind === "group" ? [ref.id] : []))];
-  const contentRefs = refs.filter((ref): ref is Extract<OrganizationRuleRef, { kind: "process" | "chain" | "block" }> =>
-    ref.kind === "process" || ref.kind === "chain" || ref.kind === "block");
+  const contentRefs = refs.filter(isOrganizationContentRef);
   const [areas, groups, library] = await Promise.all([
     areaIds.length ? prisma.practicePlanningArea.findMany({ where: { practice_id: practiceId, id: { in: areaIds }, archived_at: null }, select: { id: true } }) : [],
     groupIds.length ? prisma.practiceOrganizationGroup.findMany({ where: { practice_id: practiceId, id: { in: groupIds }, archived_at: null }, select: { id: true } }) : [],
@@ -258,8 +257,7 @@ function ruleContentRefs(definition: NonNullable<ReturnType<typeof parseOrganiza
   const refs = definition.type === "minimum_count"
     ? [definition.trigger, definition.target]
     : definition.scope ? [definition.scope] : [];
-  return refs.filter((ref): ref is Extract<OrganizationRuleRef, { kind: "process" | "chain" | "block" }> =>
-    ref.kind === "process" || ref.kind === "chain" || ref.kind === "block");
+  return refs.filter(isOrganizationContentRef);
 }
 
 async function hasTemplateReferences(practiceId: string, structure: NonNullable<ReturnType<typeof validateTemplateStructure>>): Promise<boolean> {

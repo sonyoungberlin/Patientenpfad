@@ -51,6 +51,9 @@ export async function POST(req: NextRequest) {
   const description = typeof b.description === "string" ? b.description : "";
   const orientationHint = typeof b.orientationHint === "string" ? b.orientationHint : "";
   const orientationAnchors = b.orientationAnchors;
+  if (b.organizationallyDelegable !== undefined && typeof b.organizationallyDelegable !== "boolean") {
+    return NextResponse.json({ ok: false, error: "Ungültige organisatorische Kennzeichnung." }, { status: 422 });
+  }
 
   if (!id || !VALID_ID.test(id)) {
     return NextResponse.json(
@@ -88,6 +91,7 @@ export async function POST(req: NextRequest) {
     title,
     description,
     orientationHint,
+    organizationallyDelegable: b.organizationallyDelegable,
     orientationAnchors,
   });
 

@@ -20,6 +20,7 @@ import {
   type OrganizationRuleDefinition,
   type OrganizationRuleRef,
   type OrganizationTemplateStructure,
+  contentVersionKey, isOrganizationContentRef,
 } from "@/lib/practiceOrganization/validation";
 
 type RouteContext = { params: Promise<{ kind: string; id: string }> };
@@ -103,7 +104,7 @@ async function validateOrganizationRuleReferences(
   const previousBySlot = new Map(organizationRuleReferenceEntries(previous).map(({ slot, ref }) => [slot, ref]));
   const areaIds = [...new Set(currentEntries.flatMap(({ ref }) => ref.kind === "area" ? [ref.id] : []))];
   const groupIds = [...new Set(currentEntries.flatMap(({ ref }) => ref.kind === "group" ? [ref.id] : []))];
-  const contentRefs = currentEntries.flatMap(({ ref }) => ref.kind === "process" || ref.kind === "chain" || ref.kind === "block" ? [ref] : []);
+  const contentRefs = currentEntries.map(({ ref }) => ref).filter(isOrganizationContentRef);
   const [areas, groups, library] = await Promise.all([
     areaIds.length ? prisma.practicePlanningArea.findMany({ where: { practice_id: practiceId, id: { in: areaIds } }, select: { id: true, archived_at: true } }) : [],
     groupIds.length ? prisma.practiceOrganizationGroup.findMany({ where: { practice_id: practiceId, id: { in: groupIds } }, select: { id: true, archived_at: true } }) : [],
@@ -111,7 +112,7 @@ async function validateOrganizationRuleReferences(
   ]);
   const areaById = new Map(areas.map((area) => [area.id, area]));
   const groupById = new Map(groups.map((group) => [group.id, group]));
-  const libraryByKey = new Map(library.map((item) => [`${item.kind}:${item.id}`, item]));
+  const libraryByKey = new Map(library.map((item) => [contentVersionKey(item), item]));
   return currentEntries.every(({ slot, ref }) => {
     const unchanged = previousBySlot.get(slot);
     const retained = unchanged?.kind === ref.kind && unchanged.id === ref.id;
@@ -124,7 +125,7 @@ async function validateOrganizationRuleReferences(
       const group = groupById.get(ref.id);
       return Boolean(group) && (!mustBeSelectable || group?.archived_at === null);
     }
-    const item = libraryByKey.get(`${ref.kind}:${ref.id}`);
+    const item = isOrganizationContentRef(ref) ? libraryByKey.get(contentVersionKey(ref)) : undefined;
     return Boolean(item) && (!mustBeSelectable || item?.selectable === true);
   });
 }

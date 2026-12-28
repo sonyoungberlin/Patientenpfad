@@ -122,7 +122,7 @@ export default function OrganizationPlanVariantControls({ title, origin, source,
           const profile = profiles.find(({ personId }) => personId === event.target.value);
           if (profile) updatePerson({ ...person, profile: { ...profile, personId: person.id } });
         }}><option value="">Profil auswählen</option>{profiles.map(({ personId }) => <option key={personId} value={personId}>{personLabel(personId)}</option>)}</select></label>}
-        {library.filter((item) => item.selectable || person.profile.included.some((ref) => contentKey(ref) === contentKey(item)) || person.profile.excluded.some((ref) => contentKey(ref) === contentKey(item))).map(({ kind, id, title: itemTitle }) => {
+        {library.filter((item) => !item.standardEntryId && (item.selectable || person.profile.included.some((ref) => contentKey(ref) === contentKey(item)) || person.profile.excluded.some((ref) => contentKey(ref) === contentKey(item)))).map(({ kind, id, title: itemTitle }) => {
           const ref = { kind, id };
           return <label key={contentKey(ref)}>{itemTitle} <select value={person.profile.excluded.some((entry) => contentKey(entry) === contentKey(ref)) ? "excluded" : person.profile.included.some((entry) => contentKey(entry) === contentKey(ref)) ? "included" : "unknown"}
             onChange={(event) => profileChoice(person, ref, event.target.value)}><option value="unknown">Nicht festgelegt</option><option value="included">Geeignet</option><option value="excluded">Ausgeschlossen</option></select></label>;

@@ -44,7 +44,7 @@ describe("Labelbearbeitung im Checkpoint-Editor", () => {
       initialLabels: [{ id: "label-a", name: "Fachlich prüfen" }],
     });
 
-    await act(async () => { container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
+    await act(async () => { container.querySelector<HTMLInputElement>('input[type="checkbox"]:not([name="organizationallyDelegable"])')!.click(); });
     await act(async () => { saveButton(container).click(); });
 
     expect(global.fetch).toHaveBeenCalledTimes(1);
@@ -67,7 +67,7 @@ describe("Labelbearbeitung im Checkpoint-Editor", () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
       setter?.call(title, "Geänderter Checkpoint");
       title.dispatchEvent(new Event("input", { bubbles: true }));
-      container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+      container.querySelector<HTMLInputElement>('input[type="checkbox"]:not([name="organizationallyDelegable"])')!.click();
     });
     await act(async () => { saveButton(container).click(); });
 
@@ -89,7 +89,7 @@ describe("Labelbearbeitung im Checkpoint-Editor", () => {
       returnTo: "/admin/practice-processes/checkpoints?view=labels&open=label-a",
     });
 
-    await act(async () => { container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
+    await act(async () => { container.querySelector<HTMLInputElement>('input[type="checkbox"]:not([name="organizationallyDelegable"])')!.click(); });
     await act(async () => { saveButton(container).click(); });
 
     expect(global.fetch).toHaveBeenNthCalledWith(1, "/api/admin/checkpoints", expect.objectContaining({ method: "POST" }));
@@ -115,7 +115,7 @@ describe("Labelbearbeitung im Checkpoint-Editor", () => {
       await Promise.resolve();
     });
 
-    expect(container.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true);
+    expect(container.querySelector<HTMLInputElement>('input[type="checkbox"]:not([name="organizationallyDelegable"])')?.checked).toBe(true);
     await act(async () => { saveButton(container).click(); });
     expect(global.fetch).toHaveBeenNthCalledWith(1, "/api/admin/checkpoint-labels", expect.objectContaining({ method: "POST" }));
     expect(global.fetch).toHaveBeenNthCalledWith(2, "/api/admin/checkpoints", expect.objectContaining({ method: "POST" }));

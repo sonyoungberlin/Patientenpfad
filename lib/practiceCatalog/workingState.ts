@@ -17,15 +17,22 @@ export async function ensurePracticeWorkingSession(
     throw Object.assign(new Error("Kein Praxiskontext vorhanden."), { statusCode: 403 });
   }
 
+  function reuse(session: { id: string; source_catalog_entry_id: string | null }) {
+    if (input.sourceCatalogEntryId && session.source_catalog_entry_id !== input.sourceCatalogEntryId) {
+      throw Object.assign(new Error("Zu diesem Fallprofil ist bereits ein anderer Entwurf offen. Bearbeiten oder verwerfen Sie diesen, bevor Sie die gewählte Fassung revidieren."), { statusCode: 409 });
+    }
+    return { id: session.id, alreadyExists: true };
+  }
+
   const existing = await prisma.workflowSession.findFirst({
     where: {
       owner_practice_id: input.practiceId,
       case_profile_id: input.caseProfileId,
     },
-    select: { id: true },
+    select: { id: true, source_catalog_entry_id: true },
   });
 
-  if (existing) return { id: existing.id, alreadyExists: true };
+  if (existing) return reuse(existing);
 
   try {
     const created = await prisma.workflowSession.create({
@@ -53,9 +60,9 @@ export async function ensurePracticeWorkingSession(
         owner_practice_id: input.practiceId,
         case_profile_id: input.caseProfileId,
       },
-      select: { id: true },
+      select: { id: true, source_catalog_entry_id: true },
     });
     if (!concurrent) throw error;
-    return { id: concurrent.id, alreadyExists: true };
+    return reuse(concurrent);
   }
 }

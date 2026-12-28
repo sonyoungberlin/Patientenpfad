@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { contentKey, parseReplacements, type OrganizationContentRef, type OrganizationFunctionSlot, type OrganizationReplacement, type OrganizationRuleDefinition, type OrganizationRuleRef, type OrganizationTemplateGroup, type OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
+import { contentKey, contentVersionKey, parseReplacements, type OrganizationContentRef, type OrganizationFunctionSlot, type OrganizationReplacement, type OrganizationRuleDefinition, type OrganizationRuleRef, type OrganizationTemplateGroup, type OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
 import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
 import { emptyTaskProfile, type TaskProfile } from "@/lib/practiceOrganization/taskProfile";
-import OrganizationContentPicker, { OrganizationContentPreview } from "./OrganizationContentPicker";
+import OrganizationContentPicker, { organizationContentLabel, OrganizationContentPreview } from "./OrganizationContentPicker";
 import TaskProfileEditor from "./TaskProfileEditor";
 import OrganizationReplacementEditor from "./OrganizationReplacementEditor";
 
@@ -420,7 +420,7 @@ export default function OrganizationSettingsClient() {
           const ruleOptions: RuleOption[] = [
             ...activeAreas.map((area) => ({ value: `area:${area.id}`, label: `Bereich · ${area.name}`, ref: { kind: "area" as const, id: area.id }, selectable: true })),
             ...activeGroups.map((group) => ({ value: `group:${group.id}`, label: `Gruppe · ${group.name}`, ref: { kind: "group" as const, id: group.id }, selectable: true })),
-            ...library.filter((item) => item.selectable).map((item) => ({ value: `${item.kind}:${item.id}`, label: `Bibliothek · ${item.title}`, ref: { kind: item.kind, id: item.id }, selectable: true })),
+            ...library.filter((item) => item.selectable && !item.standardEntryId).map((item) => ({ value: contentKey(item), label: organizationContentLabel(item), ref: { kind: item.kind, id: item.id }, selectable: true })),
           ];
           return <>
             <OrganizationRuleEditor options={ruleOptions} busy={busy} submitLabel="Regel hinzufügen"
@@ -592,7 +592,7 @@ function TemplateEditor({ template, groups, areas, library, blocks, people, busy
   const [newAssignedPersonId, setNewAssignedPersonId] = useState("");
   const availableGroups = groups.filter((group) => !group.archived_at);
   const blockOptions = blocks.map((block) => ({ id: block.id, label: `${block.title}${block.archived_at ? " (archiviert)" : ""}` }));
-  const libraryByKey = new Map(library.map((item) => [contentKey(item), item]));
+  const libraryByKey = new Map(library.map((item) => [contentVersionKey(item), item]));
 
   function changeContent(groupId: string, update: Pick<OrganizationTemplateGroup, "additionalContent" | "omittedContent">) {
     setStructure((current) => ({ ...current, version: current.version < 2 ? 2 : current.version, groups: current.groups.map((group) =>
@@ -745,7 +745,7 @@ function TemplateEditor({ template, groups, areas, library, blocks, people, busy
           <legend>Standardinhalte der Gruppe</legend>
           {[...defaults, ...omitted.filter((ref) => !defaultKeys.has(contentKey(ref)))].map((ref) => {
             const key = contentKey(ref);
-            const item = libraryByKey.get(key);
+            const item = libraryByKey.get(contentVersionKey(ref));
             const isOmitted = omissionsByKey.has(key);
             return <div key={key}>
               <OrganizationContentPreview reference={ref} item={item} />

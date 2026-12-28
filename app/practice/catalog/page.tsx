@@ -56,7 +56,7 @@ export default async function PracticeCatalogPage() {
                 <div style={{ display: "flex", alignItems: "baseline", gap: "0.5rem" }}>
                   <strong>{entry.title}</strong>
                   <span className="text-muted text-small">
-                    v{entry.version} · {entry.published_at.toISOString().slice(0, 10)}
+                    Fassung {entry.version} · {entry.published_at.toISOString().slice(0, 10)} · Reihe {entry.catalog_case_id}
                   </span>
                 </div>
                 {entry.description && (

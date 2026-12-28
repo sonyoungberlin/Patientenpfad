@@ -1,6 +1,15 @@
-export type OrganizationContentRef = { kind: "process" | "chain" | "block"; id: string };
+export const ORGANIZATION_CONTENT_KINDS = ["process", "chain", "block", "case-profile", "delegated-task"] as const;
+export type OrganizationContentRef = { kind: typeof ORGANIZATION_CONTENT_KINDS[number]; id: string; standardEntryId?: string };
+
+export function isOrganizationContentKind(value: unknown): value is OrganizationContentRef["kind"] {
+  return ORGANIZATION_CONTENT_KINDS.some((kind) => kind === value);
+}
 
 export type OrganizationRuleRef = OrganizationContentRef | { kind: "area" | "group"; id: string };
+
+export function isOrganizationContentRef(ref: OrganizationRuleRef): ref is OrganizationContentRef {
+  return isOrganizationContentKind(ref.kind);
+}
 export type OrganizationRuleDefinition =
   | {
       type: "minimum_count";
@@ -40,7 +49,7 @@ export function parseOrganizationRuleRef(value: unknown): OrganizationRuleRef | 
   if (!isRecord(value) || typeof value.id !== "string" || !parseIdList([value.id])) return null;
   if (value.kind === "area" || value.kind === "group") return { kind: value.kind, id: value.id };
   const content = parseContentRefs([value]);
-  return content?.[0] ?? null;
+  return content ? { kind: content[0].kind, id: content[0].id } : null;
 }
 
 function isPositiveCount(value: unknown): value is number {
@@ -58,14 +67,25 @@ export function contentKey(ref: OrganizationContentRef): string {
   return `${ref.kind}:${ref.id}`;
 }
 
+export function contentVersionKey(ref: OrganizationContentRef): string {
+  return JSON.stringify([contentKey(ref), ref.standardEntryId ?? null]);
+}
+
+export function contentReference({ kind, id, standardEntryId }: OrganizationContentRef): OrganizationContentRef {
+  return { kind, id, ...(standardEntryId === undefined ? {} : { standardEntryId }) };
+}
+
 export function parseContentRefs(value: unknown, maximum = 100): OrganizationContentRef[] | null {
   if (!Array.isArray(value) || value.length > maximum) return null;
   const keys = new Set<string>();
   const refs: OrganizationContentRef[] = [];
   for (const entry of value) {
-    if (!isRecord(entry) || (entry.kind !== "process" && entry.kind !== "chain" && entry.kind !== "block") ||
+    if (!isRecord(entry) || !isOrganizationContentKind(entry.kind) ||
       typeof entry.id !== "string" || !entry.id.trim() || entry.id.length > 191) return null;
-    const ref: OrganizationContentRef = { kind: entry.kind, id: entry.id };
+    const standardEntryId = entry.standardEntryId;
+    if (standardEntryId !== undefined && (entry.kind !== "case-profile" ||
+      typeof standardEntryId !== "string" || !parseIdList([standardEntryId]))) return null;
+    const ref = contentReference({ kind: entry.kind, id: entry.id, standardEntryId });
     const key = contentKey(ref);
     if (keys.has(key)) return null;
     keys.add(key);
