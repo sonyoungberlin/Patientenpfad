@@ -79,6 +79,7 @@ export type OrganizationPlanPersonSnapshot = {
   name: string;
   initials: string;
   color: string;
+  hypothetical?: true;
 };
 
 export type OrganizationPlanGroupSnapshot = {
@@ -107,6 +108,7 @@ export type OrganizationPlanSnapshot = {
   ungroupedFunctions: OrganizationPlanFunction[];
   taskProfiles?: OrganizationPlanTaskProfile[];
   organizationRules?: OrganizationPlanRuleSnapshot[];
+  strategicVariant?: OrganizationPlanStrategicVariant;
 };
 
 export type OrganizationPlanTaskProfile = {
@@ -114,6 +116,13 @@ export type OrganizationPlanTaskProfile = {
   included: OrganizationContentRef[];
   excluded: OrganizationContentRef[];
   pending?: OrganizationContentRef[];
+};
+
+export type OrganizationPlanStrategicVariant = {
+  source: string;
+  sourceIntervals: { personId: string; startAt: string; endAt: string }[];
+  intervals: { personId: string; startAt: string; endAt: string }[];
+  people: (OrganizationPlanPersonSnapshot & { hypothetical: true; areaIds: string[]; profile: OrganizationPlanTaskProfile })[];
 };
 
 export type OrganizationPlanRuleSnapshot = {
@@ -190,7 +199,8 @@ export function isOrganizationPlanSnapshot(value: unknown): value is Organizatio
   if (!withinSizeLimit(value) || !isRecord(value) || value.snapshotVersion !== ORGANIZATION_PLAN_SNAPSHOT_VERSION ||
     !(value.workloadBaseline === null || isWorkloadBaseline(value.workloadBaseline)) ||
     !Array.isArray(value.groups) || value.groups.length > 100 || !Array.isArray(value.ungroupedFunctions) ||
-    value.ungroupedFunctions.length > 200 || !validTaskProfiles(value.taskProfiles) || !validOrganizationRules(value.organizationRules)) return false;
+    value.ungroupedFunctions.length > 200 || !validTaskProfiles(value.taskProfiles) || !validOrganizationRules(value.organizationRules) ||
+    (value.strategicVariant !== undefined && !validStrategicVariant(value.strategicVariant))) return false;
   const ids = new Set<string>();
   for (const group of value.groups) {
     if (!isRecord(group) || !validId(group.id) || ids.has(group.id) || !validNullableId(group.sourceGroupId) ||
@@ -207,7 +217,56 @@ export function isOrganizationPlanSnapshot(value: unknown): value is Organizatio
     if (!validTasks(group.tasks, ids, true) || !validReplacements(group.replacements)) return false;
     if (!group.functions.every((fn) => isFunctionSnapshot(fn, ids))) return false;
   }
-  return value.ungroupedFunctions.every((fn) => isFunctionSnapshot(fn, ids));
+  if (!value.ungroupedFunctions.every((fn) => isFunctionSnapshot(fn, ids))) return false;
+  const hypotheticalIds = new Set<string>();
+  const collectPerson = (person: unknown) => {
+    if (isPersonSnapshot(person) && person.hypothetical) hypotheticalIds.add(person.id);
+  };
+  const collectTasks = (tasks: unknown) => {
+    if (Array.isArray(tasks)) for (const task of tasks) if (isRecord(task)) collectPerson(task.assignedPerson);
+  };
+  const collectFunction = (fn: unknown) => {
+    if (!isRecord(fn)) return;
+    collectPerson(fn.assignedPerson);
+    collectPerson(fn.suggestedPerson);
+    if (Array.isArray(fn.assignments)) for (const assignment of fn.assignments) if (isRecord(assignment)) collectPerson(assignment.person);
+    collectTasks(fn.tasks);
+  };
+  for (const group of value.groups) {
+    for (const person of [...group.people, ...(group.packagePerson ? [group.packagePerson] : [])]) collectPerson(person);
+    collectTasks(group.tasks);
+    for (const fn of group.functions) collectFunction(fn);
+  }
+  for (const fn of value.ungroupedFunctions) collectFunction(fn);
+  if (hypotheticalIds.size === 0) return true;
+  if (!isRecord(value.strategicVariant) || !Array.isArray(value.strategicVariant.people)) return false;
+  const variantPeople: unknown[] = value.strategicVariant.people;
+  return [...hypotheticalIds].every((id) => variantPeople.some((person) => isRecord(person) && person.id === id));
+}
+
+export function parseOrganizationPlanStrategicVariant(value: unknown): OrganizationPlanStrategicVariant | null {
+  return validStrategicVariant(value) ? value : null;
+}
+
+function validStrategicVariant(value: unknown): value is OrganizationPlanStrategicVariant {
+  if (!isRecord(value) || !validText(value.source, 1000, false) || !validVariantIntervals(value.sourceIntervals) ||
+    !validVariantIntervals(value.intervals) || !Array.isArray(value.people) || value.people.length > 100) return false;
+  const ids = new Set<string>();
+  return value.people.every((person) => isRecord(person) && person.hypothetical === true &&
+    validId(person.id) && person.id.startsWith("variant:") && !ids.has(person.id) &&
+    validText(person.name, 80, false) && validText(person.initials, 8, true) &&
+    typeof person.color === "string" && /^#[0-9a-fA-F]{6}$/.test(person.color) &&
+    validIdList(person.areaIds, 100) && isRecord(person.profile) && validTaskProfiles([person.profile]) &&
+    person.profile.personId === person.id && isPersonSnapshot(person) && (ids.add(person.id), true));
+}
+
+function validVariantIntervals(value: unknown): value is OrganizationPlanStrategicVariant["intervals"] {
+  return Array.isArray(value) && value.length <= 2000 && value.every((item) => isRecord(item) &&
+    validId(item.personId) && validInstant(item.startAt) && validInstant(item.endAt) && Date.parse(item.startAt) < Date.parse(item.endAt));
+}
+
+function validInstant(value: unknown): value is string {
+  return typeof value === "string" && /(?:Z|[+-]\d{2}:\d{2})$/i.test(value) && Number.isFinite(Date.parse(value));
 }
 
 function validOrganizationRules(value: unknown): boolean {
@@ -277,7 +336,8 @@ function validTasks(value: unknown, ids: Set<string>, snapshot: boolean): boolea
 
 function isPersonSnapshot(value: unknown): value is OrganizationPlanPersonSnapshot {
   return isRecord(value) && validId(value.id) && validText(value.name, 80, false) &&
-    validText(value.initials, 8, true) && typeof value.color === "string" && /^#[0-9a-fA-F]{6}$/.test(value.color);
+    validText(value.initials, 8, true) && typeof value.color === "string" && /^#[0-9a-fA-F]{6}$/.test(value.color) &&
+    (value.hypothetical === undefined || value.hypothetical === true);
 }
 
 function validContentSnapshots(value: unknown): value is OrganizationPlanContentSnapshot[] {

@@ -31,6 +31,96 @@ const choose = (select: HTMLSelectElement, value: string) => act(async () => {
   select.dispatchEvent(new Event("change", { bubbles: true }));
 });
 
+it("führt OWNER durch Wunschorganisation, Team und Ist-Abgleich ohne frühen Dienstplanabruf", async () => {
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const originalFetch = globalThis.fetch;
+  const day = "2026-12-28";
+  const person = { id: "zoe", name: "Zoe", initials: "Z", color: "#225588",
+    workTimeFrame: { weeklyMinutes: 2400, windows: [{ weekday: 1, startMinuteOfDay: 480, endMinuteOfDay: 720 }] } };
+  const catalog = { ok: true, people: [person], areas: [], groups: [], templates: [], library: [],
+    taskProfiles: [{ personId: person.id, included: [{ kind: "block", id: "intake" }], excluded: [], pending: [] }],
+    organizationRules: [], canDelete: true, timeZone: "Europe/Berlin" };
+  const savedSnapshot = { snapshotVersion: 2, workloadBaseline: null, groups: [], ungroupedFunctions: [], taskProfiles: [], organizationRules: [] };
+  const fetchMock = jest.fn(async (path: string, options?: RequestInit) => ({ ok: true, json: async () => {
+    if (path.includes("catalog=1")) return catalog;
+    if (path === "/api/office/organization-plans" && options?.method === "POST") return { ok: true, plan: {
+      id: "wish-1", title: "Wunschorganisation · Direkter Organisationsabgleich", start_date: `${day}T00:00:00.000Z`,
+      end_date: `${day}T00:00:00.000Z`, time_zone: "Europe/Berlin", note: "", source_template_id: null,
+      source_template_title: null, snapshot: savedSnapshot, version: 1, updated_at: `${day}T00:00:00.000Z`,
+    } };
+    if (path === "/api/office/organization-plans") return { ok: true, plans: [] };
+    return { ok: true, data: { status: "empty", provider: null, people: [], shifts: [] } };
+  } }));
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<OrganizationPlansPanel initialStartDate={day} initialEndDate={day} />));
+    expect(container.textContent).toContain("Strategische Praxisplanung");
+    expect(buttonByName(container, "1 · Wunschorganisation")!.getAttribute("aria-pressed")).toBe("true");
+    expect(fetchMock.mock.calls.some(([path]) => path.startsWith("/api/office/planning?"))).toBe(false);
+    await clickButton(container, "Wunschorganisation separat speichern");
+    const createCall = fetchMock.mock.calls.find(([path, options]) => path === "/api/office/organization-plans" && options?.method === "POST");
+    expect(createCall).toBeDefined();
+    const createBody = JSON.parse(createCall![1]!.body as string);
+    expect(createBody.title).toMatch(/^Wunschorganisation · /);
+    expect(createBody.workloadBaselineAction).toBe("clear");
+    expect(fetchMock.mock.calls.some(([, options]) => options?.method === "PATCH")).toBe(false);
+    expect(fetchMock.mock.calls.some(([path]) => path.startsWith("/api/office/planning?"))).toBe(false);
+
+    await clickButton(container, "2 · Tatsächliches Team");
+    expect(container.textContent).toContain("Zoe");
+    expect(container.textContent).toContain("40 Std./Woche");
+    expect(container.textContent).toContain("Montag 08:00–12:00");
+    expect(fetchMock.mock.calls.some(([path]) => path.startsWith("/api/office/planning?"))).toBe(false);
+
+    await clickButton(container, "3 · Soll–Ist-Abgleich");
+    expect(fetchMock.mock.calls.some(([path]) => path.startsWith("/api/office/planning?"))).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    globalThis.fetch = originalFetch;
+    delete environment.IS_REACT_ACT_ENVIRONMENT;
+  }
+});
+
+it("öffnet gespeicherte strategische Varianten ohne doppelte hypothetische Personen", async () => {
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const originalFetch = globalThis.fetch;
+  const day = getTodayDateInTimeZone();
+  const hypothetical = { id: "variant:extra", name: "Zusätzliche MFA", initials: "ZM", color: "#64748b", hypothetical: true as const,
+    areaIds: [], profile: { personId: "variant:extra", included: [], excluded: [] } };
+  const catalog = { ok: true, people: [{ id: "zoe", name: "Zoe", initials: "Z", color: "#225588" }], areas: [], groups: [],
+    templates: [], library: [], taskProfiles: [], organizationRules: [], canDelete: true, timeZone: "Europe/Berlin" };
+  const metadata = { id: "saved-variant", title: "Variante · Verstärkung", start_date: day, end_date: day, source_template_title: null };
+  const plan = { ...metadata, time_zone: "Europe/Berlin", note: null, source_template_id: null, version: 1, updated_at: "",
+    snapshot: { snapshotVersion: 2 as const, workloadBaseline: null, groups: [], ungroupedFunctions: [],
+      strategicVariant: { source: "Keine externen Daten", sourceIntervals: [], intervals: [], people: [hypothetical] } } };
+  const fetchMock = jest.fn(async (path: string) => ({ ok: true, json: async () => path.includes("catalog=1") ? catalog
+    : path === `/api/office/organization-plans/${plan.id}` ? { ok: true, plan }
+    : path.startsWith("/api/office/organization-plans") ? { ok: true, plans: [metadata] }
+    : { ok: true, data: { status: "empty", provider: null, people: [], shifts: [] } } }));
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<OrganizationPlansPanel initialStartDate={day} initialEndDate={day} />));
+    await choose(container.querySelector<HTMLSelectElement>("#organization-plan-select")!, plan.id);
+    expect(container.textContent).toContain("Gespeicherte strategische Variante geöffnet.");
+    await clickButton(container, "Arbeitsintervall hinzufügen");
+    const personOptions = [...container.querySelectorAll<HTMLSelectElement>(".organization-plan-baseline select")]
+      .flatMap((select) => [...select.options].map(({ value }) => value)).filter((id) => id === hypothetical.id);
+    expect(personOptions).toHaveLength(2);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    globalThis.fetch = originalFetch;
+    delete environment.IS_REACT_ACT_ENVIRONMENT;
+  }
+});
+
 it("unterscheidet Sommerzeitvorkommen, Mitternacht und fehlende reale Quellendaten", () => {
   const zone = "Europe/Berlin";
   expect(variantLocalChoices("2026-03-29T02:30", zone)).toEqual([]);

@@ -9,7 +9,7 @@ import { captureOrganizationPlanWorkloadBaseline } from "@/lib/office/planning/o
 import { buildOrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanBuilder";
 import { readPlanTaskProfiles } from "@/lib/office/planning/organizationPlanProfiles";
 import { readOrganizationPlanRuleSnapshots } from "@/lib/office/planning/organizationPlanRuleResolution";
-import { isOrganizationPlanSnapshot, parseOrganizationPlanDraft, validDateKey, type OrganizationPlanDraft } from "@/lib/office/planning/organizationPlanSnapshot";
+import { isOrganizationPlanSnapshot, parseOrganizationPlanDraft, parseOrganizationPlanStrategicVariant, validDateKey, type OrganizationPlanDraft } from "@/lib/office/planning/organizationPlanSnapshot";
 import { readOrganizationLibrary } from "@/lib/practiceOrganization/library";
 import { templateReplacements } from "@/lib/practiceOrganization/replacements";
 import { contentKey, parseContentRefs, parseReplacements, parseWorkTimeFrame, replacementActions, resolveGroupContent, validateTemplateStructure, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
@@ -116,6 +116,11 @@ export async function POST(request: NextRequest) {
   const practiceId = auth.account.current_practice!.id;
   const body: unknown = await request.json().catch(() => null);
   if (!isRecord(body)) return invalidInput();
+  const strategicVariant = body.strategicVariant === undefined ? undefined : parseOrganizationPlanStrategicVariant(body.strategicVariant) ?? undefined;
+  if (body.strategicVariant !== undefined && getCurrentPracticeRole(auth.account) !== PracticeRole.OWNER) {
+    return NextResponse.json({ ok: false, error: "Strategische Varianten können nur Praxisinhaber speichern." }, { status: 403 });
+  }
+  if (body.strategicVariant !== undefined && !strategicVariant) return invalidInput();
 
   try {
     if (typeof body.copyFromId === "string") {
@@ -166,6 +171,7 @@ export async function POST(request: NextRequest) {
       draft,
       sourceTemplateId: template?.id,
       workloadBaseline: baselineResult.baseline,
+      strategicVariant,
     });
     if (!snapshot) return invalidReferences();
     const plan = await prisma.practiceOrganizationPlan.create({ data: {

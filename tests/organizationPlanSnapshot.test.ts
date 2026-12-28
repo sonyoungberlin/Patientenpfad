@@ -111,4 +111,19 @@ describe("Organisationsplan-Snapshots", () => {
     expect(isOrganizationPlanSnapshot({ ...snapshot, workloadBaseline: { ...upgraded, coverage: undefined } })).toBe(false);
     expect(isOrganizationPlanSnapshot({ ...snapshot, workloadBaseline: { ...upgraded, coverage: { ...upgraded.coverage, people: [person, person] } } })).toBe(false);
   });
+
+  it("verlangt Variantendaten für hypothetische Personen in Task-Zuweisungen", () => {
+    const hypothetical = { id: "variant:extra", name: "Zusätzliche MFA", initials: "ZM", color: "#64748b", hypothetical: true as const };
+    const withTaskAssignment: typeof snapshot & { groups: Array<(typeof snapshot.groups)[number] & { tasks?: unknown[] }> } = structuredClone(snapshot);
+    withTaskAssignment.groups[0].tasks = [{ id: "task-extra", content: {
+      kind: "block", id: "block-1", title: "Kurzinfo", description: null, version: null, notices: [],
+    }, context: "", startMinuteOfDay: null, endMinuteOfDay: null, assignedPerson: hypothetical }];
+    const strategicVariant = { source: "Keine externen Daten", sourceIntervals: [], intervals: [], people: [{
+      ...hypothetical, areaIds: [], profile: { personId: hypothetical.id, included: [], excluded: [] },
+    }] };
+
+    expect(isOrganizationPlanSnapshot({ ...withTaskAssignment, strategicVariant })).toBe(true);
+    expect(isOrganizationPlanSnapshot(withTaskAssignment)).toBe(false);
+    expect(isOrganizationPlanSnapshot({ ...withTaskAssignment, strategicVariant: { ...strategicVariant, people: [] } })).toBe(false);
+  });
 });

@@ -117,6 +117,36 @@ describe("Organisationsplan-Routen", () => {
     expect(mockCaptureBaseline).not.toHaveBeenCalled();
   });
 
+  it("speichert strategische Varianten separat und nur für OWNER", async () => {
+    const hypothetical = { id: "variant:extra", name: "Zusätzliche MFA", initials: "ZM", color: "#64748b", areaIds: [],
+      profile: { personId: "variant:extra", included: [], excluded: [] } };
+    const body = {
+      title: "Variante · Verstärkung", startDate: "2026-12-28", endDate: "2026-12-28", note: "",
+      sourceTemplateId: null, workloadBaselineAction: "clear",
+      snapshot: { snapshotVersion: 2, groups: [{ id: "scenario-group", sourceGroupId: null, date: "2026-12-28", name: "Anmeldung",
+        sortOrder: 0, startMinuteOfDay: 480, endMinuteOfDay: 720, areaIds: [], personIds: [hypothetical.id], note: "", content: [], functions: [] }],
+        ungroupedFunctions: [] },
+      strategicVariant: { source: "Keine bestätigten Arbeitszeiten", sourceIntervals: [], intervals: [],
+        people: [{ ...hypothetical, hypothetical: true }] },
+    };
+    const url = "https://patientenpfad.teamwork.contact/api/office/organization-plans";
+    const created = await createPlan(request(url, "POST", body));
+    expect(created.status).toBe(201);
+    expect(mockPlanCreate).toHaveBeenCalledTimes(1);
+    expect(mockPlanUpdateMany).not.toHaveBeenCalled();
+    expect(mockPlanCreate.mock.calls[0][0].data.snapshot).toMatchObject({
+      workloadBaseline: null,
+      strategicVariant: { people: [{ id: hypothetical.id, hypothetical: true }] },
+      groups: [{ people: [{ id: hypothetical.id, name: hypothetical.name, hypothetical: true }] }],
+      taskProfiles: [hypothetical.profile],
+    });
+
+    mockState.role = "USER";
+    const denied = await createPlan(request(url, "POST", body));
+    expect(denied.status).toBe(403);
+    expect(mockPlanCreate).toHaveBeenCalledTimes(1);
+  });
+
   it("speichert den Plan trotz fehlgeschlagener ausdrücklicher Baseline-Erhebung", async () => {
     const response = await createPlan(request("https://patientenpfad.teamwork.contact/api/office/organization-plans", "POST", {
       title: "Manueller Plan", startDate: "2026-12-28", endDate: "2026-12-28", note: "", sourceTemplateId: null,

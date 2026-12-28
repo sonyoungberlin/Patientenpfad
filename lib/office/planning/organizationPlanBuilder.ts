@@ -12,6 +12,7 @@ import {
   type OrganizationPlanDraftFunctionInput,
   type OrganizationPlanFunction,
   type OrganizationPlanPersonSnapshot,
+  type OrganizationPlanStrategicVariant,
   type OrganizationPlanSnapshot,
   type OrganizationPlanTask,
   type OrganizationPlanTaskInput,
@@ -29,6 +30,7 @@ export async function buildOrganizationPlanSnapshot(input: {
   workloadBaseline: OrganizationPlanWorkloadBaseline | null;
   previous?: unknown;
   sourceTemplateId?: string | null;
+  strategicVariant?: OrganizationPlanStrategicVariant;
 }): Promise<OrganizationPlanSnapshot | null> {
   if (!validDateKey(input.startDate) || !validDateKey(input.endDate) || input.endDate < input.startDate) return null;
   const dayCount = (Date.parse(`${input.endDate}T00:00:00Z`) - Date.parse(`${input.startDate}T00:00:00Z`)) / 86_400_000;
@@ -75,6 +77,7 @@ export async function buildOrganizationPlanSnapshot(input: {
         .filter((id): id is string => Boolean(id))),
     packages.flatMap((pkg) => (pkg.tasks ?? []).flatMap((task) => task.assignedPersonId ? [task.assignedPersonId] : [])),
   ))];
+  const hypotheticalIds = new Set(input.strategicVariant?.people.map(({ id }) => id) ?? []);
   const templateIds = [...new Set([input.sourceTemplateId, ...[
     ...groupsInput.flatMap((group) => group.functions), ...input.draft.ungroupedFunctions,
   ].flatMap((fn) => fn.originTemplate?.templateId ?? [])].filter((id): id is string => Boolean(id)))];
@@ -89,8 +92,8 @@ export async function buildOrganizationPlanSnapshot(input: {
     newlySelectedAreaIds.length ? prisma.practicePlanningArea.findMany({
       where: { practice_id: input.practiceId, id: { in: newlySelectedAreaIds }, archived_at: null }, select: { id: true, name: true },
     }) : [],
-    personIds.length ? prisma.practicePlanningPerson.findMany({
-      where: { practice_id: input.practiceId, id: { in: personIds } },
+    personIds.some((id) => !hypotheticalIds.has(id)) ? prisma.practicePlanningPerson.findMany({
+      where: { practice_id: input.practiceId, id: { in: personIds.filter((id) => !hypotheticalIds.has(id)) } },
       select: { id: true, name: true, initials: true, color: true, task_profile: true },
     }) : [],
     !previous && templateIds.length > 0
@@ -149,6 +152,7 @@ export async function buildOrganizationPlanSnapshot(input: {
   const peopleById = new Map<string, OrganizationPlanPersonSnapshot>([
     ...people.map(({ id, name, initials, color }) => [id, { id, name, initials, color }] as const),
     ...priorPeople,
+    ...(input.strategicVariant?.people.map(({ profile: _profile, areaIds: _areaIds, ...person }) => [person.id, person] as const) ?? []),
   ]);
   if (personIds.some((id) => !peopleById.has(id))) return null;
   const libraryByKey = new Map(library.map((item) => [contentVersionKey(item), item]));
@@ -299,6 +303,7 @@ export async function buildOrganizationPlanSnapshot(input: {
   const taskProfiles = previous && !frozenProfiles ? undefined : [
     ...(frozenProfiles ?? []),
     ...await readPlanTaskProfiles(input.practiceId, people.filter(({ id }) => !frozenProfiles?.some((entry) => entry.personId === id))),
+    ...(input.strategicVariant?.people.flatMap(({ profile }) => (frozenProfiles ?? []).some(({ personId }) => personId === profile.personId) ? [] : [profile]) ?? []),
   ];
   const frozenOrganizationRules = previous ? previous.organizationRules : organizationRules;
   const snapshot = {
@@ -308,6 +313,7 @@ export async function buildOrganizationPlanSnapshot(input: {
     ungroupedFunctions: ungroupedFunctions as OrganizationPlanFunction[],
     ...(taskProfiles === undefined ? {} : { taskProfiles }),
     ...(frozenOrganizationRules === undefined ? {} : { organizationRules: frozenOrganizationRules }),
+    ...(input.strategicVariant ? { strategicVariant: input.strategicVariant } : {}),
   };
   return isOrganizationPlanSnapshot(snapshot) ? snapshot : null;
 }

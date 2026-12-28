@@ -66,6 +66,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       draft,
       workloadBaseline,
       previous: current.snapshot,
+      strategicVariant: current.snapshot.strategicVariant,
     });
     if (!snapshot) return invalidReferences();
     const changed = await prisma.practiceOrganizationPlan.updateMany({

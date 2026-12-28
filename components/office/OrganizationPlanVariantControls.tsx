@@ -14,11 +14,12 @@ type Props = {
   sourceIntervals: readonly ImpactWorkInterval[]; intervals: readonly ImpactWorkInterval[];
   people: Person[]; temporaryPeople: VariantPerson[]; areas: Person[]; library: OrganizationLibraryItem[];
   profiles?: OrganizationPlanTaskProfile[];
+  canSave: boolean; saving: boolean; savedMessage: string; error: string;
   onIntervals: (intervals: ImpactWorkInterval[]) => void; onPeople: (people: VariantPerson[]) => void;
-  onReset: () => void; onEnd: () => void;
+  onReset: () => void; onEnd: () => void; onSave: () => void;
 };
 
-export default function OrganizationPlanVariantControls({ title, origin, source, period, sourceIntervals, intervals, people, temporaryPeople, areas, library, profiles, onIntervals, onPeople, onReset, onEnd }: Props) {
+export default function OrganizationPlanVariantControls({ title, origin, source, period, sourceIntervals, intervals, people, temporaryPeople, areas, library, profiles, canSave, saving, savedMessage, error, onIntervals, onPeople, onReset, onEnd, onSave }: Props) {
   const { startDate, endDate, timeZone } = period;
   const [edit, setEdit] = useState<{ index: number | null; personId: string; start: string; end: string; startAt: string; endAt: string } | null>(null);
   const [personName, setPersonName] = useState("");
@@ -73,7 +74,9 @@ export default function OrganizationPlanVariantControls({ title, origin, source,
     <h3>Temporäre Planungsvariante</h3>
     <p><strong>Ausgangsplanung:</strong> {title} · {origin} · {startDate} bis {endDate} ({timeZone})</p>
     <p><strong>Arbeitszeitstand:</strong> {source}. Bei fehlenden Quelldaten bleibt Arbeitszeit unbekannt. Ergänzte, geänderte oder entfernte Zeiten gelten nur als Planungsannahmen.</p>
-    <div className="organization-plan-actions"><button type="button" onClick={onReset}>Variante zurücksetzen</button><button type="button" onClick={onEnd}>Variante beenden</button></div>
+    <div className="organization-plan-actions"><button type="button" onClick={onReset} disabled={saving}>Variante zurücksetzen</button>{canSave && <button type="button" onClick={onSave} disabled={saving}>{saving ? "Wird gespeichert …" : "Variante separat speichern"}</button>}<button type="button" onClick={onEnd} disabled={saving}>Variante beenden</button></div>
+    <p role="status">{savedMessage || "Noch nicht separat gespeichert."}</p>
+    {error && <p className="organization-plan-warning" role="alert">{error}</p>}
     <details><summary>Arbeitsintervalle der Ausgangsplanung ({sourceIntervals.length})</summary>
       {sourceIntervals.length > 0 ? <ul>{sourceIntervals.map((interval, index) => <li key={index}>{text(interval)}</li>)}</ul> : <p>Keine belegten Intervalle.</p>}
     </details>
