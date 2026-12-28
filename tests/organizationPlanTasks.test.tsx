@@ -32,8 +32,8 @@ it("zeigt Profilstatus, behält Abweichungen bei Paketwechsel und übernimmt Ers
     const details = container.querySelector("details")!;
     expect(details.querySelector("fieldset")).toBeNull();
     await act(async () => { details.open = true; details.dispatchEvent(new Event("toggle")); });
-    expect(details.textContent).toContain("Alex: Im Profil enthalten");
-    expect(details.textContent).toContain("Robin · Im Profil ausgeschlossen");
+    expect(details.textContent).toContain("Alex: Fähigkeit bestätigt");
+    expect(details.textContent).toContain("Robin · Ausgeschlossen");
     expect(changed).not.toHaveBeenCalled();
     const assign = details.querySelector<HTMLSelectElement>("fieldset select")!;
     await act(async () => { assign.value = "robin"; assign.dispatchEvent(new Event("change", { bubbles: true })); });
@@ -45,7 +45,7 @@ it("zeigt Profilstatus, behält Abweichungen bei Paketwechsel und übernimmt Ers
     const adopt = [...details.querySelectorAll("button")].find((button) => button.textContent === "Ersatzhandlung übernehmen")!;
     await act(async () => adopt.click());
     expect(details.textContent).toContain("Termine anpassen (Ersatzhandlung)");
-    expect(details.textContent).toContain("Eignung unbekannt");
+    expect(details.textContent).toContain("Profilinformation fehlt");
     const [original, replacement] = changed.mock.calls.at(-1)![0] as OrganizationPlanTaskInput[];
     expect(original.assignedPersonId).toBe("robin");
     expect(replacement).toMatchObject({ replacementId: "rule-1", replacesTaskId: original.id, assignedPersonId: null });

@@ -124,9 +124,98 @@ it("bewertet Eignung je Aufgabe und zeigt Arbeitszeit, konkurrierende Zuordnung 
       expect.objectContaining({ id: "deniz", suitability: "included", availability: "not_planned" }),
     ]),
   });
-  expect(result.findings.find(({ key }) => key === "task:Labor:flex:assignment")).toMatchObject({
-    status: "unknown", candidates: expect.arrayContaining([expect.objectContaining({ id: "bea", suitability: "excluded" }), expect.objectContaining({ id: "chris", suitability: "included", availability: "unknown" })]),
+  expect(result.findings.find(({ key }) => key === "task:Labor:flex")).toMatchObject({
+    status: "unknown", candidates: expect.arrayContaining([expect.objectContaining({ id: "bea", suitability: "excluded" }), expect.objectContaining({ id: "chris", suitability: "included", availability: "planned" })]),
   });
+});
+
+it("lässt eine ausdrücklich ausgeschlossene Aufgabe trotz vererbter Funktionszuweisung offen", () => {
+  const video = { kind: "process", id: "video-consultation" } as const;
+  const fn = { id: "doctor-function", title: "Ärztliche Funktion", sortOrder: 0, assignedPersonId: "alex", suggestedPersonId: null,
+    note: "", content: [video], tasks: [{ id: "video-task", ref: video, context: "", startMinuteOfDay: null, endMinuteOfDay: null,
+      assignedPersonId: null, flexible: true, fromPackage: true as const }] };
+  const team = { ...group("Ärzteteam", []), functions: [fn] };
+  const after = state([team], []);
+  after.taskProfiles = [{ personId: "alex", included: [], excluded: [video] }];
+  after.rules = [{ id: "video-minimum", referenceLabels: { trigger: "Ärzteteam", target: "Videosprechstunde" },
+    definition: { type: "minimum_count", trigger: { kind: "group", id: "Ärzteteam" }, triggerCount: 1,
+      target: video, requiredCount: 1, startMinuteOfDay: 480, endMinuteOfDay: 600 } }];
+  const finding = analyze(after).findings.find(({ key }) => key === "task:doctor-function:process:video-consultation");
+  expect(finding).toMatchObject({ status: "gap", reason: expect.stringContaining("ausdrücklich ausgeschlossen") });
+  expect(analyze(after).findings.find(({ key }) => key === "rule:video-minimum")).toMatchObject({ status: "gap", possible: 0 });
+});
+
+it("trennt eine Laborfähigkeit zu Prüfung von fehlender Profilinformation", () => {
+  const labor = { kind: "block", id: "labor-organization" } as const;
+  const packageWithTask = { ...group("Labor", ["alex"]), content: [labor], tasks: [{ id: "labor-task", ref: labor, context: "",
+    startMinuteOfDay: null, endMinuteOfDay: null, assignedPersonId: "alex", flexible: true, fromPackage: true as const }] };
+  const missing = state([packageWithTask], []);
+  const pending = state([packageWithTask], []);
+  pending.taskProfiles = [{ personId: "alex", included: [], excluded: [], pending: [labor] }];
+  expect(analyze(pending).findings.find(({ key }) => key === "task:Labor:block:labor-organization")).toMatchObject({
+    status: "unknown", reason: "Fähigkeit zu prüfen; eine bestätigte Abdeckung liegt nicht vor.",
+  });
+  expect(analyze(missing).findings.find(({ key }) => key === "task:Labor:block:labor-organization")).toMatchObject({
+    status: "unknown", reason: "Profilinformation zur Fähigkeit fehlt; eine bestätigte Abdeckung liegt nicht vor.",
+  });
+});
+
+it("vererbt das Gruppenzeitfenster an flexible Aufgaben ohne durchgehende Besetzung zu behaupten", () => {
+  const task = { kind: "block", id: "lab-sample" } as const;
+  const packageWithTask = { ...group("Labor", ["alex"]), content: [task], tasks: [{ id: "flexible-lab-task", ref: task, context: "",
+    startMinuteOfDay: null, endMinuteOfDay: null, assignedPersonId: "alex", flexible: true, fromPackage: true as const }] };
+  const base = state([packageWithTask], []);
+  base.taskProfiles = [{ personId: "alex", included: [task], excluded: [] }];
+  const noShift = { ...base, work: { ...base.work!, intervals: base.work!.intervals.filter(({ personId }) => personId !== "alex") } };
+  const continuous = { ...noShift, plan: { ...noShift.plan, groups: [{ ...packageWithTask,
+    tasks: packageWithTask.tasks.map((entry) => ({ ...entry, flexible: false })) }] } };
+  expect(analyze(noShift, continuous).findings.find(({ key }) => key === "task:Labor:block:lab-sample")).toMatchObject({
+    status: "ok", change: "closed", interval: { start: Date.parse(at("08:00")), end: Date.parse(at("10:00")) },
+    reason: expect.stringContaining("Arbeitskapazität wird nicht zeitlich bewertet"),
+  });
+  expect(analyze(continuous).findings.find(({ key }) => key === "task:Labor:block:lab-sample")).toMatchObject({ status: "gap" });
+
+  const countRule = rule("Labor");
+  if (countRule.definition.type === "minimum_count") countRule.definition.target = task;
+  const withRule = state([group("Arzt", ["arzt"]), packageWithTask], [countRule]);
+  withRule.taskProfiles = base.taskProfiles;
+  withRule.work = noShift.work;
+  const continuousRule = { ...withRule, plan: { ...withRule.plan, groups: withRule.plan.groups.map((entry) => entry.name === "Labor"
+    ? { ...entry, tasks: entry.tasks?.map((item) => ({ ...item, flexible: false })) } : entry) } };
+  expect(analyze(withRule, continuousRule).findings.find(({ key }) => key === "rule:Labor")).toMatchObject({
+    status: "ok", change: "closed", flexibleCount: true,
+    reason: expect.stringContaining("Arbeitskapazität wird nicht zeitlich bewertet"),
+  });
+});
+
+it("teilt die Rezeption innerhalb derselben Funktion manuell zwischen Diogo und Narin", () => {
+  const reception = { kind: "block", id: "reception" } as const;
+  const shiftGroup = { ...group("Empfang", []), endMinuteOfDay: 960, functions: [{ id: "reception-function", title: "Rezeption",
+    sortOrder: 0, assignedPersonId: null, suggestedPersonId: null, note: "", content: [reception],
+    assignments: [
+      { id: "morning", personId: "diogo", startMinuteOfDay: 480, endMinuteOfDay: 720 },
+      { id: "afternoon", personId: "narin", startMinuteOfDay: 720, endMinuteOfDay: 960 },
+    ],
+    tasks: [{ id: "reception-task", ref: reception, context: "", startMinuteOfDay: null, endMinuteOfDay: null,
+      assignedPersonId: null, flexible: false, fromPackage: true as const }],
+  }] };
+  const after = state([shiftGroup], []);
+  after.people.push({ id: "diogo", name: "Diogo" }, { id: "narin", name: "Narin" });
+  after.taskProfiles = ["diogo", "narin"].map((personId) => ({ personId, included: [reception], excluded: [] }));
+  after.work = { ...after.work!, intervals: [
+    ...after.work!.intervals,
+    { personId: "diogo", startAt: at("08:00"), endAt: at("12:00") },
+    { personId: "narin", startAt: at("12:00"), endAt: at("16:00") },
+  ] };
+  const before = structuredClone(after);
+  before.taskProfiles = [];
+  before.plan.groups[0].functions[0].assignments = before.plan.groups[0].functions[0].assignments?.map((assignment) => ({ ...assignment, personId: "alex" }));
+  const findings = analyze(after, before).findings.filter(({ key }) => key.startsWith("task:reception-function:block:reception:assignment:"));
+  expect(findings).toHaveLength(2);
+  expect(findings.map(({ status, change, people, interval }) => ({ status, change, people, interval }))).toEqual([
+    { status: "ok", change: "changed", people: ["Diogo"], interval: { start: Date.parse(at("08:00")), end: Date.parse(at("12:00")) } },
+    { status: "ok", change: "changed", people: ["Narin"], interval: { start: Date.parse(at("12:00")), end: Date.parse(at("16:00")) } },
+  ]);
 });
 
 it("unterscheidet leere historische Wissensstände von fehlenden und meldet unvollständige Intervalle", () => {

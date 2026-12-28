@@ -10,7 +10,7 @@ const sections: { title: string; changes: ImpactFinding["change"][] }[] = [
   { title: "Geänderte Zuständigkeiten und Besetzungen", changes: ["changed"] },
   { title: "Nicht ausreichend beurteilbar", changes: ["uncertain"] },
 ];
-const suitability = { included: "Im Aufgabenprofil bestätigt", excluded: "Im Aufgabenprofil ausgeschlossen", unknown: "Eignung unbekannt" };
+const suitability = { included: "Fähigkeit bestätigt", excluded: "Ausgeschlossen", pending: "Zu prüfen", unknown: "Profilinformation fehlt" };
 const availability = { planned: "zeitlich eingeplant", not_planned: "zeitlich nicht eingeplant", unknown: "zeitliche Verfügbarkeit unbekannt" };
 
 export default function OrganizationPlanImpact({ input, provisional = false, title = "Organisatorische Auswirkungsanalyse", onNavigate }: {
@@ -34,8 +34,8 @@ export default function OrganizationPlanImpact({ input, provisional = false, tit
             <p>{entry.reason}</p>
             {(entry.groupId || entry.packageId) && onNavigate && <button type="button" onClick={() => onNavigate(entry.groupId, entry.packageId)}>Zuständigkeit manuell bearbeiten</button>}
             {entry.previousPeople && <p>Vorher zugeordnet: {entry.previousPeople.join(", ") || "niemand"}</p>}
-            {entry.triggerRequired !== undefined && entry.triggerPlanned !== undefined && <p>Auslöser: mindestens {entry.triggerRequired}; {count(entry.triggerPlanned, entry.triggerPossible)}.</p>}
-            {entry.required !== undefined && entry.planned !== undefined && <p>Besetzung: mindestens {entry.required} erforderlich; {count(entry.planned, entry.possible)}{entry.previousPlanned === undefined ? "" : `, vorher ${entry.previousPlanned} zeitlich belegt`}.</p>}
+            {entry.triggerRequired !== undefined && entry.triggerPlanned !== undefined && <p>Auslöser: mindestens {entry.triggerRequired}; {count(entry.triggerPlanned, entry.triggerPossible, entry.triggerFlexible)}.</p>}
+            {entry.required !== undefined && entry.planned !== undefined && <p>Besetzung: mindestens {entry.required} erforderlich; {count(entry.planned, entry.possible, entry.flexibleCount)}{entry.previousPlanned === undefined ? "" : `, vorher ${entry.previousPlanned} zeitlich belegt`}.</p>}
             {!!entry.people?.length && <p>Zugeordnete Planpersonen: {entry.people.join(", ")}</p>}
             {!!entry.candidates?.length && <details><summary>Eignung und mögliche Ersatzpersonen</summary><ul>{entry.candidates.map((person) => <li key={person.id}>
               {person.name}: {suitability[person.suitability]}, {availability[person.availability]}
@@ -57,6 +57,8 @@ export default function OrganizationPlanImpact({ input, provisional = false, tit
   </details>;
 }
 
-function count(planned: number, possible?: number): string {
-  return possible !== undefined && possible !== planned ? `${planned} zeitlich belegt, bis zu ${possible} möglich` : `${planned} zeitlich belegt`;
+function count(planned: number, possible?: number, flexible = false): string {
+  const label = flexible ? "bestätigt zugeordnet" : "zeitlich belegt";
+  const value = possible !== undefined && possible !== planned ? `${planned} ${label}, bis zu ${possible} möglich` : `${planned} ${label}`;
+  return flexible ? `${value} (Arbeitskapazität nicht zeitlich bewertet)` : value;
 }

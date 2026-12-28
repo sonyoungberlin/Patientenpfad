@@ -2,6 +2,7 @@ import {
   ORGANIZATION_PLAN_SNAPSHOT_VERSION,
   isOrganizationPlanSnapshot,
   parseOrganizationPlanDraft,
+  planTaskSuitability,
   validDateKey,
 } from "@/lib/office/planning/organizationPlanSnapshot";
 
@@ -47,6 +48,19 @@ const snapshot = {
 };
 
 describe("Organisationsplan-Snapshots", () => {
+  it("unterscheidet bestätigte, ausgeschlossene, zu prüfende und unbekannte Aufgabenprofile", () => {
+    const ref = { kind: "block", id: "labor" } as const;
+    const profiles = [
+      { personId: "confirmed", included: [ref], excluded: [] },
+      { personId: "excluded", included: [], excluded: [ref] },
+      { personId: "pending", included: [], excluded: [], pending: [ref] },
+    ];
+    expect(planTaskSuitability(profiles, "confirmed", ref)).toBe("included");
+    expect(planTaskSuitability(profiles, "excluded", ref)).toBe("excluded");
+    expect(planTaskSuitability(profiles, "pending", ref)).toBe("pending");
+    expect(planTaskSuitability(profiles, "missing", ref)).toBe("unknown");
+  });
+
   it("akzeptiert einen vollständigen editierbaren Entwurf mit unbesetzten Funktionen", () => {
     expect(parseOrganizationPlanDraft(draft)).toMatchObject(draft);
     expect(draft).not.toHaveProperty("workloadBaseline");

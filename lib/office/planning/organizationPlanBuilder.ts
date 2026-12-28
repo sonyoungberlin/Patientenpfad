@@ -71,7 +71,8 @@ export async function buildOrganizationPlanSnapshot(input: {
   const personIds = [...new Set(groupsInput.flatMap((group) => group.personIds).concat(
     groupsInput.flatMap((group) => group.packagePersonId ? [group.packagePersonId] : []),
     [...groupsInput.flatMap((group) => group.functions), ...input.draft.ungroupedFunctions]
-      .flatMap((fn) => [fn.assignedPersonId, fn.suggestedPersonId].filter((id): id is string => Boolean(id))),
+      .flatMap((fn) => [fn.assignedPersonId, fn.suggestedPersonId, ...(fn.assignments ?? []).map(({ personId }) => personId)]
+        .filter((id): id is string => Boolean(id))),
     packages.flatMap((pkg) => (pkg.tasks ?? []).flatMap((task) => task.assignedPersonId ? [task.assignedPersonId] : [])),
   ))];
   const templateIds = [...new Set([input.sourceTemplateId, ...[
@@ -188,6 +189,9 @@ export async function buildOrganizationPlanSnapshot(input: {
       sortOrder: fn.sortOrder,
       assignedPerson: fn.assignedPersonId ? peopleById.get(fn.assignedPersonId) ?? null : null,
       suggestedPerson: fn.suggestedPersonId ? peopleById.get(fn.suggestedPersonId) ?? null : null,
+      ...(fn.assignments === undefined ? {} : { assignments: fn.assignments.map(({ personId, ...assignment }) => ({
+        ...assignment, person: peopleById.get(personId)!,
+      })) }),
       note: fn.note,
       content,
       ...(tasks === undefined ? {} : { tasks }),
@@ -217,12 +221,12 @@ export async function buildOrganizationPlanSnapshot(input: {
     for (const ref of pkg.content) {
       if (standardKeys.has(contentKey(ref))) continue;
       const retained = old?.tasks?.find((task) => task.fromPackage && contentKey(task.content) === contentKey(ref));
-      entries.push({ id: retained?.id ?? randomUUID(), ref, fromPackage: true, context: retained?.context ?? "",
+      entries.push({ id: retained?.id ?? randomUUID(), ref, fromPackage: true, context: retained?.context ?? "", flexible: retained?.flexible ?? true,
         assignedPersonId: retained?.assignedPerson?.id ?? null, startMinuteOfDay: retained?.startMinuteOfDay ?? null, endMinuteOfDay: retained?.endMinuteOfDay ?? null });
     }
     const tasks: OrganizationPlanTask[] = [];
     const adopted = new Set<string>();
-    for (const { ref, assignedPersonId, id, context, startMinuteOfDay, endMinuteOfDay, replacementId, replacesTaskId, fromPackage } of entries) {
+    for (const { ref, assignedPersonId, id, context, startMinuteOfDay, endMinuteOfDay, flexible, replacementId, replacesTaskId, fromPackage } of entries) {
       const original = old?.tasks?.find((task) => task.id === id);
       if (original && (contentKey(original.content) !== contentKey(ref) || original.replacementId !== replacementId ||
         original.replacesTaskId !== replacesTaskId || original.fromPackage !== fromPackage)) return null;
@@ -237,7 +241,7 @@ export async function buildOrganizationPlanSnapshot(input: {
       }
       const content = original?.content ?? rule?.content ?? snapshotContent([ref])?.[0];
       if (!content) return null;
-      tasks.push({ id, context, startMinuteOfDay, endMinuteOfDay, content,
+      tasks.push({ id, context, startMinuteOfDay, endMinuteOfDay, ...(flexible === undefined ? {} : { flexible }), content,
         assignedPerson: assignedPersonId ? peopleById.get(assignedPersonId)! : null,
         ...(replacementId === undefined ? {} : { replacementId }),
         ...(replacesTaskId === undefined ? {} : { replacesTaskId }),

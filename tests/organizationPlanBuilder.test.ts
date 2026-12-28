@@ -11,6 +11,7 @@ jest.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 jest.mock("@/lib/practiceOrganization/library", () => ({ readOrganizationLibrary: mockReadLibrary }));
 
 import { buildOrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanBuilder";
+import { readPlanTaskProfiles } from "@/lib/office/planning/organizationPlanProfiles";
 import { materializeStandardOrganization } from "@/lib/office/planning/organizationPlanTemplateApplication";
 import { isOrganizationPlanSnapshot, parseOrganizationPlanDraft, planTaskSuitability, type OrganizationPlanDraft } from "@/lib/office/planning/organizationPlanSnapshot";
 import { emptyTaskProfile } from "@/lib/practiceOrganization/taskProfile";
@@ -85,6 +86,35 @@ describe("Organisationsplan-Snapshotbuilder", () => {
     expect(db.practicePlanningArea.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ practice_id: "practice-1" }) }));
     expect(db.practicePlanningPerson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ practice_id: "practice-1" }) }));
     expect(mockReadLibrary).toHaveBeenCalledWith("practice-1", [ref]);
+  });
+
+  it("friert zeitabschnittsbezogene Funktionszuständigkeiten mit Personenreferenzen ein", async () => {
+    db.practicePlanningPerson.findMany.mockResolvedValue([alex, robin]);
+    const assignments = [
+      { id: "morning", personId: alex.id, startMinuteOfDay: 480, endMinuteOfDay: 720 },
+      { id: "afternoon", personId: robin.id, startMinuteOfDay: 720, endMinuteOfDay: 960 },
+    ];
+    const input = { ...draft, groups: [{ ...draft.groups[0], endMinuteOfDay: 960, functions: [{
+      ...draft.groups[0].functions[0], assignments,
+    }] }] };
+    const result = await build(input);
+    expect(result?.groups[0].functions[0].assignments).toEqual([
+      { id: "morning", person: alex, startMinuteOfDay: 480, endMinuteOfDay: 720 },
+      { id: "afternoon", person: robin, startMinuteOfDay: 720, endMinuteOfDay: 960 },
+    ]);
+    expect(isOrganizationPlanSnapshot(JSON.parse(JSON.stringify(result)))).toBe(true);
+  });
+
+  it("friert vorgesehene, noch zu prüfende Laborfähigkeiten getrennt von fehlender Profilinformation ein", async () => {
+    db.practiceOrganizationGroup.findMany.mockResolvedValue([{ id: "labor", name: "Labor", archived_at: null, content_refs: [ref] }]);
+    const [pending, missing] = await Promise.all([
+      readPlanTaskProfiles("practice-1", [{ id: alex.id, task_profile: { ...emptyTaskProfile(), groupIds: ["labor"] } }]),
+      readPlanTaskProfiles("practice-1", [{ id: robin.id, task_profile: emptyTaskProfile() }]),
+    ]);
+    expect(pending[0]).toMatchObject({ personId: alex.id, included: [], pending: [ref] });
+    expect(planTaskSuitability(pending, alex.id, ref)).toBe("pending");
+    expect(missing[0]).toMatchObject({ personId: robin.id, included: [], pending: [] });
+    expect(planTaskSuitability(missing, robin.id, ref)).toBe("unknown");
   });
 
   it("friert aktive relevante Regeln bei neuen Plänen ein und bewahrt sie bei Bearbeitung", async () => {

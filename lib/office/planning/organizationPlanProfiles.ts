@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { collectTaskStandards, emptyTaskProfile, parseTaskProfile, taskProfileStatus } from "@/lib/practiceOrganization/taskProfile";
-import { contentKey, validateTemplateStructure } from "@/lib/practiceOrganization/validation";
+import { contentKey, validateTemplateStructure, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
 import type { OrganizationPlanTaskProfile } from "./organizationPlanSnapshot";
 
 export async function readPlanTaskProfiles(practiceId: string, people: { id: string; task_profile: unknown }[]): Promise<OrganizationPlanTaskProfile[]> {
@@ -20,9 +20,12 @@ export async function readPlanTaskProfiles(practiceId: string, people: { id: str
   }) : [];
   return profiles.map(({ personId, data }) => {
     const included = new Map(data.added.map((ref) => [contentKey(ref), ref]));
+    const pending = new Map<string, OrganizationContentRef>();
     for (const standard of collectTaskStandards(data, groups, templates).values()) {
-      if (taskProfileStatus(data, standard) === "confirmed") included.set(contentKey(standard.ref), standard.ref);
+      const status = taskProfileStatus(data, standard);
+      if (status === "confirmed") included.set(contentKey(standard.ref), standard.ref);
+      else if (status === "unknown") pending.set(contentKey(standard.ref), standard.ref);
     }
-    return { personId, included: [...included.values()], excluded: data.excluded };
+    return { personId, included: [...included.values()], excluded: data.excluded, pending: [...pending.values()] };
   });
 }

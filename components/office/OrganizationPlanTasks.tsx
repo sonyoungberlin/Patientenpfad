@@ -8,10 +8,10 @@ import OrganizationContentPicker, { OrganizationContentPreview } from "../practi
 
 export type PlanReplacementOption = OrganizationReplacement & { groupName: string | null; areaName: string | null; available?: boolean };
 
-const labels = { included: "Im Profil enthalten", excluded: "Im Profil ausgeschlossen", unknown: "Eignung unbekannt" };
+const labels = { included: "Fähigkeit bestätigt", excluded: "Ausgeschlossen", pending: "Zu prüfen", unknown: "Profilinformation fehlt" };
 
 function newTask(ref: OrganizationContentRef): OrganizationPlanTaskInput {
-  return { id: crypto.randomUUID(), ref, context: "", assignedPersonId: null, startMinuteOfDay: null, endMinuteOfDay: null };
+  return { id: crypto.randomUUID(), ref, context: "", flexible: true, assignedPersonId: null, startMinuteOfDay: null, endMinuteOfDay: null };
 }
 
 function timeValue(value: string) {
@@ -35,7 +35,7 @@ export default function OrganizationPlanTasks({ id, content, entries, inheritedI
   const keys = new Set(content.map(contentKey));
   const explicit = (entries ?? []).filter((task) => !task.fromPackage || keys.has(contentKey(task.ref)));
   const implicit = content.filter((ref) => !explicit.some((task) => task.fromPackage && contentKey(task.ref) === contentKey(ref)))
-    .map((ref): OrganizationPlanTaskInput => ({ id: "", ref, context: "", startMinuteOfDay: null, endMinuteOfDay: null, assignedPersonId: null, fromPackage: true }));
+    .map((ref): OrganizationPlanTaskInput => ({ id: "", ref, context: "", flexible: true, startMinuteOfDay: null, endMinuteOfDay: null, assignedPersonId: null, fromPackage: true }));
   const tasks = [...explicit.filter((task) => task.fromPackage), ...implicit, ...explicit.filter((task) => !task.fromPackage)];
   const applicableRules = replacements.filter(({ task }) => !task || tasks.some((entry) => !entry.replacementId && contentKey(entry.ref) === contentKey(task)));
   const byKey = new Map(library.map((item) => [contentKey(item), item]));
@@ -59,6 +59,7 @@ export default function OrganizationPlanTasks({ id, content, entries, inheritedI
         <legend>{title}{task.replacementId ? " (Ersatzhandlung)" : ""}</legend>
         <OrganizationContentPreview item={item} reference={task.ref} />
         <label>Kontext<input value={task.context} maxLength={200} onChange={(event) => update({ context: event.target.value })} /></label>
+        <label><input type="checkbox" checked={task.flexible ?? false} onChange={(event) => update({ flexible: event.target.checked })} /> Flexible Aufgabe ohne durchgehende Besetzung</label>
         <label>Beginn der Aufgabe<input type="time" value={formatClockTime(task.startMinuteOfDay)} onChange={(event) => update({ startMinuteOfDay: timeValue(event.target.value) })} /></label>
         <label>Ende der Aufgabe<input type="time" value={formatClockTime(task.endMinuteOfDay)} onChange={(event) => update({ endMinuteOfDay: timeValue(event.target.value) })} /></label>
         <label>Aufgabenzuständigkeit<select value={task.assignedPersonId ?? ""} onChange={(event) => update({ assignedPersonId: event.target.value || null })}>

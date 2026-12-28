@@ -27,6 +27,7 @@ export type OrganizationPlanTaskInput = {
   context: string;
   startMinuteOfDay: number | null;
   endMinuteOfDay: number | null;
+  flexible?: boolean;
   assignedPersonId: string | null;
   replacementId?: string;
   replacesTaskId?: string;
@@ -37,6 +38,17 @@ export type OrganizationPlanReplacement = OrganizationReplacement & {
   content: OrganizationPlanContentSnapshot | null;
   groupName: string | null;
   areaName: string | null;
+};
+
+export type OrganizationPlanFunctionAssignmentInput = {
+  id: string;
+  personId: string;
+  startMinuteOfDay: number;
+  endMinuteOfDay: number;
+};
+
+export type OrganizationPlanFunctionAssignment = Omit<OrganizationPlanFunctionAssignmentInput, "personId"> & {
+  person: OrganizationPlanPersonSnapshot;
 };
 
 export type OrganizationPlanTask = Omit<OrganizationPlanTaskInput, "ref" | "assignedPersonId"> & {
@@ -51,6 +63,7 @@ export type OrganizationPlanFunction = {
   sortOrder: number;
   assignedPerson: OrganizationPlanPersonSnapshot | null;
   suggestedPerson: OrganizationPlanPersonSnapshot | null;
+  assignments?: OrganizationPlanFunctionAssignment[];
   note: string;
   content: OrganizationPlanContentSnapshot[];
   tasks?: OrganizationPlanTask[];
@@ -96,6 +109,7 @@ export type OrganizationPlanTaskProfile = {
   personId: string;
   included: OrganizationContentRef[];
   excluded: OrganizationContentRef[];
+  pending?: OrganizationContentRef[];
 };
 
 export type OrganizationPlanRuleSnapshot = {
@@ -109,10 +123,15 @@ export function planTaskSuitability(profiles: OrganizationPlanTaskProfile[] | un
   const key = contentKey(ref);
   if (profile?.excluded.some((entry) => contentKey(entry) === key)) return "excluded";
   if (profile?.included.some((entry) => contentKey(entry) === key)) return "included";
+  if (profile?.pending?.some((entry) => contentKey(entry) === key)) return "pending";
   return "unknown";
 }
 
-export type OrganizationPlanDraftFunction = Omit<OrganizationPlanFunction, "content" | "tasks" | "replacements"> & { content: OrganizationContentRef[]; tasks?: OrganizationPlanTaskInput[] };
+export type OrganizationPlanDraftFunction = Omit<OrganizationPlanFunction, "content" | "tasks" | "replacements" | "assignments"> & {
+  content: OrganizationContentRef[];
+  tasks?: OrganizationPlanTaskInput[];
+  assignments?: OrganizationPlanFunctionAssignmentInput[];
+};
 export type OrganizationPlanDraftFunctionInput = Omit<OrganizationPlanDraftFunction, "assignedPerson" | "suggestedPerson"> & {
   assignedPersonId: string | null;
   suggestedPersonId: string | null;
@@ -209,7 +228,8 @@ function isFunctionSnapshot(value: unknown, ids: Set<string>): value is Organiza
   if (!isRecord(value) || !validId(value.id) || ids.has(value.id) || !validText(value.title, 100, false) ||
     !validOrder(value.sortOrder) || !(value.assignedPerson === null || isPersonSnapshot(value.assignedPerson)) ||
     !(value.suggestedPerson === null || isPersonSnapshot(value.suggestedPerson)) || !validText(value.note, 1000, true) ||
-    !validContentSnapshots(value.content) || (value.originTemplate !== undefined && !isTemplateOrigin(value.originTemplate))) return false;
+    !validContentSnapshots(value.content) || !validFunctionAssignments(value.assignments, true) ||
+    (value.originTemplate !== undefined && !isTemplateOrigin(value.originTemplate))) return false;
   ids.add(value.id);
   return validTasks(value.tasks, ids, true) && validReplacements(value.replacements);
 }
@@ -232,6 +252,7 @@ function validTasks(value: unknown, ids: Set<string>, snapshot: boolean): boolea
       (task.fromPackage !== undefined && (task.fromPackage !== true || task.replacementId !== undefined)) ||
       (task.replacesTaskId !== undefined && (!validId(task.replacesTaskId) || task.replacementId === undefined || task.replacesTaskId === task.id)) ||
       !validMinute(task.startMinuteOfDay) || !validMinute(task.endMinuteOfDay) ||
+        (task.flexible !== undefined && typeof task.flexible !== "boolean") ||
       ((task.startMinuteOfDay === null) !== (task.endMinuteOfDay === null)) ||
       (task.startMinuteOfDay !== null && task.startMinuteOfDay === task.endMinuteOfDay) ||
       (task.replacementId !== undefined && !validId(task.replacementId))) return false;
@@ -312,7 +333,8 @@ function parseFunctions(value: unknown[], ids: Set<string>): OrganizationPlanDra
   for (const raw of value) {
     if (!isRecord(raw) || !validId(raw.id) || ids.has(raw.id) || !validText(raw.title, 100, false) ||
       !validOrder(raw.sortOrder) || !validNullableId(raw.assignedPersonId) || !validNullableId(raw.suggestedPersonId) ||
-      !validText(raw.note, 1000, true) || !validContentRefs(raw.content) ||
+      !validText(raw.note, 1000, true) || !validContentRefs(raw.content) || !validFunctionAssignments(raw.assignments, false) ||
+      !validFunctionAssignments(raw.assignments, false) ||
       (raw.originTemplate !== undefined && !isTemplateOrigin(raw.originTemplate))) return null;
     ids.add(raw.id);
     if (!validTasks(raw.tasks, ids, false)) return null;
@@ -325,13 +347,29 @@ function isTemplateOrigin(value: unknown): value is { templateId: string; slotId
   return isRecord(value) && validId(value.templateId) && validId(value.slotId);
 }
 
+function validFunctionAssignments(value: unknown, snapshot: boolean): boolean {
+  if (value === undefined) return true;
+  if (!Array.isArray(value) || value.length > 100) return false;
+  const ids = new Set<string>();
+  return value.every((entry) => {
+    if (!isRecord(entry) || !validId(entry.id) || ids.has(entry.id) ||
+      !validMinute(entry.startMinuteOfDay) || !validMinute(entry.endMinuteOfDay) ||
+      typeof entry.startMinuteOfDay !== "number" || typeof entry.endMinuteOfDay !== "number" ||
+      entry.startMinuteOfDay === entry.endMinuteOfDay ||
+      (snapshot ? !isPersonSnapshot(entry.person) : !validId(entry.personId))) return false;
+    ids.add(entry.id);
+    return true;
+  });
+}
+
 function validTaskProfiles(value: unknown): boolean {
   if (value === undefined) return true;
   if (!Array.isArray(value)) return false;
   const ids = new Set<string>();
   for (const entry of value) {
     if (!isRecord(entry) || !validId(entry.personId) || ids.has(entry.personId) ||
-      !validContentRefs(entry.included, 600) || !validContentRefs(entry.excluded, 500)) return false;
+      !validContentRefs(entry.included, 600) || !validContentRefs(entry.excluded, 500) ||
+      (entry.pending !== undefined && !validContentRefs(entry.pending, 500))) return false;
     ids.add(entry.personId);
   }
   return true;

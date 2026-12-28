@@ -108,7 +108,7 @@ it("öffnet freie Funktionen aus Befund und Personenansicht und wertet die manue
     const analysis = detailsByTitle(container, "Organisatorische Auswirkungsanalyse");
     await openDetails(analysis);
     const finding = [...analysis.querySelectorAll("details")].find((entry) => entry.querySelector("summary")?.textContent?.startsWith("Material vorbereiten"))!;
-    expect(finding.textContent).toContain("Keine zugeordnete Person ist in diesem Zeitraum eingeplant.");
+    expect(finding.textContent).toContain("Profilinformation zur Fähigkeit fehlt");
     await clickButton(finding, "Zuständigkeit manuell bearbeiten");
     expect(editor.open).toBe(true);
     await choose(editor.querySelector("fieldset select")!, robin.id);
@@ -166,7 +166,7 @@ it("analysiert einen neuen Entwurf mit aktuellen Regeln und Aufgabenprofilen vor
     });
     const tasks = container.querySelector<HTMLDetailsElement>(".organization-plan-tasks")!;
     await act(async () => { tasks.open = true; tasks.dispatchEvent(new Event("toggle")); });
-    expect(tasks.textContent).toContain("Dana: Im Profil enthalten");
+    expect(tasks.textContent).toContain("Dana: Fähigkeit bestätigt");
     const analysis = [...container.querySelectorAll("details")].find((element) => element.firstChild?.textContent === "Organisatorische Auswirkungsanalyse")!;
     await act(async () => { analysis.open = true; analysis.dispatchEvent(new Event("toggle")); });
     expect(analysis.textContent).toContain("Vorläufige Analyse mit aktuell verfügbaren Organisationsregeln und Aufgabenprofilen");
@@ -193,7 +193,7 @@ it("analysiert einen neuen Entwurf mit aktuellen Regeln und Aufgabenprofilen vor
     await choose(taskAssignments[0], temporaryId);
     await choose(taskAssignments[1], doctor.id);
     expect(variantTasks.textContent).toContain("2 einzeln zugeordnet");
-    expect(variantTasks.textContent).toContain("Zusätzliche MFA: Im Profil enthalten");
+    expect(variantTasks.textContent).toContain("Zusätzliche MFA: Fähigkeit bestätigt");
     await clickButton(variantTasks, "Ersatzhandlung übernehmen");
     expect(variantTasks.textContent).toContain("Bestand prüfen (Ersatzhandlung)");
     await clickButton(controls, "Arbeitsintervall hinzufügen");
@@ -468,6 +468,65 @@ it("wendet passende Standardtage an und vergleicht sie ohne gespeicherten Plan m
     expect(variant.textContent).toContain("Ungespeicherter Planentwurf");
     expect(variant.textContent).toContain("Vorhandener externer Abruf");
     expect(buttonByName(variant, "Person im Zeitraum nicht einplanen")).toBeDefined();
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    globalThis.fetch = originalFetch;
+    delete environment.IS_REACT_ACT_ENVIRONMENT;
+  }
+});
+
+it("zeigt manuelle Funktionsabschnitte in der Personenübersicht ohne Aufgabenpakete zu duplizieren", async () => {
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const originalFetch = globalThis.fetch;
+  const day = "2026-12-28";
+  const people = [
+    { id: "diogo", name: "Diogo", initials: "D", color: "#225588" },
+    { id: "narin", name: "Narin", initials: "N", color: "#885522" },
+  ];
+  const reception = { kind: "block" as const, id: "reception" };
+  const sourceGroup = { id: "front-desk", name: "Empfang", start_minute_of_day: 480, end_minute_of_day: 960,
+    sort_order: 0, archived_at: null, replacement_rules: [], content_refs: [], areaIds: [], personIds: people.map(({ id }) => id) };
+  const catalog = { ok: true, people, areas: [], groups: [sourceGroup], templates: [],
+    library: [{ ...reception, title: "Rezeption", description: null, selectable: true, availableForPlan: true, notices: [] }],
+    taskProfiles: [], organizationRules: [], canDelete: false, timeZone: "Europe/Berlin" };
+  const fetchMock = jest.fn(async (path: string, _options?: RequestInit) => ({ ok: true, json: async () => path.includes("catalog=1") ? catalog
+    : path.startsWith("/api/office/organization-plans") ? { ok: true, plans: [] }
+      : { ok: true, data: { status: "demo", provider: null, people: [], shifts: [] } } }));
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<OrganizationPlansPanel initialStartDate={day} initialEndDate={day} />));
+    const groupSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Bestehende Gruppe hinzufügen"]')!;
+    await choose(groupSelect, sourceGroup.id);
+    const groupEditor = container.querySelector<HTMLElement>('[id^="organization-plan-group-"]')!;
+    await clickButton(groupEditor, "Funktion hinzufügen");
+    const functionEditor = groupEditor.querySelector<HTMLElement>('[id^="organization-plan-function-"]')!;
+    const contentChoice = [...functionEditor.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+      .find((input) => input.parentElement?.textContent?.includes("Rezeption"))!;
+    await act(async () => contentChoice.click());
+    await clickButton(functionEditor, "Zeitabschnitte statt Einzelzuweisung verwenden");
+    await clickButton(functionEditor, "Zeitabschnitt hinzufügen");
+    const assignmentSection = [...functionEditor.querySelectorAll("fieldset")]
+      .find((fieldset) => fieldset.querySelector("legend")?.textContent === "Personelle Zuständigkeit im Zeitverlauf")!;
+    const assignments = () => [...assignmentSection.querySelectorAll(".organization-plan-fields")];
+    const selects = () => assignments().map((row) => row.querySelector("select")!);
+    await choose(selects()[0], "diogo");
+    await choose(selects()[1], "narin");
+    const timeInput = (row: Element, labelText: string) => [...row.querySelectorAll("label")]
+      .find((label) => label.firstChild?.textContent?.trim() === labelText)!.querySelector("input")!;
+    await enter(timeInput(assignments()[0], "Bis"), "12:00");
+    await enter(timeInput(assignments()[1], "Von"), "12:00");
+    const taskEditor = functionEditor.querySelector<HTMLDetailsElement>(".organization-plan-tasks")!;
+    expect(taskEditor.querySelector("summary")?.textContent).toContain("Einzelaufgaben (1)");
+    const index = container.querySelector(".organization-plan-assignment-index")!;
+    expect(detailsByTitle(index, "Diogo (1)").textContent).toContain("08:00–12:00");
+    expect(detailsByTitle(index, "Narin (1)").textContent).toContain("12:00–16:00");
+    expect(detailsByTitle(index, "Diogo (1)").textContent).toContain("Rezeption");
+    expect(detailsByTitle(index, "Narin (1)").textContent).toContain("Rezeption");
+    expect(fetchMock.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
   } finally {
     await act(async () => root.unmount());
     container.remove();
