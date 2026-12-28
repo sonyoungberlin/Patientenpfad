@@ -1,4 +1,4 @@
-import { contentKey, parseContentRefs, parseOrganizationRuleDefinition, parseReplacements, type OrganizationContentRef, type OrganizationReplacement, type OrganizationRuleDefinition } from "@/lib/practiceOrganization/validation";
+import { contentKey, parseContentRefs, parseOrganizationRuleDefinition, parseReplacements, parseTaskTiming, type OrganizationContentRef, type OrganizationReplacement, type OrganizationRuleDefinition, type TaskTiming } from "@/lib/practiceOrganization/validation";
 import type { PlanningCoverage } from "./types";
 
 export const ORGANIZATION_PLAN_SNAPSHOT_VERSION = 2 as const;
@@ -29,6 +29,7 @@ export type OrganizationPlanTaskInput = {
   startMinuteOfDay: number | null;
   endMinuteOfDay: number | null;
   flexible?: boolean;
+  timing?: TaskTiming;
   assignedPersonId: string | null;
   replacementId?: string;
   replacesTaskId?: string;
@@ -253,6 +254,7 @@ function validTasks(value: unknown, ids: Set<string>, snapshot: boolean): boolea
       (task.fromPackage !== undefined && (task.fromPackage !== true || task.replacementId !== undefined)) ||
       (task.replacesTaskId !== undefined && (!validId(task.replacesTaskId) || task.replacementId === undefined || task.replacesTaskId === task.id)) ||
       !validMinute(task.startMinuteOfDay) || !validMinute(task.endMinuteOfDay) ||
+      (task.timing !== undefined && !parseTaskTiming(task.timing)) ||
         (task.flexible !== undefined && typeof task.flexible !== "boolean") ||
       ((task.startMinuteOfDay === null) !== (task.endMinuteOfDay === null)) ||
       (task.startMinuteOfDay !== null && task.startMinuteOfDay === task.endMinuteOfDay) ||

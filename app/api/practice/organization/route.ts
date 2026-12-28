@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requirePracticeOrganizationOwner } from "@/lib/practiceOrganization/access";
 import { parseTaskProfile } from "@/lib/practiceOrganization/taskProfile";
 import { templateReplacements, validateReplacementReferences } from "@/lib/practiceOrganization/replacements";
-import { contentKey, isOrganizationContentRef, parseOrganizationRuleDefinition, parseReplacements, replacementActions } from "@/lib/practiceOrganization/validation";
+import { contentKey, isOrganizationContentRef, parseOrganizationRuleDefinition, parseReplacements, parseTaskTimingAssignments, replacementActions } from "@/lib/practiceOrganization/validation";
 import { canAddOrganizationContent, readOrganizationLibrary, templateContentRefs, validateTemplateContent } from "@/lib/practiceOrganization/library";
 import {
   parseContentRefs,
@@ -146,8 +146,9 @@ export async function POST(request: NextRequest) {
         const personIds = parseIdList(body.personIds ?? []);
         const content = parseContentRefs(body.content ?? []);
         const replacements = parseReplacements(body.replacements ?? []);
+        const taskTimings = content && parseTaskTimingAssignments(body.taskTimings ?? [], content);
         const window = parseTimeWindow(body.startTime ?? null, body.endTime ?? null);
-        if (!name || sortOrder === null || !areaIds || !personIds || !content || !replacements || window === undefined ||
+        if (!name || sortOrder === null || !areaIds || !personIds || !content || !replacements || !taskTimings || window === undefined ||
           replacements.some(({ task }) => task && !content.some((ref) => contentKey(ref) === contentKey(task)))) return invalidInput();
         if (!(await validateReplacementReferences(practiceId, replacements))) return invalidReferences();
         if (!(await hasAreas(practiceId, areaIds)) || !(await hasPeople(practiceId, personIds)) || !(await canAddOrganizationContent(practiceId, content))) return invalidReferences();
@@ -160,6 +161,7 @@ export async function POST(request: NextRequest) {
               start_minute_of_day: window?.startMinuteOfDay ?? null,
               end_minute_of_day: window?.endMinuteOfDay ?? null,
               content_refs: content,
+              ...(taskTimings.length ? { task_timings: taskTimings } : {}),
               ...(replacements.length ? { replacement_rules: replacements } : {}),
             },
           });

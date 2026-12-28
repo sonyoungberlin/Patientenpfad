@@ -1,15 +1,35 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { contentKey, contentVersionKey, parseReplacements, type OrganizationContentRef, type OrganizationFunctionSlot, type OrganizationReplacement, type OrganizationRuleDefinition, type OrganizationRuleRef, type OrganizationTemplateGroup, type OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
+import { contentKey, contentVersionKey, parseReplacements, parseTaskTimingAssignments, type OrganizationContentRef, type OrganizationFunctionSlot, type OrganizationReplacement, type OrganizationRuleDefinition, type OrganizationRuleRef, type OrganizationTemplateGroup, type OrganizationTemplateStructure, type TaskTimingAssignment } from "@/lib/practiceOrganization/validation";
 import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
 import { emptyTaskProfile, type TaskProfile } from "@/lib/practiceOrganization/taskProfile";
 import OrganizationContentPicker, { organizationContentLabel, OrganizationContentPreview } from "./OrganizationContentPicker";
 import TaskProfileEditor from "./TaskProfileEditor";
 import OrganizationReplacementEditor from "./OrganizationReplacementEditor";
+import OrganizationTaskTimingFields from "./OrganizationTaskTimingFields";
 
+function matchingTimings(bindings: TaskTimingAssignment[], content: OrganizationContentRef[]) {
+  const keys = new Set(content.map(contentKey));
+  return bindings.filter(({ ref }) => keys.has(contentKey(ref)));
+}
+
+function TaskTimingList({ content, bindings, label, disabled, onChange }: {
+  content: OrganizationContentRef[]; bindings: TaskTimingAssignment[]; label: (ref: OrganizationContentRef) => string;
+  disabled: boolean; onChange: (bindings: TaskTimingAssignment[]) => void;
+}) {
+  if (!content.length) return null;
+  return <details><summary>Zeitbindung der Aufgaben</summary>{content.map((ref) => {
+    const key = contentKey(ref);
+    return <fieldset key={key}><legend>{label(ref)}</legend><OrganizationTaskTimingFields
+      timing={bindings.find((entry) => contentKey(entry.ref) === key)?.timing} disabled={disabled}
+      onChange={(timing) => onChange([...bindings.filter((entry) => contentKey(entry.ref) !== key), ...(timing ? [{ ref, timing }] : [])])} />
+    </fieldset>;
+  })}</details>;
+}
 type Area = { id: string; name: string; sort_order: number; archived_at: string | null };
 type Group = {
+  task_timings?: unknown;
   replacement_rules?: unknown;
   id: string;
   name: string;
@@ -48,6 +68,8 @@ export default function OrganizationSettingsClient() {
   const [newGroupContent, setNewGroupContent] = useState<OrganizationContentRef[]>([]);
   const [groupContentEdits, setGroupContentEdits] = useState<Record<string, OrganizationContentRef[]>>({});
   const [newGroupReplacements, setNewGroupReplacements] = useState<OrganizationReplacement[]>([]);
+  const [newGroupTimings, setNewGroupTimings] = useState<TaskTimingAssignment[]>([]);
+  const [groupTimingEdits, setGroupTimingEdits] = useState<Record<string, TaskTimingAssignment[]>>({});
   const [groupReplacementEdits, setGroupReplacementEdits] = useState<Record<string, OrganizationReplacement[]>>({});
   const [bulkProfilePersonIds, setBulkProfilePersonIds] = useState<string[]>([]);
   const [bulkProfileGroupIds, setBulkProfileGroupIds] = useState<string[]>([]);
@@ -283,7 +305,8 @@ export default function OrganizationSettingsClient() {
             kind: "group", name: text(data, "name"), sortOrder: number(data, "sortOrder"),
             startTime: text(data, "startTime"), endTime: text(data, "endTime"),
             areaIds: values(data, "areaIds"), personIds: values(data, "personIds"), content: newGroupContent, replacements: newGroupReplacements,
-          }, form)) { setNewGroupContent([]); setNewGroupReplacements([]); }
+            taskTimings: matchingTimings(newGroupTimings, newGroupContent),
+          }, form)) { setNewGroupContent([]); setNewGroupReplacements([]); setNewGroupTimings([]); }
         }}>
           <label>Bezeichnung <input name="name" maxLength={100} required disabled={busy} /></label>
           <label>Start <input name="startTime" type="time" disabled={busy} /></label>
@@ -292,6 +315,7 @@ export default function OrganizationSettingsClient() {
           <MultiSelect label="Bereiche (optional)" name="areaIds" options={activeAreas.map((area) => ({ id: area.id, label: area.name }))} selected={[]} disabled={busy} />
           <MultiSelect label="Planpersonen (optional)" name="personIds" options={settings.people.map((person) => ({ id: person.id, label: person.name }))} selected={[]} disabled={busy} />
           <OrganizationContentPicker label="Standardinhalte" library={library} selected={newGroupContent} onChange={setNewGroupContent} disabled={busy} />
+          <TaskTimingList content={newGroupContent} bindings={newGroupTimings} label={(ref) => library.find((item) => contentKey(item) === contentKey(ref))?.title ?? ref.id} disabled={busy} onChange={setNewGroupTimings} />
           <OrganizationReplacementEditor rules={newGroupReplacements} tasks={newGroupContent} groups={settings.groups} areas={settings.areas} library={library} busy={busy} onChange={setNewGroupReplacements} />
           <button type="submit" disabled={busy}>Gruppe hinzufügen</button>
         </form>
@@ -311,6 +335,7 @@ export default function OrganizationSettingsClient() {
                   personIds: values(data, "personIds"),
                   content: groupContentEdits[group.id] ?? group.content_refs,
                   replacements: groupReplacementEdits[group.id] ?? parseReplacements(group.replacement_rules) ?? [],
+                  ...(groupTimingEdits[group.id] ? { taskTimings: matchingTimings(groupTimingEdits[group.id], groupContentEdits[group.id] ?? group.content_refs) } : {}),
                   archived: Boolean(group.archived_at),
                 });
               }}>
@@ -322,6 +347,9 @@ export default function OrganizationSettingsClient() {
                 <MultiSelect label="Planpersonen" name="personIds" options={settings.people.map((person) => ({ id: person.id, label: person.name }))} selected={group.personIds} disabled={busy} />
                 <OrganizationContentPicker label="Standardinhalte" library={library} selected={groupContentEdits[group.id] ?? group.content_refs} disabled={busy}
                   onChange={(content) => setGroupContentEdits((current) => ({ ...current, [group.id]: content }))} />
+                <TaskTimingList content={groupContentEdits[group.id] ?? group.content_refs} bindings={groupTimingEdits[group.id] ?? parseTaskTimingAssignments(group.task_timings, group.content_refs) ?? []}
+                  label={(ref) => library.find((item) => contentKey(item) === contentKey(ref))?.title ?? ref.id} disabled={busy}
+                  onChange={(bindings) => setGroupTimingEdits((current) => ({ ...current, [group.id]: bindings }))} />
                 <OrganizationReplacementEditor rules={groupReplacementEdits[group.id] ?? parseReplacements(group.replacement_rules) ?? []}
                   tasks={groupContentEdits[group.id] ?? group.content_refs} groups={settings.groups} areas={settings.areas} library={library} busy={busy}
                   onChange={(rules) => setGroupReplacementEdits((current) => ({ ...current, [group.id]: rules }))} />
@@ -667,7 +695,9 @@ function TemplateEditor({ template, groups, areas, library, blocks, people, busy
     return <fieldset key={slot.id} className="practice-organization-slot">
       <legend>Funktionsplatz</legend>
       <label>Funktion <input value={slot.title} maxLength={100} required onChange={(event) => changeSlot(groupId, slot.id, { title: event.target.value })} disabled={busy} /></label>
-      <MultiSelect label="Organisationsbausteine" name={`slot-${slot.id}`} options={blockOptions} selected={slot.blockIds} disabled={busy} onChange={(ids) => changeSlot(groupId, slot.id, { blockIds: ids })} />
+      <MultiSelect label="Organisationsbausteine" name={`slot-${slot.id}`} options={blockOptions} selected={slot.blockIds} disabled={busy} onChange={(ids) => changeSlot(groupId, slot.id, { blockIds: ids, taskTimings: slot.taskTimings?.filter(({ ref }) => ids.includes(ref.id)) })} />
+      <TaskTimingList content={slot.blockIds.map((id) => ({ kind: "block", id }))} bindings={slot.taskTimings ?? []}
+        label={(ref) => blockOptions.find(({ id }) => id === ref.id)?.label ?? ref.id} disabled={busy} onChange={(taskTimings) => changeSlot(groupId, slot.id, { taskTimings })} />
       <OrganizationReplacementEditor rules={slot.replacements ?? []} tasks={slot.blockIds.map((id) => ({ kind: "block", id }))}
         groups={groups} areas={areas} library={library} busy={busy} onChange={(replacements) => changeSlot(groupId, slot.id, { replacements })} />
       <label>Optionale Personenvorgabe

@@ -1,5 +1,5 @@
-import { resolveGroupContent, type OrganizationContentRef, type OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
-import type { OrganizationPlanDraft, OrganizationPlanDraftFunctionInput } from "./organizationPlanSnapshot";
+import { contentKey, parseTaskTimingAssignments, resolveGroupContent, type OrganizationContentRef, type OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
+import type { OrganizationPlanDraft, OrganizationPlanDraftFunctionInput, OrganizationPlanTaskInput } from "./organizationPlanSnapshot";
 
 type Person = { id: string };
 type Area = { id: string };
@@ -9,6 +9,7 @@ type Group = {
   startMinuteOfDay: number | null;
   endMinuteOfDay: number | null;
   content: OrganizationContentRef[];
+  taskTimings?: unknown;
   areaIds: string[];
   personIds: string[];
 };
@@ -33,6 +34,16 @@ const DAY_MS = 86_400_000;
 const dateValue = (date: string) => Date.parse(`${date}T00:00:00Z`);
 const createBrowserSafeId = () => globalThis.crypto.randomUUID();
 
+export function materializeTaskTimings(value: unknown, source: OrganizationContentRef[], content: OrganizationContentRef[], createId: () => string): OrganizationPlanTaskInput[] | undefined {
+  const bindings = parseTaskTimingAssignments(value, source);
+  if (!bindings?.length) return undefined;
+  const timings = new Map(bindings.map(({ ref, timing }) => [contentKey(ref), timing]));
+  return content.flatMap((ref) => {
+    const timing = timings.get(contentKey(ref));
+    return timing ? [{ id: createId(), ref, timing, fromPackage: true, context: "", assignedPersonId: null, startMinuteOfDay: null, endMinuteOfDay: null }] : [];
+  });
+}
+
 export function materializeStandardOrganization({ startDate, endDate, templates, groups, areas, people, createId = createBrowserSafeId }: Input): OrganizationPlanDraft | null {
   const start = dateValue(startDate);
   const end = dateValue(endDate);
@@ -54,11 +65,12 @@ export function materializeStandardOrganization({ startDate, endDate, templates,
       for (const placement of template.structure.groups) {
         const source = groupById.get(placement.groupId);
         if (!source) continue;
+        const content = resolveGroupContent(source.content, placement);
         planGroups.push({
           id: createId(), sourceGroupId: source.id, date, name: source.name, sortOrder: planGroups.length,
           startMinuteOfDay: source.startMinuteOfDay, endMinuteOfDay: source.endMinuteOfDay,
           areaIds: source.areaIds.filter((id) => areaIds.has(id)), personIds: source.personIds.filter((id) => personIds.has(id)),
-          note: "", content: resolveGroupContent(source.content, placement),
+          note: "", content, tasks: materializeTaskTimings(source.taskTimings, source.content, content, createId),
           functions: placement.functions.map((slot) => materializeFunction(slot, template, personIds, createId)),
         });
       }
@@ -87,11 +99,12 @@ function materializeFunction(
   personIds: Set<string>,
   createId: () => string,
 ): OrganizationPlanDraftFunctionInput {
+  const content = slot.blockIds.map((id) => ({ kind: "block" as const, id }));
   return {
     id: createId(), title: slot.title, sortOrder: slot.sortOrder,
     assignedPersonId: slot.assignedPersonId && personIds.has(slot.assignedPersonId) ? slot.assignedPersonId : null,
     suggestedPersonId: slot.suggestedPersonId && personIds.has(slot.suggestedPersonId) ? slot.suggestedPersonId : null,
-    note: "", content: slot.blockIds.map((id) => ({ kind: "block", id })),
+    note: "", content, tasks: materializeTaskTimings(slot.taskTimings, content, content, createId),
     originTemplate: { templateId: template.id, slotId: slot.id },
   };
 }

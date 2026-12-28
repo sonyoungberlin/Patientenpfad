@@ -1,11 +1,23 @@
 import {
   parseOrganizationRuleDefinition,
   parseTimeWindow,
+  parseTaskTimingAssignments,
   resolveGroupContent,
   validateTemplateStructure,
 } from "@/lib/practiceOrganization/validation";
 
 describe("Organisationsgrundlagen-Validierung", () => {
+  it("akzeptiert Zeitbindungen nur für zugeordnete Inhalte und validiert Mindestzahl und Rahmen", () => {
+    const ref = { kind: "block", id: "opening" } as const;
+    for (const timing of [{ mode: "point", minute: 0, minimum: 2 }, { mode: "period", start: 1320, end: 360, minimum: 1 },
+      { mode: "flexible", start: null, end: null }, { mode: "flexible", start: 480, end: 540 }]) {
+      expect(parseTaskTimingAssignments([{ ref, timing }], [ref])).toEqual([{ ref, timing }]);
+      expect(parseTaskTimingAssignments([{ ref, timing }, { ref, timing }], [ref])).toBeNull();
+      expect(parseTaskTimingAssignments([{ ref, timing }], [])).toBeNull();
+    }
+    expect(parseTaskTimingAssignments([{ ref, timing: { mode: "point", minute: 480, minimum: 0 } }], [ref])).toBeNull();
+    expect(parseTaskTimingAssignments([{ ref, timing: { mode: "flexible", start: 480, end: null } }], [ref])).toBeNull();
+  });
   it("validiert die beiden Organisationsregeltypen und optionale Zeitfenster", () => {
     expect(parseOrganizationRuleDefinition({
       type: "minimum_count",

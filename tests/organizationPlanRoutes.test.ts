@@ -67,6 +67,19 @@ describe("Organisationsplan-Routen", () => {
     }));
   });
 
+  it("listet Altpläne unabhängig von defekten Snapshots und meldet den Fehler erst beim Einzelabruf", async () => {
+    const url = "https://patientenpfad.teamwork.contact/api/office/organization-plans";
+    const old = { id: "old", snapshot: { snapshotVersion: 2, groups: [], ungroupedFunctions: [], workloadBaseline: null } };
+    const broken = { id: "broken", snapshot: { snapshotVersion: 2, groups: null } };
+    mockPlanFindMany.mockImplementation(async ({ select }) => select && !select.snapshot ? [{ id: old.id }, { id: broken.id }] : [old, broken]);
+    const list = await listPlans(request(url));
+    expect(list.status).toBe(200);
+    expect(await list.json()).toMatchObject({ plans: [{ id: old.id }, { id: broken.id }] });
+    mockPlanFindFirst.mockResolvedValueOnce(old).mockResolvedValueOnce(broken);
+    expect((await getPlan(request(`${url}/old`), { params: Promise.resolve({ id: old.id }) })).status).toBe(200);
+    expect((await getPlan(request(`${url}/broken`), { params: Promise.resolve({ id: broken.id }) })).status).toBe(500);
+  });
+
   it("beschränkt das Löschen auf OWNER", async () => {
     mockState.role = "USER";
     const args = { params: Promise.resolve({ id: "plan-1" }) };

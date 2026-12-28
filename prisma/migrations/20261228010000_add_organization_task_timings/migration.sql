@@ -1,0 +1,1 @@
+ALTER TABLE "PracticeOrganizationGroup" ADD COLUMN "task_timings" JSONB;

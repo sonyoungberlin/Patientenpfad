@@ -1,6 +1,42 @@
 export const ORGANIZATION_CONTENT_KINDS = ["process", "chain", "block", "case-profile", "delegated-task"] as const;
 export type OrganizationContentRef = { kind: typeof ORGANIZATION_CONTENT_KINDS[number]; id: string; standardEntryId?: string };
 
+export type TaskTiming =
+  | { mode: "point"; minute: number; minimum: number }
+  | { mode: "period"; start: number; end: number; minimum: number }
+  | { mode: "flexible"; start: number | null; end: number | null };
+export type TaskTimingAssignment = { ref: OrganizationContentRef; timing: TaskTiming };
+
+export function parseTaskTiming(value: unknown): TaskTiming | null {
+  if (!isRecord(value)) return null;
+  const minute = (input: unknown): input is number => typeof input === "number" && Number.isInteger(input) && input >= 0 && input < 1440;
+  const { mode, start, end, minimum } = value;
+  const window = minute(start) && minute(end) && start !== end;
+  if (mode === "flexible") {
+    if (start === null && end === null) return { mode, start, end };
+    return window ? { mode, start, end } : null;
+  }
+  if (typeof minimum !== "number" || !Number.isInteger(minimum) || minimum < 1 || minimum > 100) return null;
+  if (mode === "point" && minute(value.minute)) return { mode, minute: value.minute, minimum };
+  return mode === "period" && window ? { mode, start, end, minimum } : null;
+}
+
+export function parseTaskTimingAssignments(value: unknown, content: OrganizationContentRef[]): TaskTimingAssignment[] | null {
+  if (!Array.isArray(value) || value.length > 100) return null;
+  const keys = new Map(content.map((ref) => [contentKey(ref), ref]));
+  const result: TaskTimingAssignment[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry)) return null;
+    const ref = parseContentRefs([entry.ref])?.[0];
+    const timing = parseTaskTiming(entry.timing);
+    const assigned = ref && keys.get(contentKey(ref));
+    if (!assigned || !timing) return null;
+    keys.delete(contentKey(assigned));
+    result.push({ ref: assigned, timing });
+  }
+  return result;
+}
+
 export function isOrganizationContentKind(value: unknown): value is OrganizationContentRef["kind"] {
   return ORGANIZATION_CONTENT_KINDS.some((kind) => kind === value);
 }
@@ -125,6 +161,7 @@ export function replacementActions(rules: OrganizationReplacement[]): Organizati
 }
 
 export type OrganizationFunctionSlot = {
+  taskTimings?: TaskTimingAssignment[];
   id: string;
   title: string;
   blockIds: string[];
@@ -268,7 +305,9 @@ function validateFunctionSlots(
     if (!title || !blockIds || sortOrder === null || suggestedPersonId === undefined || assignedPersonId === undefined) return null;
     const replacements = entry.replacements === undefined ? undefined : parseReplacements(entry.replacements);
     if (replacements === null || replacements?.some(({ task }) => task && (task.kind !== "block" || !blockIds.includes(task.id)))) return null;
-    functions.push({ id: entry.id, title, blockIds, suggestedPersonId, ...(entry.assignedPersonId === undefined ? {} : { assignedPersonId }), sortOrder, ...(replacements ? { replacements } : {}) });
+    const taskTimings = entry.taskTimings === undefined ? undefined : parseTaskTimingAssignments(entry.taskTimings, blockIds.map((id) => ({ kind: "block", id })));
+    if (taskTimings === null) return null;
+    functions.push({ id: entry.id, title, blockIds, suggestedPersonId, ...(entry.assignedPersonId === undefined ? {} : { assignedPersonId }), sortOrder, ...(replacements ? { replacements } : {}), ...(taskTimings ? { taskTimings } : {}) });
   }
   return functions;
 }

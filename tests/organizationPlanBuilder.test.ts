@@ -47,6 +47,25 @@ beforeEach(() => {
 });
 
 describe("Organisationsplan-Snapshotbuilder", () => {
+  it("friert für denselben Baustein verschiedene Zeitbindungen je Zuordnung ein", async () => {
+    const groupTiming = { mode: "point" as const, minute: 480, minimum: 1 };
+    const functionTiming = { mode: "flexible" as const, start: 540, end: 660 };
+    const source = { id: "source", name: "Früh", startMinuteOfDay: 480, endMinuteOfDay: 720, content: [ref],
+      areaIds: ["area-1"], personIds: [alex.id], taskTimings: [{ ref, timing: groupTiming }] };
+    const slot = { id: "slot", title: "Material", sortOrder: 0, suggestedPersonId: null, blockIds: [ref.id], taskTimings: [{ ref, timing: functionTiming }] };
+    const structure = validateTemplateStructure({ version: 3, standardWeekdays: [1],
+      groups: [{ groupId: source.id, sortOrder: 0, sharedBlockIds: [], functions: [slot] }], ungroupedFunctions: [] })!;
+    const day = "2026-12-28";
+    let id = 0;
+    const materialized = materializeStandardOrganization({ startDate: day, endDate: day, groups: [source], templates: [{ id: "template", title: "Früh", description: null, structure }],
+      areas: [{ id: "area-1" }], people: [alex], createId: () => `instance-${++id}` })!;
+    db.practiceOrganizationGroup.findMany.mockResolvedValue([{ id: source.id, name: source.name, content_refs: [ref] }]);
+    const ungroupedDraft = { ...materialized, groups: materialized.groups.map((group) => ({ ...group, functions: group.functions.map((fn) => ({ ...fn, originTemplate: undefined })) })) };
+    const saved = await build(ungroupedDraft);
+    expect(saved?.groups[0].tasks?.[0].timing).toEqual(groupTiming);
+    expect(saved?.groups[0].functions[0].tasks?.[0].timing).toEqual(functionTiming);
+    expect(isOrganizationPlanSnapshot(JSON.parse(JSON.stringify(saved)))).toBe(true);
+  });
   it("friert Fallprofil und Standardfassung getrennt ein und zählt delegierte Arbeit nur einmal je Paket", async () => {
     const profile = { kind: "case-profile", id: "profile-1" } as const;
     const delegated = { kind: "delegated-task", id: "profile-1:check-1" } as const;

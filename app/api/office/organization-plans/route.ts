@@ -99,11 +99,9 @@ export async function GET(request: NextRequest) {
         ...(until ? { start_date: { lte: new Date(`${until}T00:00:00.000Z`) } } : {}),
       },
       orderBy: [{ start_date: "desc" }, { updated_at: "desc" }],
+      select: { id: true, title: true, start_date: true, end_date: true, source_template_title: true },
       take: 100,
     });
-    if (plans.some((plan) => !isOrganizationPlanSnapshot(plan.snapshot))) {
-      return NextResponse.json({ ok: false, error: "Ein gespeicherter Plan ist nicht lesbar. Bitte den Support kontaktieren." }, { status: 500 });
-    }
     return NextResponse.json({ ok: true, plans });
   } catch {
     return unavailable();

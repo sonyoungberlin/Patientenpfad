@@ -492,10 +492,24 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     }));
   });
 
+  it("speichert Gruppenvorgaben und entfernt sie zusammen mit der Aufgabenzuordnung", async () => {
+    db.practiceOrganizationBlock.findMany.mockResolvedValue([{ id: blockRef.id, title: "Material", archived_at: null }]);
+    const taskTimings = [{ ref: blockRef, timing: { mode: "period", start: 480, end: 540, minimum: 2 } }];
+    const response = await POST(request("POST", { kind: "group", name: "Früh", content: [blockRef], taskTimings }));
+    expect(response.status).toBe(201);
+    expect(db.practiceOrganizationGroup.create).toHaveBeenCalledWith({ data: expect.objectContaining({ task_timings: taskTimings }) });
+
+    db.practiceOrganizationGroup.findFirst.mockResolvedValue({ content_refs: [blockRef], task_timings: taskTimings });
+    const patched = await PATCH(request("PATCH", { name: "Früh", sortOrder: 0, archived: false, content: [] }), params("group", "group-1"));
+    expect(patched.status).toBe(200);
+    expect(db.practiceOrganizationGroup.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ content_refs: [], task_timings: [] }) }));
+  });
+
   it("speichert gemeinsame Gruppenbausteine und individuelle Funktionsplätze in einer Vorlage", async () => {
     db.practiceOrganizationGroup.findMany.mockResolvedValue([{ id: "group-1" }]);
     db.practiceOrganizationBlock.findMany.mockResolvedValue([{ id: "block-shared" }, { id: "block-individual" }]);
     db.practicePlanningPerson.findMany.mockResolvedValue([{ id: "person-1" }]);
+    const taskTimings = [{ ref: { kind: "block", id: "block-individual" }, timing: { mode: "point", minute: 480, minimum: 1 } }];
     const response = await POST(request("POST", {
       kind: "template",
       title: "Standard-Montag",
@@ -506,7 +520,7 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
           groupId: "group-1",
           sortOrder: 0,
           sharedBlockIds: ["block-shared"],
-          functions: [{ id: "slot-1", title: "Labor", blockIds: ["block-individual"], suggestedPersonId: "person-1", sortOrder: 0 }],
+          functions: [{ id: "slot-1", title: "Labor", blockIds: ["block-individual"], suggestedPersonId: "person-1", sortOrder: 0, taskTimings }],
         }],
         ungroupedFunctions: [],
       },
@@ -514,7 +528,9 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
 
     expect(response.status).toBe(201);
     expect(db.practiceOrganizationTemplate.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ practice_id: "practice-1", title: "Standard-Montag" }),
+      data: expect.objectContaining({ practice_id: "practice-1", title: "Standard-Montag", structure: expect.objectContaining({
+        groups: [expect.objectContaining({ functions: [expect.objectContaining({ taskTimings })] })],
+      }) }),
     }));
     expect(db.practiceOrganizationTemplateGroup.createMany).toHaveBeenCalledWith({
       data: [{ practice_id: "practice-1", template_id: "template-new", group_id: "group-1", sort_order: 0 }],

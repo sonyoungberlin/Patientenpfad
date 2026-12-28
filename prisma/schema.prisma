@@ -1075,6 +1075,7 @@ model PracticePlanningArea {
 }
 
 model PracticeOrganizationGroup {
+    task_timings Json?
   replacement_rules Json?
   id String @id @default(cuid())
 

@@ -134,7 +134,7 @@ it("lässt eine ausdrücklich ausgeschlossene Aufgabe trotz vererbter Funktionsz
   const fn = { id: "doctor-function", title: "Ärztliche Funktion", sortOrder: 0, assignedPersonId: "alex", suggestedPersonId: null,
     note: "", content: [video], tasks: [{ id: "video-task", ref: video, context: "", startMinuteOfDay: null, endMinuteOfDay: null,
       assignedPersonId: null, flexible: true, fromPackage: true as const }] };
-  const team = { ...group("Ärzteteam", []), functions: [fn] };
+  const team = { ...group("Ärzteteam", ["alex"]), functions: [fn] };
   const after = state([team], []);
   after.taskProfiles = [{ personId: "alex", included: [], excluded: [video] }];
   after.rules = [{ id: "video-minimum", referenceLabels: { trigger: "Ärzteteam", target: "Videosprechstunde" },
@@ -160,7 +160,7 @@ it("trennt eine Laborfähigkeit zu Prüfung von fehlender Profilinformation", ()
   });
 });
 
-it("vererbt das Gruppenzeitfenster an flexible Aufgaben ohne durchgehende Besetzung zu behaupten", () => {
+it("zählt flexible Aufgaben nicht als zeitlich belegte Mindestbesetzung", () => {
   const task = { kind: "block", id: "lab-sample" } as const;
   const packageWithTask = { ...group("Labor", ["alex"]), content: [task], tasks: [{ id: "flexible-lab-task", ref: task, context: "",
     startMinuteOfDay: null, endMinuteOfDay: null, assignedPersonId: "alex", flexible: true, fromPackage: true as const }] };
@@ -170,8 +170,8 @@ it("vererbt das Gruppenzeitfenster an flexible Aufgaben ohne durchgehende Besetz
   const continuous = { ...noShift, plan: { ...noShift.plan, groups: [{ ...packageWithTask,
     tasks: packageWithTask.tasks.map((entry) => ({ ...entry, flexible: false })) }] } };
   expect(analyze(noShift, continuous).findings.find(({ key }) => key === "task:Labor:block:lab-sample")).toMatchObject({
-    status: "ok", change: "closed", interval: { start: Date.parse(at("08:00")), end: Date.parse(at("10:00")) },
-    reason: expect.stringContaining("Arbeitskapazität wird nicht zeitlich bewertet"),
+    status: "unknown", change: "uncertain",
+    reason: expect.stringContaining("Kapazität bleibt unklar"),
   });
   expect(analyze(continuous).findings.find(({ key }) => key === "task:Labor:block:lab-sample")).toMatchObject({ status: "gap" });
 
@@ -183,9 +183,47 @@ it("vererbt das Gruppenzeitfenster an flexible Aufgaben ohne durchgehende Besetz
   const continuousRule = { ...withRule, plan: { ...withRule.plan, groups: withRule.plan.groups.map((entry) => entry.name === "Labor"
     ? { ...entry, tasks: entry.tasks?.map((item) => ({ ...item, flexible: false })) } : entry) } };
   expect(analyze(withRule, continuousRule).findings.find(({ key }) => key === "rule:Labor")).toMatchObject({
-    status: "ok", change: "closed", flexibleCount: true,
-    reason: expect.stringContaining("Arbeitskapazität wird nicht zeitlich bewertet"),
+    status: "gap", change: "continuing", planned: 0, possible: 0,
   });
+});
+
+it("lässt eine feste Rezeption durch eine flexible MFA-Aufgabe unberührt", () => {
+  const reception = { ...group("Empfang", ["alex"]), endMinuteOfDay: 540 };
+  const flexible: OrganizationPlanDraft["groups"][number] = { ...group("Labor", ["alex"]), content: [taskRef], tasks: [{
+    id: "material-task", ref: taskRef, context: "", assignedPersonId: null, startMinuteOfDay: null, endMinuteOfDay: null, fromPackage: true,
+    timing: { mode: "flexible", start: 480, end: 600 },
+  }] };
+  const after = state([reception, flexible], []);
+  after.taskProfiles = [{ personId: "alex", included: [taskRef], excluded: [] }];
+  const findings = () => analyze(after).findings;
+  expect(findings()).toEqual([expect.objectContaining({ key: "task:Labor:block:material", change: "movable", reason: expect.stringContaining("Ob er für die Erledigung ausreicht") })]);
+  after.plan.groups[0].endMinuteOfDay = 600;
+  expect(findings()).toEqual([expect.objectContaining({ key: "task:Labor:block:material", status: "unknown", change: "uncertain" })]);
+  flexible.personIds = [];
+  expect(findings()).toEqual([expect.objectContaining({ key: "task:Labor:block:material", status: "gap" })]);
+});
+
+it("prüft den exakten Übergabezeitpunkt und zählt pro Zeitraum jede Person nur einmal", () => {
+  const task: NonNullable<OrganizationPlanDraft["groups"][number]["tasks"]>[number] = {
+    id: "opening", ref: taskRef, context: "", assignedPersonId: null, fromPackage: true,
+    startMinuteOfDay: null, endMinuteOfDay: null, timing: { mode: "point", minute: 540, minimum: 1 },
+  };
+  const entry = { ...group("Empfang", []), functions: [{ id: "service", title: "Rezeption", sortOrder: 0,
+    assignedPersonId: null, suggestedPersonId: null, note: "", content: [taskRef], tasks: [task], assignments: [
+      { id: "until-nine", personId: "alex", startMinuteOfDay: 480, endMinuteOfDay: 540 },
+      { id: "from-nine", personId: "bea", startMinuteOfDay: 540, endMinuteOfDay: 600 },
+    ] }] };
+  const after = state([entry], []);
+  after.taskProfiles = ["alex", "bea"].map((personId) => ({ personId, included: [taskRef], excluded: [] }));
+  const taskFindings = () => analyze(after).findings.filter(({ key }) => key.startsWith("task:service:"));
+  expect(taskFindings()).toEqual([]);
+  entry.functions[0].assignments.pop();
+  expect(taskFindings()).toEqual([expect.objectContaining({ status: "gap", point: true, interval: { start: Date.parse(at("09:00")), end: Date.parse(at("09:00")) + 1 } })]);
+  task.timing = { mode: "period", start: 480, end: 600, minimum: 2 };
+  entry.functions[0].assignments.push({ id: "duplicate", personId: "alex", startMinuteOfDay: 480, endMinuteOfDay: 540 },
+    { id: "second", personId: "bea", startMinuteOfDay: 540, endMinuteOfDay: 600 },
+    { id: "overlap", personId: "alex", startMinuteOfDay: 540, endMinuteOfDay: 600 });
+  expect(taskFindings()).toEqual([expect.objectContaining({ status: "gap", planned: 1, required: 2, interval: { start: Date.parse(at("08:00")), end: Date.parse(at("09:00")) } })]);
 });
 
 it("teilt die Rezeption innerhalb derselben Funktion manuell zwischen Diogo und Narin", () => {

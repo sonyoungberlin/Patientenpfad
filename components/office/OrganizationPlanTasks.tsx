@@ -3,8 +3,9 @@
 import { useState } from "react";
 import { planTaskSuitability, type OrganizationPlanPersonSnapshot, type OrganizationPlanTaskInput, type OrganizationPlanTaskProfile } from "@/lib/office/planning/organizationPlanSnapshot";
 import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
-import { contentKey, contentVersionKey, formatClockTime, type OrganizationContentRef, type OrganizationReplacement } from "@/lib/practiceOrganization/validation";
+import { contentKey, contentVersionKey, type OrganizationContentRef, type OrganizationReplacement, type TaskTiming } from "@/lib/practiceOrganization/validation";
 import OrganizationContentPicker, { OrganizationContentPreview, OrganizationStandardSelect } from "../practice/OrganizationContentPicker";
+import OrganizationTaskTimingFields from "../practice/OrganizationTaskTimingFields";
 
 export type PlanReplacementOption = OrganizationReplacement & { groupName: string | null; areaName: string | null; available?: boolean };
 
@@ -14,10 +15,11 @@ function newTask(ref: OrganizationContentRef): OrganizationPlanTaskInput {
   return { id: crypto.randomUUID(), ref, context: "", flexible: true, assignedPersonId: null, startMinuteOfDay: null, endMinuteOfDay: null };
 }
 
-function timeValue(value: string) {
-  if (!value) return null;
-  const [hours, minutes] = value.split(":").map(Number);
-  return hours * 60 + minutes;
+function displayTiming(task: OrganizationPlanTaskInput): TaskTiming | undefined {
+  if (task.timing) return task.timing;
+  const { startMinuteOfDay: start, endMinuteOfDay: end } = task;
+  if (task.flexible) return { mode: "flexible", start, end };
+  if (start !== null && end !== null) return { mode: "period", start, end, minimum: 1 };
 }
 
 export default function OrganizationPlanTasks({ id, content, entries, inheritedIds, people, profiles, library, replacements, onChange }: {
@@ -61,13 +63,11 @@ export default function OrganizationPlanTasks({ id, content, entries, inheritedI
         <OrganizationContentPreview item={item} reference={task.ref} />
         {!task.fromPackage && !task.replacementId && <OrganizationStandardSelect reference={task.ref} library={library} onChange={(ref) => update({ ref })} />}
         <label>Kontext<input value={task.context} maxLength={200} onChange={(event) => update({ context: event.target.value })} /></label>
-        <label><input type="checkbox" checked={task.flexible ?? false} onChange={(event) => update({ flexible: event.target.checked })} /> Flexible Aufgabe ohne durchgehende Besetzung</label>
-        <label>Beginn der Aufgabe<input type="time" value={formatClockTime(task.startMinuteOfDay)} onChange={(event) => update({ startMinuteOfDay: timeValue(event.target.value) })} /></label>
-        <label>Ende der Aufgabe<input type="time" value={formatClockTime(task.endMinuteOfDay)} onChange={(event) => update({ endMinuteOfDay: timeValue(event.target.value) })} /></label>
         <label>Aufgabenzuständigkeit<select value={task.assignedPersonId ?? ""} onChange={(event) => update({ assignedPersonId: event.target.value || null })}>
           <option value="">{task.replacementId ? "Unbesetzt" : "Vom Aufgabenpaket übernehmen"}</option>
           {people.map((person) => <option key={person.id} value={person.id}>{person.name} · {labels[planTaskSuitability(profiles, person.id, task.ref)]}</option>)}
         </select></label>
+        <OrganizationTaskTimingFields timing={displayTiming(task)} onChange={(timing) => update({ timing, flexible: undefined, startMinuteOfDay: null, endMinuteOfDay: null })} />
         {statuses(task).map(({ id, label }) => <small key={id}>{people.find((person) => person.id === id)?.name ?? id}: {label}</small>)}
         {!task.fromPackage && <button type="button" onClick={() => changeTasks(tasks.filter((_, entryIndex) => entryIndex !== index))}>Aufgabe entfernen</button>}
       </fieldset>;

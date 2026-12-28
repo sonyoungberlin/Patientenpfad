@@ -11,6 +11,7 @@ import {
   parseContentRefs,
   parseOrganizationRuleDefinition,
   parseReplacements,
+  parseTaskTimingAssignments,
   parseIdList,
   parseLabel,
   parseSortOrder,
@@ -307,13 +308,15 @@ async function updateGroup(practiceId: string, id: string, body: Record<string, 
   const archivedAt = parseArchivedAt(body.archived);
   if (!name || sortOrder === null || !areaIds || !personIds || window === undefined || archivedAt === undefined) return invalidInput();
   if (!(await hasAreas(practiceId, areaIds, true)) || !(await hasPeople(practiceId, personIds))) return invalidReferences();
-  const exists = await prisma.practiceOrganizationGroup.findFirst({ where: { id, practice_id: practiceId }, select: { content_refs: true, replacement_rules: true } });
+  const exists = await prisma.practiceOrganizationGroup.findFirst({ where: { id, practice_id: practiceId }, select: { content_refs: true, replacement_rules: true, task_timings: true } });
   if (!exists) return notFound();
   const previousContent = parseContentRefs(exists.content_refs) ?? [];
   const content = body.content === undefined ? undefined : parseContentRefs(body.content);
   const previousReplacements = parseReplacements(exists.replacement_rules) ?? [];
   const replacements = body.replacements === undefined ? previousReplacements : parseReplacements(body.replacements);
-  if (content === null || !replacements || replacements.some(({ task }) => task &&
+  const retained = (parseTaskTimingAssignments(exists.task_timings, previousContent) ?? []).filter(({ ref }) => (content ?? previousContent).some((item) => contentKey(item) === contentKey(ref)));
+  const taskTimings = parseTaskTimingAssignments(body.taskTimings === undefined ? retained : body.taskTimings, content ?? previousContent);
+  if (content === null || !replacements || !taskTimings || replacements.some(({ task }) => task &&
     !(content ?? previousContent).some((ref) => contentKey(ref) === contentKey(task)))) return invalidInput();
   if (!(await validateReplacementReferences(practiceId, replacements, previousReplacements))) return invalidReferences();
   if (content && !(await canAddOrganizationContent(practiceId, content, previousContent))) return invalidReferences();
@@ -328,6 +331,7 @@ async function updateGroup(practiceId: string, id: string, body: Record<string, 
         end_minute_of_day: window?.endMinuteOfDay ?? null,
         archived_at: archivedAt,
         ...(content ? { content_refs: content } : {}),
+        ...(content || body.taskTimings !== undefined ? { task_timings: taskTimings } : {}),
         ...(body.replacements !== undefined ? { replacement_rules: replacements } : {}),
       },
     });
