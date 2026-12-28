@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { analyzeOrganizationImpact, type ImpactCause, type ImpactFinding, type ImpactInput } from "@/lib/office/planning/impactAnalysis";
+import { measurePlanPhase, type PlanDiagnostic } from "@/lib/office/planning/organizationPlanDiagnostic";
 
 const analysisCache = new WeakMap<ImpactInput, ReturnType<typeof analyzeOrganizationImpact>>();
 
@@ -28,18 +29,23 @@ const causeLabels: Record<ImpactCause, string> = {
   other_uncertainty: "Weitere offene Grundlage",
 };
 
-export default function OrganizationPlanImpact({ input, provisional = false, title = "Organisatorische Auswirkungsanalyse", onNavigate }: {
+export default function OrganizationPlanImpact({ input, provisional = false, title = "Organisatorische Auswirkungsanalyse", onNavigate, diagnostic }: {
   input: ImpactInput; provisional?: boolean; title?: string; onNavigate?: (groupId: string | undefined, packageId?: string) => void;
+  diagnostic?: PlanDiagnostic;
 }) {
   const [open, setOpen] = useState(false);
   const model = open ? input : null;
+  const endRender = model ? diagnostic?.start("impact_render") : undefined;
+  useLayoutEffect(() => { if (model) diagnostic?.value("impact_commit", 1); });
   let result: ReturnType<typeof analyzeOrganizationImpact> | null = null;
   if (model) {
-    result = analysisCache.get(model) ?? analyzeOrganizationImpact(model);
+    const cached = analysisCache.get(model);
+    if (cached) diagnostic?.value("impact_cached", 1);
+    result = cached ?? measurePlanPhase(diagnostic, "impact_analysis", () => analyzeOrganizationImpact(model));
     analysisCache.set(model, result);
   }
   const time = model && new Intl.DateTimeFormat("de-DE", { timeZone: model.timeZone, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZoneName: "shortOffset" });
-  return <details className="organization-plan-function" onToggle={(event) => setOpen(event.currentTarget.open)}>
+  const view = <details className="organization-plan-function" onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>{title}</summary>
     {result && <>
       {provisional && <p role="status">Vorläufige Analyse mit aktuell verfügbaren Organisationsregeln und Aufgabenprofilen. Beim erstmaligen Speichern werden diese Grundlagen erneut im Snapshot aufgelöst; Änderungen bis dahin können das Ergebnis beeinflussen.</p>}
@@ -100,6 +106,8 @@ export default function OrganizationPlanImpact({ input, provisional = false, tit
       {result.findings.length === 0 && <p>Keine organisatorischen Lücken oder Änderungen aus den verfügbaren Angaben ableitbar.</p>}
     </>}
   </details>;
+  endRender?.();
+  return view;
 }
 
 function formatInterval(entry: ImpactFinding, time: Intl.DateTimeFormat | null): string {

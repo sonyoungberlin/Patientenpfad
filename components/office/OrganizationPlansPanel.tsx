@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { armPlanDiagnostic, beginPlanDiagnostic, diagnosticHeader, measurePlanPhase, recordPlanResponse, type PlanDiagnostic } from "@/lib/office/planning/organizationPlanDiagnostic";
 import { addDays, formatPlanningDate, PLANNING_TIME_ZONE } from "@/lib/office/planning/dates";
 import type { PlanningDataResult } from "@/lib/office/planning/types";
 import { contentKey, contentReference, contentVersionKey, formatClockTime, parseReplacements, resolveGroupContent, type OrganizationContentRef, type OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
@@ -153,6 +154,9 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [plans, setPlans] = useState<PlanListItem[]>([]);
   const planRequest = useRef<AbortController | null>(null);
+  const diagnosticArmed = useRef(false);
+  const diagnosticRun = useRef<PlanDiagnostic | undefined>(undefined);
+  const diagnosticStatus = useRef<HTMLOutputElement>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [failedPlan, setFailedPlan] = useState<{ id: string; message: string } | null>(null);
   const [listRetry, setListRetry] = useState(0);
@@ -175,6 +179,9 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
   const [schedule, setSchedule] = useState<PlanningDataResult | null>(null);
   const [scheduleLoading, setScheduleLoading] = useState(false);
   const [scheduleRefresh, setScheduleRefresh] = useState(0);
+  const diagnostic = variant ? undefined : diagnosticRun.current;
+  const endEditorRender = diagnostic?.start("editor_render");
+  useLayoutEffect(() => { diagnostic?.value("editor_commit", 1); });
 
   function currentStandardDraft(nextCatalog: Catalog, startDate: string, endDate: string): DraftPlan {
     const standard = materializeStandardOrganization({
@@ -277,8 +284,8 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
       for (const person of [...assigned, ...(pkg.tasks ?? []).map((task) => task.assignedPerson)]) if (person) people.set(person.id, person);
     }
     return {
-      plan: snapshotToDraft(base), people: [...people.values()], taskProfiles: base.taskProfiles, rules: base.organizationRules,
-      work: impactWorkFromBaseline(base.workloadBaseline),
+      plan: measurePlanPhase(diagnostic, "historical_draft", () => snapshotToDraft(base)), people: [...people.values()], taskProfiles: base.taskProfiles, rules: base.organizationRules,
+      work: measurePlanPhase(diagnostic, "baseline_work", () => impactWorkFromBaseline(base.workloadBaseline)),
       contentTitles: new Map(content.map((item) => [`${item.kind}:${item.id}`, item.title])),
       unresolvedRuleRefs: new Set(content.filter((item) => item.notices.some((notice) => /^(Archiviert|Deaktiviert|Durch neuere .*ersetzt|Kettenschritte fehlen)/.test(notice)))
         .map((item) => `${item.kind}:${item.id}`)),
@@ -321,6 +328,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     }));
   }
   const planLibrary = useMemo(() => {
+    const end = diagnostic?.start("historical_library");
     const items = new Map((catalog?.library ?? []).map((item) => [contentVersionKey(item), item]));
     if (draft.baseSnapshot) {
       const packages = [...draft.baseSnapshot.groups, ...draft.baseSnapshot.groups.flatMap((group) => group.functions), ...draft.baseSnapshot.ungroupedFunctions];
@@ -350,6 +358,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
         notices: ["Nicht mehr auflösbar; vor dem Speichern manuell entfernen."],
       });
     }
+    end?.();
     return [...items.values()];
   }, [catalog, draft.baseSnapshot, draft.snapshot]);
 
@@ -357,25 +366,46 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     if (variant || saving) return;
     if (dirty && !window.confirm("Ungespeicherte Änderungen verwerfen?")) return;
     planRequest.current?.abort();
+    diagnosticRun.current?.stop();
+    diagnosticRun.current = undefined;
     setFailedPlan(null);
     if (!id) {
       setOpeningId(null);
       setSelectedId(null); setVersion(null); setDraft(catalog ? currentStandardDraft(catalog, regularDraft.startDate, regularDraft.endDate) : emptyDraft(regularDraft.startDate, regularDraft.endDate)); setDirty(false); setError(""); setVersionConflict(false); setExpandedGroups([]); setCopyTarget(null); setCopyFeedback("");
       return;
     }
+    if (diagnosticArmed.current) {
+      diagnosticArmed.current = false;
+      try {
+        diagnosticRun.current = beginPlanDiagnostic(window.localStorage);
+        if (diagnosticStatus.current) diagnosticStatus.current.textContent = "Diagnose gestartet.";
+      } catch {
+        if (diagnosticStatus.current) diagnosticStatus.current.textContent = "Diagnose nicht möglich: Browserspeicher nicht verfügbar.";
+      }
+    }
+    const run = diagnosticRun.current;
     const request = new AbortController();
     planRequest.current = request;
     setOpeningId(id);
     try {
-      const response = await fetch(`/api/office/organization-plans/${encodeURIComponent(id)}`, { cache: "no-store", signal: request.signal });
-      const result = await response.json();
+      const endFetch = run?.start("fetch");
+      const response = await fetch(`/api/office/organization-plans/${encodeURIComponent(id)}`, {
+        cache: "no-store", signal: request.signal, ...(run ? { headers: { [diagnosticHeader]: "1" } } : {}),
+      }).finally(() => endFetch?.());
+      if (run) recordPlanResponse(run, response);
+      const endJson = run?.start("response_json");
+      const result = await response.json().finally(() => endJson?.());
       if (!response.ok || !result.ok) throw new Error(result.error ?? "Der Plan konnte nicht geöffnet werden.");
       if (request.signal.aborted) return;
       const plan = result.plan as PlanRecord;
-      const next = planToDraft(plan);
+      const next = measurePlanPhase(run, "snapshot_draft", () => planToDraft(plan));
+      run?.value("baseline_version", plan.snapshot.workloadBaseline?.baselineVersion ?? 0);
+      run?.value("baseline_intervals", plan.snapshot.workloadBaseline?.intervals.length ?? 0);
       setSelectedId(plan.id); setVersion(plan.version); setDraft(next); setDirty(false); setError(""); setVersionConflict(false);
       setExpandedGroups([]); setCopyTarget(null); setCopyFeedback(""); setBaselineFeedback("");
+      run?.value("draft_ready", 1);
     } catch (reason) {
+      run?.value("load_failed", 1);
       if (!request.signal.aborted) setFailedPlan({ id, message: reason instanceof Error ? reason.message : "Der Plan konnte nicht geöffnet werden." });
     } finally {
       if (!request.signal.aborted) setOpeningId(null);
@@ -625,21 +655,22 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     setVariant(null);
   }
 
-  const impactInput = useMemo<ImpactInput>(() => {
+  const impactInput = useMemo<ImpactInput>(() => measurePlanPhase(diagnostic, "impact_input", () => {
     if (variant) return { ...period, before: variant.before, after: editorImpact(variantWork(variant.before.work, variant.intervals)) };
     if (!selectedId) return { ...period, after: editorImpact(scheduleLoading ? undefined : variantWorkFromSchedule(schedule, period)) };
     const before = frozenImpact ?? undefined;
     return { before, after: editorImpact(draft.workloadBaselineAction === "clear" ? undefined : before?.work),
       startDate: draft.startDate, endDate: draft.endDate, beforePeriod: draft.basePeriod,
       timeZone: draft.basePeriod?.timeZone ?? catalog?.timeZone ?? PLANNING_TIME_ZONE };
-  }, [variant, selectedId, period.startDate, period.endDate, period.timeZone, scheduleLoading, schedule,
+  }), [variant, selectedId, period.startDate, period.endDate, period.timeZone, scheduleLoading, schedule,
     frozenImpact, draft.snapshot, draft.baseSnapshot, draft.basePeriod, draft.startDate, draft.endDate,
     draft.workloadBaselineAction, draft.sourceTemplateId, planPeople, planProfiles, planRules, planLibrary, catalog]);
 
+  if (loading || !catalog) endEditorRender?.();
   if (loading) return <section className="planning-placeholder" role="status">Organisationspläne werden geladen …</section>;
   if (!catalog) return <section className="planning-placeholder" role="alert"><h2>Organisationspläne nicht verfügbar</h2><p>{error}</p><button type="button" onClick={() => { setLoading(true); setListRetry((count) => count + 1); }}>Erneut versuchen</button></section>;
 
-  return (
+  const view = (
     <section className="organization-plans" aria-labelledby="organization-plans-heading">
       <header className="organization-plans-header">
         <div><h2 id="organization-plans-heading">Direkter Organisationsabgleich</h2><p>Wochentagsstandards mit dem aktuell abgerufenen Dienstplan vergleichen.</p></div>
@@ -669,6 +700,22 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
             {plans.map((plan) => <option value={plan.id} key={plan.id}>{plan.title} · {formatPlanningDate(plan.start_date.slice(0, 10), { day: "numeric", month: "short", year: "numeric" })}–{formatPlanningDate(plan.end_date.slice(0, 10), { day: "numeric", month: "short", year: "numeric" })}</option>)}
           </select>
           {openingId && <p role="status">Plan wird geöffnet …</p>}
+          <details>
+            <summary>Planöffnungsdiagnose</summary>
+            <button type="button" disabled={!!openingId || saving} onClick={() => {
+              try {
+                armPlanDiagnostic(window.localStorage);
+                diagnosticRun.current?.stop();
+                diagnosticArmed.current = true;
+                if (diagnosticStatus.current) diagnosticStatus.current.textContent = "Für den nächsten gespeicherten Plan aktiviert.";
+              } catch {
+                diagnosticArmed.current = false;
+                if (diagnosticStatus.current) diagnosticStatus.current.textContent = "Browserspeicher nicht verfügbar.";
+              }
+            }}>Nächsten Planabruf diagnostizieren</button>
+            <output ref={diagnosticStatus} />
+            <a href="/office/planning/diagnose" target="_blank" rel="noopener noreferrer">Lokales Diagnoseprotokoll öffnen</a>
+          </details>
           {failedPlan && <p role="alert">{failedPlan.message} <button type="button" onClick={() => void switchPlan(failedPlan.id)}>Erneut versuchen</button></p>}
           {selectedId && !openingId && <button type="button" disabled={saving} onClick={() => void switchPlan(selectedId)}>Gespeicherten Stand neu laden</button>}
           <p>{filteredPlans.length} Pläne im gewählten Zeitraum</p>
@@ -703,7 +750,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
             <p>Enthält nur extern geplante Zeitintervalle für den gespeicherten Zeitraum. Es werden keine Sollstunden oder tatsächlichen Arbeitszeiten erfasst.</p>
             {draft.savedWorkloadBaseline && draft.workloadBaselineAction !== "clear" && <details className="organization-plan-baseline-details" open>
               <summary>{draft.savedWorkloadBaseline.intervals.length} Intervalle · {draft.savedWorkloadBaseline.source.provider} · bestätigt {formatPlanningDate(draft.savedWorkloadBaseline.period.startDate)} bis {formatPlanningDate(draft.savedWorkloadBaseline.period.endDate)}</summary>
-              <ul>{draft.savedWorkloadBaseline.intervals.map((interval, index) => <li key={`${interval.personId}-${interval.startAt}-${index}`}><strong>{interval.personName}</strong> · {formatBaselineInstant(interval.startAt, interval.timeZone)}–{formatBaselineInstant(interval.endAt, interval.timeZone)}</li>)}</ul>
+              <ul>{measurePlanPhase(diagnostic, "baseline_rows", () => draft.savedWorkloadBaseline!.intervals.map((interval, index) => <li key={`${interval.personId}-${interval.startAt}-${index}`}><strong>{interval.personName}</strong> · {formatBaselineInstant(interval.startAt, interval.timeZone)}–{formatBaselineInstant(interval.endAt, interval.timeZone)}</li>))}</ul>
             </details>}
             {draft.workloadBaselineAction === "capture" && <p role="status">Beim Speichern wird die externe Quelle erneut abgerufen; nur ein vollständiger Abruf ersetzt die Baseline.</p>}
             {draft.workloadBaselineAction === "clear" && <p role="status">Die gespeicherte Baseline wird beim Speichern entfernt.</p>}
@@ -724,11 +771,17 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
           {!variant && templateWarning && <p className="organization-plan-warning" role="alert">{templateWarning} Nicht verfügbare Inhalte können in den jeweiligen Inhaltslisten entfernt werden.<button type="button" className="button-subtle" onClick={() => setTemplateWarning("")}>Hinweis schließen</button></p>}
           {!variant && <section className="organization-plan-assignment-index">
             <h3>Aufgaben nach Person</h3>
-            {planPeople.map((person) => {
+            {measurePlanPhase(diagnostic, "assignment_index", () => {
+              let rows = 0;
+              const items = planPeople.map((person) => {
               const tasks = assignedTasksFor(person.id);
+              if (diagnostic) rows += tasks.length;
               return tasks.length > 0 && <details key={person.id}><summary>{person.name} ({tasks.length})</summary><ul>{tasks.map((task, index) => <li key={`${task.packageId}-${index}`}>
                 {task.title}{task.context && ` · ${task.context}`} · {task.groupName} <button type="button" onClick={() => navigateToFinding(task.groupId, task.packageId)}>Im Editor öffnen</button>
               </li>)}</ul></details>;
+              });
+              diagnostic?.value("assignment_rows", rows);
+              return items;
             })}
             {![...draft.snapshot.groups.flatMap((group) => [group, ...group.functions]), ...draft.snapshot.ungroupedFunctions]
               .some((pkg) => pkg.content.length > 0 || pkg.tasks?.length) && <p>Für den Zeitraum sind keine Aufgaben hinterlegt.</p>}
@@ -767,10 +820,10 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
             {draft.snapshot.ungroupedFunctions.map((fn) => <FunctionEditor key={fn.id} fn={fn} people={planPeople} items={planLibrary} profiles={planProfiles} replacements={packageReplacements(fn, null)} onChange={(next) => updateFunction(null, fn.id, () => next)} onRemove={() => updateDraft((current) => ({ ...current, snapshot: { ...current.snapshot, ungroupedFunctions: current.snapshot.ungroupedFunctions.filter((item) => item.id !== fn.id) } }))} />)}
           </section>
 
-          <OrganizationPlanImpact key={variant ? `variant-${variantReset}` : selectedId ?? "regular"} title={variant ? "Organisatorische Auswirkungen der Planungsvariante" : undefined} onNavigate={navigateToFinding} input={impactInput} provisional={!variant && !selectedId} />
+          <OrganizationPlanImpact key={variant ? `variant-${variantReset}` : selectedId ?? "regular"} title={variant ? "Organisatorische Auswirkungen der Planungsvariante" : undefined} onNavigate={navigateToFinding} input={impactInput} provisional={!variant && !selectedId} diagnostic={diagnostic} />
           {!variant && draft.baseSnapshot && draft.basePeriod && <OrganizationPlanWorkloadComparison
             baseline={draft.baseSnapshot.workloadBaseline} current={scheduleLoading ? null : schedule} period={draft.basePeriod}
-            organization={frozenImpact!} />}
+            organization={frozenImpact!} diagnostic={diagnostic} />}
 
           <label className="organization-plan-note">Planungsnotiz<textarea maxLength={2000} value={draft.note} onChange={(event) => updateDraft((current) => ({ ...current, note: event.target.value }))} /></label>
           {!variant && error && <p className="organization-plan-warning" role="alert">{error}{versionConflict && <button type="button" onClick={() => void switchPlan(selectedId)} disabled={saving}>Aktuelle Version laden</button>}</p>}
@@ -779,6 +832,8 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
       </div>
     </section>
   );
+  endEditorRender?.();
+  return view;
 }
 
 function FunctionEditor({ fn, group, people, items, profiles, replacements, onChange, onRemove }: { fn: FunctionDraft; group?: GroupDraft; people: Person[]; items: LibraryItem[]; profiles: OrganizationPlanTaskProfile[] | undefined; replacements: PlanReplacementOption[]; onChange: (fn: FunctionDraft) => void; onRemove: () => void }) {

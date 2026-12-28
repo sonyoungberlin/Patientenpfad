@@ -9,6 +9,8 @@ import type { OrganizationPlanSnapshot } from "@/lib/office/planning/organizatio
 import type { PlanningDataResult } from "@/lib/office/planning/types";
 import OrganizationPlanImpact from "@/components/office/OrganizationPlanImpact";
 import * as impactAnalysis from "@/lib/office/planning/impactAnalysis";
+import PlanDiagnosticPage from "@/app/office/planning/diagnose/page";
+import { diagnosticHeader, diagnosticKey, readPlanDiagnostic } from "@/lib/office/planning/organizationPlanDiagnostic";
 
 const detailsByTitle = (container: ParentNode, title: string) => [...container.querySelectorAll("details")]
   .find((element) => element.firstChild?.textContent === title)!;
@@ -342,24 +344,39 @@ it("bewahrt bei Ladefehlern den offenen Plan und ignoriert verspätete Einzelabr
   const response = (data: unknown, ok = true) => ({ ok, json: async () => data });
   let releaseSlow: (result: ReturnType<typeof response>) => void = () => undefined;
   let attempts = 0;
-  globalThis.fetch = jest.fn(async (path: string) => {
+  const fetchMock = jest.fn(async (path: string, _options?: RequestInit) => {
     if (path.includes("catalog=1")) return response({ ok: true, people: [], areas: [], groups: [], templates: [], library: [], canDelete: false, timeZone: "Europe/Berlin" });
     if (path.endsWith("/saved")) return response({ ok: true, plan: record(saved) });
     if (path.endsWith("/slow")) return new Promise<ReturnType<typeof response>>((resolve) => { releaseSlow = resolve; });
     if (path.endsWith("/retry")) return ++attempts === 1 ? response({ error: "Snapshot nicht lesbar." }, false) : response({ ok: true, plan: record(broken) });
     if (path === "/api/office/organization-plans") return response({ ok: true, plans: [saved, slow, broken] });
     return response({ ok: true, data: { status: "demo", provider: null, people: [], shifts: [] } });
-  }) as unknown as typeof fetch;
+  });
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  localStorage.removeItem(diagnosticKey);
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
+  const reportContainer = document.body.appendChild(document.createElement("div"));
+  const reportRoot = createRoot(reportContainer);
   try {
     await act(async () => root.render(<OrganizationPlansPanel />));
     const selector = container.querySelector<HTMLSelectElement>("#organization-plan-select")!;
     const title = () => inputByLabel(container, "Titel")?.value;
     await choose(selector, saved.id);
     expect(title()).toBe(saved.title);
+    expect(fetchMock.mock.lastCall?.[1]).not.toHaveProperty("headers");
+    expect(localStorage.getItem(diagnosticKey)).toBeNull();
+    await clickButton(container, "Nächsten Planabruf diagnostizieren");
     await choose(selector, slow.id);
+    expect(fetchMock.mock.lastCall?.[1]?.headers).toEqual({ [diagnosticHeader]: "1" });
+    const fetches = fetchMock.mock.calls.length;
+    await act(async () => reportRoot.render(<PlanDiagnosticPage />));
+    expect(reportContainer.querySelector("pre")?.textContent).toContain('["fetch","start",');
+    expect(reportContainer.querySelector("pre")?.textContent).not.toContain('["fetch","end",');
+    expect(reportContainer.textContent).not.toContain(slow.title);
+    expect(fetchMock).toHaveBeenCalledTimes(fetches);
     await choose(selector, broken.id);
+    expect(fetchMock.mock.lastCall?.[1]).not.toHaveProperty("headers");
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("Snapshot nicht lesbar");
     expect(title()).toBe(saved.title);
     await clickButton(container, "Erneut versuchen");
@@ -367,8 +384,10 @@ it("bewahrt bei Ladefehlern den offenen Plan und ignoriert verspätete Einzelabr
     await act(async () => releaseSlow(response({ ok: true, plan: record(slow) })));
     expect(title()).toBe(broken.title);
   } finally {
-    await act(async () => root.unmount());
+    await act(async () => { root.unmount(); reportRoot.unmount(); });
     container.remove();
+    reportContainer.remove();
+    localStorage.removeItem(diagnosticKey);
     globalThis.fetch = originalFetch;
     delete environment.IS_REACT_ACT_ENVIRONMENT;
   }
@@ -388,7 +407,10 @@ it("öffnet einen umfangreichen gespeicherten Plan wiederholt und bündelt 66 Un
         timing: { mode: "period" as const, start: 480, end: 600, minimum: 1 }, assignedPerson: person, fromPackage: true as const }] };
   };
   const snapshot: OrganizationPlanSnapshot = {
-    snapshotVersion: 2, workloadBaseline: null, taskProfiles: [], organizationRules: [], ungroupedFunctions: [],
+    snapshotVersion: 2, taskProfiles: [], organizationRules: [], ungroupedFunctions: [],
+    workloadBaseline: { baselineVersion: 1, completeness: "complete", capturedAt: `${day}T07:00:00.000Z`,
+      period: { startDate: day, endDate: day, timeZone: "Europe/Berlin" }, source: { id: "fixture", provider: "GOOGLE_CALENDAR" },
+      intervals: [{ personId: person.id, personName: person.name, startAt: `${day}T07:00:00.000Z`, endAt: `${day}T09:00:00.000Z`, timeZone: "Europe/Berlin" }] },
     groups: Array.from({ length: 11 }, (_, groupIndex) => ({ id: `group-${groupIndex}`, sourceGroupId: null, date: day,
       name: `Team ${groupIndex + 1}`, sortOrder: groupIndex, startMinuteOfDay: 480, endMinuteOfDay: 600,
       areaIds: [], areaNames: [], people: [person], note: "", content: [],
@@ -396,7 +418,8 @@ it("öffnet einen umfangreichen gespeicherten Plan wiederholt und bündelt 66 Un
   };
   const metadata = { id: "large", title: "Großer Pilotplan", start_date: day, end_date: day, source_template_title: null };
   const plan = { ...metadata, time_zone: "Europe/Berlin", note: null, source_template_id: null, snapshot, version: 1, updated_at: "" };
-  globalThis.fetch = jest.fn(async (path: string) => ({ ok: true, json: async () => path.includes("catalog=1")
+  globalThis.fetch = jest.fn(async (path: string) => ({ ok: true, status: 200,
+    headers: new Headers({ "server-timing": "server_read;dur=2, server_validation;dur=1" }), json: async () => path.includes("catalog=1")
     ? { ok: true, people: [], areas: [], groups: [], templates: [], library: [], canDelete: false, timeZone: "Europe/Berlin" }
     : path.endsWith("/large") ? { ok: true, plan }
     : path.startsWith("/api/office/organization-plans") ? { ok: true, plans: [metadata] }
@@ -406,6 +429,7 @@ it("öffnet einen umfangreichen gespeicherten Plan wiederholt und bündelt 66 Un
   try {
     await act(async () => root.render(<OrganizationPlansPanel initialStartDate={day} initialEndDate={day} />));
     const selector = container.querySelector<HTMLSelectElement>("#organization-plan-select")!;
+    await clickButton(container, "Nächsten Planabruf diagnostizieren");
     for (let attempt = 0; attempt < 3; attempt++) {
       await choose(selector, plan.id);
       expect(inputByLabel(container, "Titel")?.value).toBe(plan.title);
@@ -424,6 +448,13 @@ it("öffnet einen umfangreichen gespeicherten Plan wiederholt und bündelt 66 Un
       await openDetails(individual!);
       expect(individual?.textContent).toContain("Profilinformation zur Fähigkeit fehlt");
       if (attempt === 0) {
+        const entries = readPlanDiagnostic(localStorage)!.entries;
+        const completed = entries.filter(([, event]) => event === "end").map(([phase]) => phase);
+        expect(completed).toEqual(expect.arrayContaining(["fetch", "response_json", "snapshot_draft", "historical_draft",
+          "baseline_work", "baseline_rows", "assignment_index", "impact_analysis", "impact_render", "editor_render"]));
+        expect(entries.filter(([, event]) => event === "value").map(([phase]) => phase)).toEqual(
+          expect.arrayContaining(["server_read", "server_validation", "editor_commit", "impact_commit"]));
+        expect(JSON.stringify(entries)).not.toContain(plan.title);
         const groupToggle = container.querySelector<HTMLFieldSetElement>(".organization-plan-group legend button")!;
         await act(async () => groupToggle.click());
         expect(analyze).toHaveBeenCalledTimes(1);
@@ -439,6 +470,7 @@ it("öffnet einen umfangreichen gespeicherten Plan wiederholt und bündelt 66 Un
     container.remove();
     globalThis.fetch = originalFetch;
     analyze.mockRestore();
+    localStorage.removeItem(diagnosticKey);
     delete environment.IS_REACT_ACT_ENVIRONMENT;
   }
 });
