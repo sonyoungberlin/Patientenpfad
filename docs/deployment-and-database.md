@@ -256,6 +256,14 @@ application rollback. Before applying it, confirm the target has both tables
 from 2A and 2B; missing or partially applied history is a stop condition for
 manual investigation, not a reason to skip or edit migration files.
 
+## TimeMonkey planning migration (prepared)
+
+`20261228020000_add_timemonkey_planning` adds `TIMEMONKEY` to `PlanningProvider` and creates `TimeMonkeyConnection`. Its composite foreign key binds each encrypted credential to a source and its practice. The migration depends on the existing `PracticePlanningSource` table and unique key `(id, practice_id)` from the provider-neutral migration. It does not insert sources, backfill rows or modify the leading source, existing credentials, plans or baselines. Review enum and foreign-key DDL locks during the target preflight; the index is built on the new empty table. The migration does not use the new enum value in a row or default within the same SQL transaction.
+
+The previous application can continue to use existing Google rows after the schema expansion, provided no `TIMEMONKEY` source rows have been created. Once a TimeMonkey source is configured, even if inactive, the old Prisma client is not generally compatible with reads returning the new enum value. Prefer switching back to Google within the compatible application or a compatible forward fix. Do not remove the enum or delete connection rows as a routine rollback.
+
+Before a separate production approval, verify the exact target schema, history and pending SQL as described above. The TimeMonkey [setup guide](timemonkey-planning.md) describes the independently configured encryption key, read-only verification and explicit source switch. Keep Google leading throughout the release and the verification.
+
 ## GitHub authentication in Codespaces
 
 GitHub CLI is not a prerequisite for HTTPS `git push`; the normal Codespaces

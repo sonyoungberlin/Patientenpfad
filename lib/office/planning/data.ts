@@ -57,7 +57,7 @@ export async function getPlanningDataForRange(
       select: { external_resource_id: true, time_zone: true, person_id: true },
     });
     const personIds = new Set(people.map(({ id }) => id));
-    const { shifts, resources: fetched } = await provider.fetchShifts({
+    const { shifts, resources: fetched, coverageUnproven, coverageNotice } = await provider.fetchShifts({
       practiceId,
       sourceId: source.id,
       startDate,
@@ -68,7 +68,7 @@ export async function getPlanningDataForRange(
         personId: resource.person_id && personIds.has(resource.person_id) ? resource.person_id : null,
       })),
     });
-    const incomplete = fetched.some(({ status }) => status !== "complete");
+    const incomplete = coverageUnproven || fetched.some(({ status }) => status !== "complete");
     const failed = fetched.length > 0 && fetched.every(({ status }) => status === "error");
     const fetchedById = new Map(fetched.map((entry) => [entry.externalResourceId, entry]));
     const ambiguous = resources.some(({ person_id }) => !person_id || !personIds.has(person_id));
@@ -91,6 +91,7 @@ export async function getPlanningDataForRange(
     return {
       status: failed ? "error" : incomplete ? "incomplete" : shifts.length === 0 ? "empty" : "complete",
       ...(incomplete ? { error: failed ? "Schichtplandaten konnten nicht geladen werden." : "Der Schichtplanabruf ist unvollständig." } : {}),
+      ...(coverageUnproven ? { coverageUnproven: true, error: coverageNotice ?? "Nur veröffentlichte Schichten sind sichtbar. Für übrige Zeiten ist die Planung unklar." } : {}),
       provider: source.provider,
       sourceId: source.id,
       retrievedAt: new Date().toISOString(),
@@ -132,6 +133,7 @@ function toPlanningViewShift(shift: NormalizedPlanningShift): PlanningShift {
     endAt: shift.endAt,
     timeZone: shift.timeZone,
     label: null,
+    ...(shift.availabilityUnclear ? { availabilityUnclear: true } : {}),
     startDate: start.date,
     startTime: start.time,
     endDate: end.date,

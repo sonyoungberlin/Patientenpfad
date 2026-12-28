@@ -1,6 +1,6 @@
 import { analyzeOrganizationImpact, impactIntervals, impactWorkFromBaseline, type ImpactState } from "@/lib/office/planning/impactAnalysis";
 import type { OrganizationPlanDraft, OrganizationPlanRuleSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
-import { variantWork } from "@/lib/office/planning/organizationPlanVariant";
+import { variantWork, variantWorkFromSchedule } from "@/lib/office/planning/organizationPlanVariant";
 
 const empty: ImpactState = { plan: { snapshotVersion: 2, groups: [], ungroupedFunctions: [] }, people: [] };
 
@@ -35,6 +35,19 @@ const state = (groups: OrganizationPlanDraft["groups"], rules: ImpactState["rule
     intervals: ["arzt", "alex", "bea", "chris"].map((personId) => ({ personId, startAt: at("08:00"), endAt: at("10:00") })) },
 });
 const analyze = (after: ImpactState, before?: ImpactState, date = day) => analyzeOrganizationImpact({ startDate: date, endDate: date, timeZone: "Europe/Berlin", after, before });
+
+it("zählt gelieferte TimeMonkey-Zeiten positiv, ohne die restliche Besetzung als fehlend zu werten", () => {
+  const period = { startDate: day, endDate: day, timeZone: "Europe/Berlin" };
+  const input = state([group("Arzt", ["arzt"]), group("Labor", ["alex", "bea"])], [rule("Labor", 2)]);
+  const work = variantWorkFromSchedule({
+    status: "incomplete", coverageUnproven: true, sourceId: "time-monkey", provider: "TIMEMONKEY", period, people: [],
+    shifts: ["arzt", "alex"].map((personId) => ({ id: personId, personId, sourceId: "time-monkey", label: null,
+      startAt: at("08:00"), endAt: at("10:00"), timeZone: period.timeZone, startDate: day, endDate: day, startTime: "08:00", endTime: "10:00" })),
+  }, period);
+  expect(analyze({ ...input, work }).findings.find(({ key }) => key === "rule:Labor")).toMatchObject({
+    status: "unknown", triggerPlanned: 1, planned: 1, possible: 2, required: 2,
+  });
+});
 
 it("meldet auch ohne Zielgruppe eine Lücke und ignoriert nicht erreichte Auslöseschwellen", () => {
   const absent = rule("Anmeldung", 2);

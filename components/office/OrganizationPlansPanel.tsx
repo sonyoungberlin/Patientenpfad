@@ -626,7 +626,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
   function startVariant() {
     if (variant || saving || !(duration >= 0 && duration <= 6 * 86_400_000)) return;
     const baseline = draft.savedWorkloadBaseline;
-    const confirmed = baseline?.period.startDate === period.startDate && baseline.period.endDate === period.endDate && baseline.period.timeZone === timeZone ? baseline : null;
+    const confirmed = schedule?.provider !== "TIMEMONKEY" && baseline?.period.startDate === period.startDate && baseline.period.endDate === period.endDate && baseline.period.timeZone === timeZone ? baseline : null;
     const work = confirmed ? impactWorkFromBaseline(confirmed) : variantWorkFromSchedule(scheduleLoading ? null : schedule, period);
     const when = (value?: string) => value && Number.isFinite(Date.parse(value)) ? ` · ${formatBaselineInstant(value, timeZone)}` : "";
     const source = confirmed ? `Bestätigte externe Arbeitszeit (${confirmed.source.provider})${when(confirmed.capturedAt)}`
@@ -663,6 +663,8 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
   }, [variant, selectedId, period.startDate, period.endDate, period.timeZone, scheduleLoading, schedule,
     frozenImpact, draft.snapshot, draft.baseSnapshot, draft.basePeriod, draft.startDate, draft.endDate,
     draft.workloadBaselineAction, draft.sourceTemplateId, planPeople, planProfiles, planRules, planLibrary, catalog]);
+
+  const liveTimeMonkeyWork = !variant && selectedId && !scheduleLoading && schedule?.provider === "TIMEMONKEY" && variantWorkFromSchedule(schedule, period);
 
   if (loading) return <section className="planning-placeholder" role="status">Organisationspläne werden geladen …</section>;
   if (!catalog) return <section className="planning-placeholder" role="alert"><h2>Organisationspläne nicht verfügbar</h2><p>{error}</p><button type="button" onClick={() => { setLoading(true); setListRetry((count) => count + 1); }}>Erneut versuchen</button></section>;
@@ -720,7 +722,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
           </div>
           <div className="organization-plan-context" role="status">
             <strong>Aktueller externer Dienstplan</strong>
-            {scheduleLoading ? <span>wird geladen …</span> : schedule?.status === "demo" ? <span>Beispieldaten, keine reale Besetzung</span> : schedule && (schedule.status === "complete" || schedule.status === "empty") ? <span>Nur Leseansicht · {schedule.shifts.length} Schichten verfügbar</span> : <span>{schedule?.error ?? "Keine bestätigten Schichtdaten"}</span>}
+            {scheduleLoading ? <span>wird geladen …</span> : schedule?.status === "demo" ? <span>Beispieldaten, keine reale Besetzung</span> : schedule && (schedule.status === "complete" || schedule.status === "empty" || schedule.coverageUnproven) ? <span>{schedule.coverageUnproven ? `${schedule.shifts.length} gelieferte Arbeitsintervalle. ${schedule.error ?? "Weitere Zeiten sind unklar."}` : `Nur Leseansicht · ${schedule.shifts.length} Schichten verfügbar`}</span> : <span>{schedule?.error ?? "Keine bestätigten Schichtdaten"}</span>}
             <button type="button" onClick={() => setScheduleRefresh((count) => count + 1)} disabled={scheduleLoading}>Aktualisieren</button>
             <small>Schichtdaten bleiben eine externe Vergleichsquelle und werden nicht als feste Zuteilung übernommen.</small>
           </div>
@@ -796,6 +798,8 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
           </section>
 
           <OrganizationPlanImpact key={variant ? `variant-${variantReset}` : selectedId ?? "regular"} title={variant ? "Organisatorische Auswirkungen der Planungsvariante" : undefined} onNavigate={navigateToFinding} input={impactInput} provisional={!variant && !selectedId} />
+          {liveTimeMonkeyWork && <OrganizationPlanImpact title="Aktueller Organisationsabgleich mit TimeMonkey" onNavigate={navigateToFinding}
+            input={{ ...period, after: editorImpact(liveTimeMonkeyWork) }} />}
           {!variant && draft.baseSnapshot && draft.basePeriod && <OrganizationPlanWorkloadComparison
             baseline={draft.baseSnapshot.workloadBaseline} current={scheduleLoading ? null : schedule} period={draft.basePeriod}
             organization={frozenImpact!} />}

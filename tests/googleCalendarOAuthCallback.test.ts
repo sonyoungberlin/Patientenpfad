@@ -8,7 +8,7 @@ jest.mock("@/lib/prisma", () => ({
     Object.assign(mockPrisma, {
       $transaction: jest.fn((callback: (tx: unknown) => unknown) => callback(mockPrisma)),
       practicePlanningSource: {
-        updateMany: jest.fn(),
+        findUnique: jest.fn(),
         upsert: jest.fn(),
       },
       googleCalendarConnection: {
@@ -34,7 +34,7 @@ import { GET } from "@/app/api/practice/google-calendar/oauth/callback/route";
 
 const mocks = prisma as unknown as {
   $transaction: jest.Mock;
-  practicePlanningSource: { updateMany: jest.Mock; upsert: jest.Mock };
+  practicePlanningSource: { findUnique: jest.Mock; upsert: jest.Mock };
   googleCalendarOAuthTransaction: { findUnique: jest.Mock; deleteMany: jest.Mock };
   googleCalendarConnection: { findUnique: jest.Mock; upsert: jest.Mock };
 };
@@ -77,7 +77,7 @@ describe("Google-Kalender OAuth Callback", () => {
     });
     mocks.googleCalendarOAuthTransaction.findUnique.mockResolvedValue(transaction());
     mocks.googleCalendarOAuthTransaction.deleteMany.mockResolvedValue({ count: 1 });
-    mocks.practicePlanningSource.updateMany.mockResolvedValue({ count: 0 });
+    mocks.practicePlanningSource.findUnique.mockResolvedValue(null);
     mocks.practicePlanningSource.upsert.mockResolvedValue({ id: "source-1" });
     mocks.googleCalendarConnection.findUnique.mockResolvedValue(null);
     mocks.googleCalendarConnection.upsert.mockResolvedValue({});
@@ -126,6 +126,18 @@ describe("Google-Kalender OAuth Callback", () => {
         is_active: true,
       }),
     }));
+  });
+
+  it("autorisiert Google erneut, ohne die TimeMonkey-Führung zu verändern", async () => {
+    mocks.practicePlanningSource.findUnique.mockResolvedValue({ provider: "TIMEMONKEY" });
+    jest.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({
+      access_token: "access-token", expires_in: 3600, refresh_token: "refresh-token", token_type: "Bearer", scope: GOOGLE_CALENDAR_SCOPES.join(" "),
+    })));
+    const response = await GET(makeRequest(`?state=${state}&code=authorization-code`));
+    expect(response.headers.get("location")).toContain("connected=connected");
+    const { create, update } = mocks.practicePlanningSource.upsert.mock.calls[0][0];
+    expect(create).toMatchObject({ is_active: false, leading_practice_id: null });
+    expect(update).not.toHaveProperty("leading_practice_id");
   });
 
   it("verweigert einen bereits eingelösten State ohne Google-Aufruf", async () => {

@@ -80,7 +80,7 @@ describe("Google-Kalender-Einstellungen mit generischen Ressourcenmappings", () 
       summary: "Patientenname: Anna Beispiel",
       timeZone: "Europe/Berlin",
     }]);
-    db.practicePlanningSource.findUnique.mockResolvedValue({ id: "source-1" });
+    db.practicePlanningSource.findUnique.mockReset().mockImplementation(({ where }) => Promise.resolve(where.leading_practice_id ? null : { id: "source-1" }));
     db.practicePlanningSource.updateMany.mockResolvedValue({ count: 1 });
     db.practicePlanningResourceMapping.deleteMany.mockResolvedValue({ count: 0 });
     db.practicePlanningResourceMapping.createMany.mockResolvedValue({ count: 1 });
@@ -126,6 +126,16 @@ describe("Google-Kalender-Einstellungen mit generischen Ressourcenmappings", () 
       where: { id: "source-1", practice_id: "practice-1" },
       data: expect.objectContaining({ leading_practice_id: "practice-1", is_active: true }),
     }));
+  });
+
+  it("speichert Google-Zuordnungen, ohne TimeMonkey als führende Quelle abzulösen", async () => {
+    db.practicePlanningSource.findUnique.mockResolvedValueOnce({ id: "source-1" }).mockResolvedValueOnce({ provider: "TIMEMONKEY" });
+    db.practicePlanningPerson.findMany.mockResolvedValue([{ id: "person-1" }]);
+    const response = await PUT(request({ calendars: [{ calendarKey: encryptGoogleCalendarSecret("calendar-1", "resource-handle"), personId: "person-1" }] }));
+    expect(response.status).toBe(200);
+    expect(db.practicePlanningResourceMapping.createMany).toHaveBeenCalled();
+    expect(db.practicePlanningSource.updateMany).toHaveBeenCalledTimes(1);
+    expect(db.practicePlanningSource.updateMany.mock.calls[0][0].data).not.toHaveProperty("leading_practice_id");
   });
 
   it("zeigt dem OWNER den Kalendernamen nur vorübergehend und liefert einen verschlüsselten Schlüssel", async () => {

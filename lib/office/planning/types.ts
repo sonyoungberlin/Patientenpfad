@@ -1,3 +1,5 @@
+import type { PlanningProviderId } from "./provider";
+
 export type PlanningPerson = {
   id: string;
   name: string;
@@ -19,6 +21,7 @@ export type PlanningShift = {
   startTime: string;
   endDate: string;
   endTime: string;
+  availabilityUnclear?: boolean;
 };
 
 export type PlanningDataStatus =
@@ -42,7 +45,8 @@ export type PlanningCoverage = {
 
 export type PlanningDataResult = {
   status: PlanningDataStatus;
-  provider: "GOOGLE_CALENDAR" | null;
+  provider: PlanningProviderId | null;
+  coverageUnproven?: boolean;
   sourceId?: string | null;
   retrievedAt?: string;
   period?: { startDate: string; endDate: string; timeZone: string };

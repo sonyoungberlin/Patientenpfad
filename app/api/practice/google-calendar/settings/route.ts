@@ -214,24 +214,18 @@ export async function PUT(req: NextRequest) {
           }),
         });
       }
-      await tx.practicePlanningSource.updateMany({
-        where: {
-          practice_id: practice.id,
-          leading_practice_id: practice.id,
-          id: { not: source.id },
-        },
-        data: { leading_practice_id: null, is_active: false },
+      const leading = await tx.practicePlanningSource.findUnique({
+        where: { leading_practice_id: practice.id }, select: { provider: true },
       });
       await tx.practicePlanningSource.updateMany({
         where: { id: source.id, practice_id: practice.id },
         data: {
-          is_active: true,
-          leading_practice_id: practice.id,
+          ...(!leading || leading.provider === PlanningProvider.GOOGLE_CALENDAR ? { is_active: true, leading_practice_id: practice.id } : {}),
           connection_status: PlanningSourceConnectionStatus.CONNECTED,
           last_error: null,
         },
       });
-    });
+    }, { isolationLevel: "Serializable" });
     return NextResponse.json({ ok: true });
   } catch (error) {
     const message = error instanceof GoogleCalendarServiceError || error instanceof GoogleCalendarApiError

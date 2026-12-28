@@ -1,5 +1,6 @@
 import { contentKey, parseContentRefs, parseOrganizationRuleDefinition, parseReplacements, parseTaskTiming, type OrganizationContentRef, type OrganizationReplacement, type OrganizationRuleDefinition, type TaskTiming } from "@/lib/practiceOrganization/validation";
 import type { PlanningCoverage } from "./types";
+import type { PlanningProviderId } from "./provider";
 
 export const ORGANIZATION_PLAN_SNAPSHOT_VERSION = 2 as const;
 export type OrganizationPlanBaselineAction = "preserve" | "capture" | "clear";
@@ -7,7 +8,7 @@ export type OrganizationPlanBaselineAction = "preserve" | "capture" | "clear";
 export type OrganizationPlanWorkloadBaseline = {
   completeness: "complete";
   capturedAt: string;
-  source: { provider: "GOOGLE_CALENDAR"; id: string };
+  source: { provider: PlanningProviderId; id: string };
   period: { startDate: string; endDate: string; timeZone: string };
   intervals: { personId: string; personName: string; startAt: string; endAt: string; timeZone: string }[];
 } & ({ baselineVersion: 1 } | { baselineVersion: 2; coverage: PlanningCoverage });
@@ -292,7 +293,8 @@ function validSteps(value: unknown): boolean {
 
 function isWorkloadBaseline(value: unknown): value is OrganizationPlanWorkloadBaseline {
   if (!isRecord(value) || (value.baselineVersion !== 1 && value.baselineVersion !== 2) || value.completeness !== "complete" ||
-    !isCanonicalInstant(value.capturedAt) || !isRecord(value.source) || value.source.provider !== "GOOGLE_CALENDAR" ||
+    !isCanonicalInstant(value.capturedAt) || !isRecord(value.source) ||
+    (value.source.provider !== "GOOGLE_CALENDAR" && value.source.provider !== "TIMEMONKEY") ||
     !validId(value.source.id) || !isRecord(value.period) || !validDateKey(value.period.startDate) ||
     !validDateKey(value.period.endDate) || value.period.endDate < value.period.startDate ||
     !validTimeZone(value.period.timeZone) || !Array.isArray(value.intervals) || value.intervals.length > 2000) return false;

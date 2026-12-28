@@ -89,10 +89,10 @@ export async function GET(req: NextRequest) {
     }
 
     await prisma.$transaction(async (tx) => {
-      await tx.practicePlanningSource.updateMany({
-        where: { practice_id: practice.id, leading_practice_id: practice.id },
-        data: { leading_practice_id: null, is_active: false },
+      const leading = await tx.practicePlanningSource.findUnique({
+        where: { leading_practice_id: practice.id }, select: { provider: true },
       });
+      const mayLead = !leading || leading.provider === PlanningProvider.GOOGLE_CALENDAR;
       const source = await tx.practicePlanningSource.upsert({
         where: {
           practice_id_provider: {
@@ -103,15 +103,14 @@ export async function GET(req: NextRequest) {
         create: {
           practice_id: practice.id,
           provider: PlanningProvider.GOOGLE_CALENDAR,
-          is_active: true,
-          leading_practice_id: practice.id,
+          is_active: mayLead,
+          leading_practice_id: mayLead ? practice.id : null,
           connection_status: PlanningSourceConnectionStatus.CONNECTED,
           connected_at: new Date(),
           last_error: null,
         },
         update: {
-          is_active: true,
-          leading_practice_id: practice.id,
+          ...(mayLead ? { is_active: true, leading_practice_id: practice.id } : {}),
           connection_status: PlanningSourceConnectionStatus.CONNECTED,
           connected_at: new Date(),
           last_error: null,
@@ -134,7 +133,7 @@ export async function GET(req: NextRequest) {
           connected_at: new Date(),
         },
       });
-    });
+    }, { isolationLevel: "Serializable" });
     return NextResponse.redirect(settingsUrl(req, "connected"));
   } catch (error) {
     if (error instanceof GoogleOAuthError && error.reauthorizationRequired) {

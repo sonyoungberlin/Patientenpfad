@@ -1,7 +1,7 @@
 # Historische zurückgestellte Test-Failures
 
 Diese Datei bewahrt die Ursachenanalyse der früher zurückgestellten Fehlergruppen.
-Alle unten aufgeführten Gruppen wurden am 30.08.2026 bereinigt. Sie sind keine
+Alle historischen Gruppen wurden am 30.08.2026 bereinigt. Sie sind keine
 aktuell akzeptierten Fehler und dürfen bei neuen Fehlschlägen nicht mehr als
 Ausnahme herangezogen werden.
 
@@ -19,6 +19,12 @@ Historische Status-Werte:
 
 > **Für Copilot-Analysen:** Die folgenden Einträge sind nur noch historische
 > Begründungen. Neu auftretende Fehler müssen regulär untersucht werden.
+
+## Offener Altfehler: Ersatzhandlung im Organisationsabgleich (2026-12-28)
+
+- Reproduktion: `npm test -- --runInBand tests/workloadComparison.test.ts`.
+- Betroffener Fall: „meldet eine betroffene Aufgabe mit geeigneter Ressource und vorbereiteter Ersatzhandlung ohne Übernahme“. Für `task:group:task` erwartet er `change: "new"`, die Auswertung liefert `change: "uncertain"`. Der Ersatzvorschlag ist weiterhin im Ergebnis vorhanden.
+- Derselbe Fehler wurde im unveränderten Stand `ca4cdd5b2465268c5a6dade0ec17f39d3ed715f9` und im TimeMonkey-Arbeitsstand reproduziert. Im Ausgangsstand bestanden die übrigen 11 Tests der Suite. Keine Änderung oder Abschwächung des Tests; die korrekte fachliche Klassifikation ist gesondert zu klären. Der vollständige Teststand ist damit nicht grün.
 
 ---
 

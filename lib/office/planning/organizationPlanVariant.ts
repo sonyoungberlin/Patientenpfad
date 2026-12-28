@@ -11,7 +11,7 @@ export function variantWorkFromSchedule(schedule: PlanningDataResult | null, per
       schedule.period?.startDate !== period.startDate || schedule.period.endDate !== period.endDate ||
       schedule.period.timeZone !== period.timeZone || schedule.shifts.some(({ sourceId }) => sourceId !== schedule.sourceId)) return undefined;
   return {
-    intervals: schedule.shifts.map(({ personId, startAt, endAt }) => ({ personId, startAt, endAt })),
+    intervals: schedule.shifts.flatMap(({ personId, startAt, endAt, availabilityUnclear }) => availabilityUnclear ? [] : [{ personId, startAt, endAt }]),
     personCoverage: schedule.coverage?.people.flatMap((person) => person.status === "complete"
       ? [{ personId: person.personId, startAt: person.startAt, endAt: person.endAt }] : []),
   };

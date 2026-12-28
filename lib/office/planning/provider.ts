@@ -8,9 +8,10 @@ export type NormalizedPlanningShift = {
   label: string | null;
   externalRef: string | null;
   occurrenceKey: string | null;
+  availabilityUnclear?: boolean;
 };
 
-export type PlanningProviderId = "GOOGLE_CALENDAR";
+export type PlanningProviderId = "GOOGLE_CALENDAR" | "TIMEMONKEY";
 
 export type PlanningResource = {
   externalResourceId: string;
@@ -30,6 +31,8 @@ export type PlanningSourceProvider = {
   id: PlanningProviderId;
   fetchShifts(request: PlanningProviderRequest): Promise<{
     shifts: NormalizedPlanningShift[];
+    coverageUnproven?: boolean;
+    coverageNotice?: string;
     resources: ({ externalResourceId: string } & (
       { status: "complete"; startAt: string; endAt: string } | { status: "incomplete" | "error" }
     ))[];

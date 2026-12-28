@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { PracticeRole } from "@prisma/client";
 import GoogleCalendarPlanningSettings from "@/components/practice/GoogleCalendarPlanningSettings";
+import TimeMonkeyPlanningSettings from "@/components/practice/TimeMonkeyPlanningSettings";
 import { requirePracticeRoleFromCookies } from "@/lib/authz";
 
 type SearchParams = Promise<{
@@ -29,6 +30,7 @@ export default async function GoogleCalendarPlanningSettingsPage({
       <h1>Dienstplananbindung</h1>
       <p className="text-muted">Externe Dienstplanquellen für den lesenden Organisationsabgleich.</p>
       <GoogleCalendarPlanningSettings connected={connected} errorCode={errorCode} />
+      {account.memberships.some(({ practice_id, role }) => practice_id === account.current_practice?.id && role === PracticeRole.OWNER) && <TimeMonkeyPlanningSettings />}
     </main>
   );
 }

@@ -45,6 +45,7 @@ enum GoogleCalendarConnectionStatus {
 
 enum PlanningProvider {
   GOOGLE_CALENDAR
+  TIMEMONKEY
 }
 
 enum PlanningSourceConnectionStatus {
@@ -1010,11 +1011,25 @@ model PracticePlanningSource {
   updated_at        DateTime                        @updatedAt
 
   google_calendar_connection GoogleCalendarConnection?
+  timemonkey_connection      TimeMonkeyConnection?
   resources                  PracticePlanningResourceMapping[]
 
   @@unique([id, practice_id])
   @@unique([practice_id, provider])
   @@index([practice_id, is_active])
+}
+
+model TimeMonkeyConnection {
+  source_id         String   @id
+  practice_id       String
+  company_id        String
+  api_key_encrypted String
+  revision          String   @default(uuid())
+  verified_at       DateTime?
+  updated_at        DateTime @updatedAt
+  source PracticePlanningSource @relation(fields: [source_id, practice_id], references: [id, practice_id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([source_id, practice_id])
 }
 
 model PracticePlanningResourceMapping {

@@ -61,33 +61,36 @@ function DayView({
   date,
   people,
   shifts,
+  coverageUnproven,
 }: {
   date: string;
   people: PlanningPerson[];
   shifts: PlanningShift[];
+  coverageUnproven?: boolean;
 }) {
   const dateShifts = getShiftSegmentsForDate(shifts, date);
   const lanes = layoutShiftLanes(dateShifts).filter(
     (item) => item.endMinute > DAY_START_MINUTE && item.startMinute < DAY_END_MINUTE,
   );
-  const summary = getDayStaffingSummary(shifts, date);
+  const confirmed = shifts.filter(({ availabilityUnclear }) => !availabilityUnclear);
+  const summary = getDayStaffingSummary(confirmed, date);
   const boardStyle = getDayColumnStyle(people.length);
 
   return (
     <>
       <section className="planning-staffing-summary" aria-label="Geplante Besetzung">
         <strong>Geplante Besetzung</strong>
-        <span>Höchster Wert: {summary.maximum} gleichzeitig eingeplant</span>
-        <span>Niedrigster Wert: {summary.minimum} gleichzeitig eingeplant</span>
+        <span>{coverageUnproven ? "Belegt: mindestens" : "Höchster Wert:"} {summary.maximum} gleichzeitig eingeplant</span>
+        {!coverageUnproven && <span>Niedrigster Wert: {summary.minimum} gleichzeitig eingeplant</span>}
         <div className="planning-staffing-strip" role="img" aria-label="Anzahl geplanter Personen im Tagesverlauf">
           {HALF_HOUR_SLOTS.map((slot) => {
             const minute = DAY_START_MINUTE + slot * 30;
-            const count = countPeopleAtMinute(shifts, date, minute);
+            const count = countPeopleAtMinute(confirmed, date, minute);
             return (
               <span
                 className={`planning-staffing-slot planning-staffing-level-${Math.min(count, 5)}`}
                 key={slot}
-                title={`${timeFromMinute(minute)}–${timeFromMinute(minute + 30)}: ${count} eingeplant`}
+                title={`${timeFromMinute(minute)}–${timeFromMinute(minute + 30)}: ${coverageUnproven ? (count ? `mindestens ${count} eingeplant` : "Planung unklar") : `${count} eingeplant`}`}
               >
                 {slot % 2 === 0 ? count || "" : ""}
               </span>
@@ -146,10 +149,10 @@ function DayView({
                         width: `calc(${100 / item.laneCount}% - 6px)`,
                         backgroundColor: person.color,
                       }}
-                      title={`${person.name}: ${item.shift.startTime}–${item.shift.endTime}`}
+                      title={`${person.name}: ${item.shift.startTime}–${item.shift.endTime}${item.shift.availabilityUnclear ? " (Verfügbarkeit unklar)" : ""}`}
                     >
                       <strong>{item.shift.startTime}–{item.shift.endTime}</strong>
-                      <span>{person.initials}</span>
+                      <span>{person.initials}{item.shift.availabilityUnclear ? " · unklar" : ""}</span>
                     </div>
                   );
                 })}
@@ -157,6 +160,9 @@ function DayView({
           ))}
         </div>
       </div>
+      {coverageUnproven && dateShifts.filter(({ startMinute, endMinute }) => startMinute < DAY_START_MINUTE || endMinute > DAY_END_MINUTE).map(({ shift }) => (
+        <p className="planning-caption" key={shift.id}>{people.find(({ id }) => id === shift.personId)?.name}: {shift.startTime}–{shift.endTime}{shift.availabilityUnclear ? " (Verfügbarkeit unklar)" : ""}</p>
+      ))}
       <p className="planning-caption">Alle Werte zeigen geplante Schichten, keine tatsächliche Anwesenheit.</p>
     </>
   );
@@ -166,24 +172,27 @@ function WeekView({
   weekDates,
   people,
   shifts,
+  coverageUnproven,
 }: {
   weekDates: string[];
   people: PlanningPerson[];
   shifts: PlanningShift[];
+  coverageUnproven?: boolean;
 }) {
+  const confirmed = shifts.filter(({ availabilityUnclear }) => !availabilityUnclear);
   return (
     <div className="planning-week-content">
       <div className="planning-week-scroll">
         <div className="planning-week-matrix" style={{ gridTemplateColumns: `minmax(145px, 0.9fr) repeat(7, minmax(145px, 1fr))` }}>
           <div className="planning-week-heading planning-week-person-label">Person</div>
           {weekDates.map((date) => {
-            const summary = getDayStaffingSummary(shifts, date);
+            const summary = getDayStaffingSummary(confirmed, date);
             const planned = getShiftSegmentsForDate(shifts, date).length;
             return (
               <div className="planning-week-heading" key={date}>
                 <strong>{formatPlanningDate(date, { weekday: "short" })}</strong>
                 <span>{formatPlanningDate(date, { day: "numeric", month: "short" })}</span>
-                <small>{summary.maximum} gleichzeitig · {planned} Schichten</small>
+                <small>{coverageUnproven ? (summary.maximum ? `Mindestens ${summary.maximum} gleichzeitig` : "Planung unklar") : `${summary.maximum} gleichzeitig · ${planned} Schichten`}</small>
               </div>
             );
           })}
@@ -199,10 +208,10 @@ function WeekView({
                 return (
                   <div className="planning-week-cell" key={`${person.id}-${date}`}>
                     {personShifts.length === 0 ? (
-                      <span className="planning-no-shift">Keine Schicht</span>
+                      <span className="planning-no-shift">{coverageUnproven ? "Planung unklar" : "Keine Schicht"}</span>
                     ) : personShifts.map((segment) => (
                       <span className="planning-week-shift" key={segment.shift.id} style={{ borderLeftColor: person.color }}>
-                        {segment.shift.startTime}–{segment.shift.endTime}
+                        {segment.shift.startTime}–{segment.shift.endTime}{segment.shift.availabilityUnclear ? " · Verfügbarkeit unklar" : ""}
                       </span>
                     ))}
                   </div>
@@ -227,12 +236,12 @@ function WeekView({
               <div className="planning-week-time-row" key={date}>
                 <strong>{formatPlanningDate(date, { weekday: "short" })}</strong>
                 {HALF_HOUR_SLOTS.map((slot) => {
-                  const count = countPeopleAtMinute(shifts, date, DAY_START_MINUTE + slot * 30);
+                  const count = countPeopleAtMinute(confirmed, date, DAY_START_MINUTE + slot * 30);
                   return (
                     <span
                       className={`planning-staffing-slot planning-staffing-level-${Math.min(count, 5)}`}
                       key={slot}
-                      title={`${formatPlanningDate(date, { weekday: "long", day: "numeric", month: "long" })}, ${String(6 + Math.floor(slot / 2)).padStart(2, "0")}:${slot % 2 ? "30" : "00"}: ${count} eingeplant`}
+                      title={`${formatPlanningDate(date, { weekday: "long", day: "numeric", month: "long" })}, ${String(6 + Math.floor(slot / 2)).padStart(2, "0")}:${slot % 2 ? "30" : "00"}: ${coverageUnproven ? (count ? `mindestens ${count} eingeplant` : "Planung unklar") : `${count} eingeplant`}`}
                     >
                       {count || ""}
                     </span>
@@ -370,7 +379,7 @@ export default function PlanningClient({ initialDate, initialData, organizationP
         {planningData.status === "demo" ? (
           <span className="planning-preview-badge">Vorschau · Beispieldaten</span>
         ) : planningData.provider ? (
-          <span className="planning-preview-badge">Google Kalender · Nur Lesezugriff</span>
+          <span className="planning-preview-badge">{planningData.provider === "TIMEMONKEY" ? "TimeMonkey" : "Google Kalender"} · Nur Lesezugriff</span>
         ) : null}
       </header>
 
@@ -412,9 +421,10 @@ export default function PlanningClient({ initialDate, initialData, organizationP
             {view === "week" && <span className="text-muted">Kalenderwoche {getIsoWeekNumber(weekDates[0])}</span>}
           </div>
 
+          {!isLoading && planningData.coverageUnproven && <p role="status">{planningData.error}</p>}
           {isLoading ? (
             <p role="status">Planungsdaten werden geladen …</p>
-          ) : planningData.status === "incomplete" ||
+          ) : (planningData.status === "incomplete" && !planningData.coverageUnproven) ||
             planningData.status === "not_configured" ||
             planningData.status === "authorization_error" ||
             planningData.status === "error" ? (
@@ -432,12 +442,12 @@ export default function PlanningClient({ initialDate, initialData, organizationP
           ) : planningData.provider && people.length === 0 ? (
             <section className="planning-placeholder" role="status">
               <h2>Planpersonen fehlen</h2>
-              <p>Die Praxisverwaltung muss Planpersonen und Kalenderzuordnungen einrichten.</p>
+              <p>Die Praxisverwaltung muss Planpersonen und Dienstplanzuordnungen einrichten.</p>
             </section>
           ) : view === "day" ? (
-            <DayView date={selectedDate} people={people} shifts={shifts} />
+            <DayView date={selectedDate} people={people} shifts={shifts} coverageUnproven={planningData.coverageUnproven} />
           ) : (
-            <WeekView weekDates={weekDates} people={people} shifts={shifts} />
+            <WeekView weekDates={weekDates} people={people} shifts={shifts} coverageUnproven={planningData.coverageUnproven} />
           )}
         </section>
       )}
