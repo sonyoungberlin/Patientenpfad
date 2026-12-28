@@ -7,29 +7,18 @@ import { buildOrganizationPlanSnapshot } from "@/lib/office/planning/organizatio
 import { isOrganizationPlanSnapshot, parseOrganizationPlanDraft } from "@/lib/office/planning/organizationPlanSnapshot";
 import { parseBaselineAction, parseNote, parseRange, parseTitle, readTemplate } from "@/lib/office/planning/organizationPlanApi";
 import { captureOrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanBaseline";
-import { diagnosticHeader } from "@/lib/office/planning/organizationPlanDiagnostic";
 
 export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireOrganizationPlanAccess(request);
   if (auth.error) return auth.error;
   const { id } = await context.params;
-  const timings = request.headers.get(diagnosticHeader) === "1" ? new Map<string, number>() : undefined;
-  const finish = (response: NextResponse) => {
-    if (timings?.size) response.headers.set("Server-Timing", [...timings].map(([name, duration]) => `${name};dur=${duration.toFixed(2)}`).join(", "));
-    return response;
-  };
   try {
-    const readStart = timings ? performance.now() : 0;
     const plan = await prisma.practiceOrganizationPlan.findFirst({ where: { id, practice_id: auth.account.current_practice!.id } });
-    timings?.set("server_read", performance.now() - readStart);
-    if (!plan) return finish(notFound());
-    const validationStart = timings ? performance.now() : 0;
-    const snapshotValid = isOrganizationPlanSnapshot(plan.snapshot);
-    timings?.set("server_validation", performance.now() - validationStart);
-    if (!snapshotValid) return finish(NextResponse.json({ ok: false, error: "Der gespeicherte Plan ist nicht lesbar." }, { status: 500 }));
-    return finish(NextResponse.json({ ok: true, plan }));
+    if (!plan) return notFound();
+    if (!isOrganizationPlanSnapshot(plan.snapshot)) return NextResponse.json({ ok: false, error: "Der gespeicherte Plan ist nicht lesbar." }, { status: 500 });
+    return NextResponse.json({ ok: true, plan });
   } catch {
-    return finish(unavailable());
+    return unavailable();
   }
 }
 

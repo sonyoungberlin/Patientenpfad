@@ -9,8 +9,6 @@ import type { OrganizationPlanSnapshot } from "@/lib/office/planning/organizatio
 import type { PlanningDataResult } from "@/lib/office/planning/types";
 import OrganizationPlanImpact from "@/components/office/OrganizationPlanImpact";
 import * as impactAnalysis from "@/lib/office/planning/impactAnalysis";
-import PlanDiagnosticPage from "@/app/office/planning/diagnose/page";
-import { diagnosticHeader, diagnosticKey, readPlanDiagnostic } from "@/lib/office/planning/organizationPlanDiagnostic";
 
 const detailsByTitle = (container: ParentNode, title: string) => [...container.querySelectorAll("details")]
   .find((element) => element.firstChild?.textContent === title)!;
@@ -330,7 +328,7 @@ it("zeigt eine bestätigte aktuelle Lücke trotz unklarem Altstand zuerst an", a
   }
 });
 
-it("bewahrt bei Ladefehlern den offenen Plan und ignoriert verspätete Einzelabrufe", async () => {
+it("schützt Datumsänderungen beim Planöffnen, bewahrt den Entwurf bei Ladefehlern und ignoriert verspätete Abrufe", async () => {
   const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   environment.IS_REACT_ACT_ENVIRONMENT = true;
   const originalFetch = globalThis.fetch;
@@ -341,10 +339,10 @@ it("bewahrt bei Ladefehlern den offenen Plan und ignoriert verspätete Einzelabr
   const slow = metadata("slow", "Verspätet");
   const broken = metadata("retry", "Nach Wiederholung");
   const record = (item: typeof saved) => ({ ...item, snapshot, version: 1, time_zone: "Europe/Berlin" });
-  const response = (data: unknown, ok = true) => ({ ok, status: ok ? 200 : 500, headers: new Headers(), json: async () => data });
+  const response = (data: unknown, ok = true) => ({ ok, json: async () => data });
   let releaseSlow: (result: ReturnType<typeof response>) => void = () => undefined;
   let attempts = 0;
-  const fetchMock = jest.fn(async (path: string, _options?: RequestInit) => {
+  const fetchMock = jest.fn(async (path: string) => {
     if (path.includes("catalog=1")) return response({ ok: true, people: [], areas: [], groups: [], templates: [], library: [], canDelete: false, timeZone: "Europe/Berlin" });
     if (path.endsWith("/saved")) return response({ ok: true, plan: record(saved) });
     if (path.endsWith("/slow")) return new Promise<ReturnType<typeof response>>((resolve) => { releaseSlow = resolve; });
@@ -353,28 +351,20 @@ it("bewahrt bei Ladefehlern den offenen Plan und ignoriert verspätete Einzelabr
     return response({ ok: true, data: { status: "demo", provider: null, people: [], shifts: [] } });
   });
   globalThis.fetch = fetchMock as unknown as typeof fetch;
-  localStorage.removeItem(diagnosticKey);
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
-  const reportContainer = document.body.appendChild(document.createElement("div"));
-  const reportRoot = createRoot(reportContainer);
   try {
     await act(async () => root.render(<OrganizationPlansPanel />));
     const selector = container.querySelector<HTMLSelectElement>("#organization-plan-select")!;
     const title = () => inputByLabel(container, "Titel")?.value;
     const changedDay = addDays(day, -1);
     await enter(inputByLabel(container, "Von")!, changedDay);
-    await clickButton(container, "Nächsten Planabruf diagnostizieren");
     const dialog = () => container.querySelector('[role="dialog"]')!;
     const savedFetches = () => fetchMock.mock.calls.filter(([path]) => path.endsWith("/saved")).length;
     await choose(selector, saved.id);
     expect(dialog().textContent).toContain("Ungespeicherte Änderungen verwerfen?");
     expect(document.activeElement).toBe(buttonByName(dialog(), "Abbrechen"));
     expect(savedFetches()).toBe(0);
-    const confirmationEntries = () => readPlanDiagnostic(localStorage)!.entries
-      .filter(([phase]) => phase.startsWith("confirmation_"))
-      .map(([phase, , , value]) => [phase, value]);
-    expect(confirmationEntries()).toEqual([["confirmation_check", 1], ["confirmation_shown", 1]]);
     await clickButton(dialog(), "Abbrechen");
     expect(dialog()).toBeNull();
     expect(selector.value).toBe("");
@@ -386,60 +376,22 @@ it("bewahrt bei Ladefehlern den offenen Plan und ignoriert verspätete Einzelabr
     expect(title()).toBe(saved.title);
     expect(inputByLabel(container, "Von")!.value).toBe(day);
     expect(savedFetches()).toBe(1);
-    expect(confirmationEntries()).toEqual([
-      ["confirmation_check", 1], ["confirmation_shown", 1], ["confirmation_decision", 0],
-      ["confirmation_check", 1], ["confirmation_shown", 1], ["confirmation_decision", 1],
-    ]);
-    const confirmedReport = readPlanDiagnostic(localStorage)!.entries;
-    expect(confirmedReport.findIndex(([phase]) => phase === "fetch"))
-      .toBeGreaterThan(confirmedReport.findIndex(([phase, , , value]) => phase === "confirmation_decision" && value === 1));
-    localStorage.removeItem(diagnosticKey);
     await clickButton(container, "Gespeicherten Stand neu laden");
     expect(dialog()).toBeNull();
     expect(savedFetches()).toBe(2);
     expect(title()).toBe(saved.title);
-    await choose(selector, "");
-    await choose(selector, saved.id);
-    expect(title()).toBe(saved.title);
-    expect(fetchMock.mock.lastCall?.[1]).not.toHaveProperty("headers");
-    expect(localStorage.getItem(diagnosticKey)).toBeNull();
-    await clickButton(container, "Nächsten Planabruf diagnostizieren");
-    expect(container.querySelector("output")?.textContent).toContain("aktiviert");
-    const fetchesBeforeSelection = fetchMock.mock.calls.length;
-    await act(async () => reportRoot.render(<PlanDiagnosticPage />));
-    expect(JSON.parse(reportContainer.querySelector("pre")!.textContent!)).toEqual([["activation", "start", 0]]);
-    expect(fetchMock).toHaveBeenCalledTimes(fetchesBeforeSelection);
-    await choose(selector, "");
-    const newPlanTitle = title();
-    expect(readPlanDiagnostic(localStorage)?.entries.at(-1)).toEqual(["selection_handler", "value", expect.any(Number), 0]);
     await choose(selector, slow.id);
-    expect(fetchMock.mock.lastCall?.[1]?.headers).toEqual({ [diagnosticHeader]: "1" });
-    const fetches = fetchMock.mock.calls.length;
-    await act(async () => reportRoot.render(<PlanDiagnosticPage key="fresh-tab" />));
-    const stalledReport = reportContainer.querySelector("pre")!.textContent!;
-    expect(JSON.parse(stalledReport).slice(0, 5)).toEqual([
-      ["activation", "start", 0],
-      ["selection_handler", "value", expect.any(Number), 0],
-      ["selection_handler", "value", expect.any(Number), 1],
-      ["confirmation_check", "value", expect.any(Number), 0],
-      ["fetch", "start", expect.any(Number)],
-    ]);
-    expect(stalledReport).not.toContain('["fetch","end",');
-    expect(reportContainer.textContent).not.toContain(slow.title);
-    expect(fetchMock).toHaveBeenCalledTimes(fetches);
+    expect(container.querySelector('[role="status"]')?.textContent).toContain("Plan wird geöffnet");
     await choose(selector, broken.id);
-    expect(fetchMock.mock.lastCall?.[1]).not.toHaveProperty("headers");
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("Snapshot nicht lesbar");
-    expect(title()).toBe(newPlanTitle);
+    expect(title()).toBe(saved.title);
     await clickButton(container, "Erneut versuchen");
     expect(title()).toBe(broken.title);
     await act(async () => releaseSlow(response({ ok: true, plan: record(slow) })));
     expect(title()).toBe(broken.title);
   } finally {
-    await act(async () => { root.unmount(); reportRoot.unmount(); });
+    await act(async () => root.unmount());
     container.remove();
-    reportContainer.remove();
-    localStorage.removeItem(diagnosticKey);
     globalThis.fetch = originalFetch;
     delete environment.IS_REACT_ACT_ENVIRONMENT;
   }
@@ -470,8 +422,7 @@ it("öffnet einen umfangreichen gespeicherten Plan wiederholt und bündelt 66 Un
   };
   const metadata = { id: "large", title: "Großer Pilotplan", start_date: day, end_date: day, source_template_title: null };
   const plan = { ...metadata, time_zone: "Europe/Berlin", note: null, source_template_id: null, snapshot, version: 1, updated_at: "" };
-  globalThis.fetch = jest.fn(async (path: string) => ({ ok: true, status: 200,
-    headers: new Headers({ "server-timing": "server_read;dur=2, server_validation;dur=1" }), json: async () => path.includes("catalog=1")
+  globalThis.fetch = jest.fn(async (path: string) => ({ ok: true, json: async () => path.includes("catalog=1")
     ? { ok: true, people: [], areas: [], groups: [], templates: [], library: [], canDelete: false, timeZone: "Europe/Berlin" }
     : path.endsWith("/large") ? { ok: true, plan }
     : path.startsWith("/api/office/organization-plans") ? { ok: true, plans: [metadata] }
@@ -481,7 +432,6 @@ it("öffnet einen umfangreichen gespeicherten Plan wiederholt und bündelt 66 Un
   try {
     await act(async () => root.render(<OrganizationPlansPanel initialStartDate={day} initialEndDate={day} />));
     const selector = container.querySelector<HTMLSelectElement>("#organization-plan-select")!;
-    await clickButton(container, "Nächsten Planabruf diagnostizieren");
     for (let attempt = 0; attempt < 3; attempt++) {
       await choose(selector, plan.id);
       expect(inputByLabel(container, "Titel")?.value).toBe(plan.title);
@@ -500,13 +450,6 @@ it("öffnet einen umfangreichen gespeicherten Plan wiederholt und bündelt 66 Un
       await openDetails(individual!);
       expect(individual?.textContent).toContain("Profilinformation zur Fähigkeit fehlt");
       if (attempt === 0) {
-        const entries = readPlanDiagnostic(localStorage)!.entries;
-        const completed = entries.filter(([, event]) => event === "end").map(([phase]) => phase);
-        expect(completed).toEqual(expect.arrayContaining(["fetch", "response_json", "snapshot_draft", "historical_draft",
-          "baseline_work", "baseline_rows", "assignment_index", "impact_analysis", "impact_render", "editor_render"]));
-        expect(entries.filter(([, event]) => event === "value").map(([phase]) => phase)).toEqual(
-          expect.arrayContaining(["server_read", "server_validation", "editor_commit", "impact_commit"]));
-        expect(JSON.stringify(entries)).not.toContain(plan.title);
         const groupToggle = container.querySelector<HTMLFieldSetElement>(".organization-plan-group legend button")!;
         await act(async () => groupToggle.click());
         expect(analyze).toHaveBeenCalledTimes(1);
@@ -522,7 +465,6 @@ it("öffnet einen umfangreichen gespeicherten Plan wiederholt und bündelt 66 Un
     container.remove();
     globalThis.fetch = originalFetch;
     analyze.mockRestore();
-    localStorage.removeItem(diagnosticKey);
     delete environment.IS_REACT_ACT_ENVIRONMENT;
   }
 });

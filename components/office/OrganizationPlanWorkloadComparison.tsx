@@ -5,7 +5,6 @@ import { comparePlanningWorkload } from "@/lib/office/planning/workloadCompariso
 import type { ImpactState, ImpactWorkInterval } from "@/lib/office/planning/impactAnalysis";
 import type { OrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanSnapshot";
 import type { PlanningDataResult } from "@/lib/office/planning/types";
-import { measurePlanPhase, type PlanDiagnostic } from "@/lib/office/planning/organizationPlanDiagnostic";
 import OrganizationPlanImpact from "./OrganizationPlanImpact";
 
 const reasons = {
@@ -30,12 +29,11 @@ const limitations = {
   partial_period: "Nur ein Teil des Planzeitraums ist vergleichbar",
 };
 
-export default function OrganizationPlanWorkloadComparison({ baseline, current, period, organization, diagnostic }: {
+export default function OrganizationPlanWorkloadComparison({ baseline, current, period, organization }: {
   baseline: OrganizationPlanWorkloadBaseline | null;
   current: PlanningDataResult | null;
   period: OrganizationPlanWorkloadBaseline["period"];
   organization: ImpactState;
-  diagnostic?: PlanDiagnostic;
 }) {
   const [open, setOpen] = useState(false);
   const frozen = open ? organization : null;
@@ -49,7 +47,7 @@ export default function OrganizationPlanWorkloadComparison({ baseline, current, 
     }
     return items;
   }, [current?.provider, current?.people, baseline?.intervals, baselineCoverage, frozen?.people]);
-  const result = useMemo(() => frozen && measurePlanPhase(diagnostic, "workload_comparison", () => comparePlanningWorkload(baseline, current, period, [...names.keys()])),
+  const result = useMemo(() => frozen && comparePlanningWorkload(baseline, current, period, [...names.keys()]),
     [frozen, baseline, current, period.startDate, period.endDate, period.timeZone, names]);
   const impactInput = useMemo(() => result?.work && frozen ? {
     ...period,
@@ -89,7 +87,7 @@ export default function OrganizationPlanWorkloadComparison({ baseline, current, 
       {result.people.length > 0 && <details><summary>Eingeschränkt oder nicht vergleichbar ({result.people.length})</summary>
         <ul>{result.people.map(({ personId, limitation, window }) => <li key={personId}>{names.get(personId)}: {limitations[limitation]}{window && ` (${range(window)})`}</li>)}</ul>
       </details>}
-      {result.work && impactInput && <OrganizationPlanImpact title="Organisatorische Auswirkungen des Dienstplans" input={impactInput} diagnostic={diagnostic} />}
+      {result.work && impactInput && <OrganizationPlanImpact title="Organisatorische Auswirkungen des Dienstplans" input={impactInput} />}
     </>}
   </details>;
 }

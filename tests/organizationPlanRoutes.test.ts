@@ -31,7 +31,6 @@ jest.mock("@/lib/office/planning/organizationPlanAccess", () => ({
 jest.mock("@/lib/authz", () => ({ getCurrentPracticeRole: jest.fn(() => mockState.role) }));
 
 import { NextRequest } from "next/server";
-import { diagnosticHeader } from "@/lib/office/planning/organizationPlanDiagnostic";
 import { GET as listPlans, POST as createPlan } from "@/app/api/office/organization-plans/route";
 import { DELETE as deletePlan, GET as getPlan, PATCH as updatePlan } from "@/app/api/office/organization-plans/[id]/route";
 
@@ -58,19 +57,6 @@ describe("Organisationsplan-Routen", () => {
     mockBlocksFindMany.mockReset().mockResolvedValue([]);
     mockRulesFindMany.mockReset().mockResolvedValue([]);
     mockReadLibrary.mockReset().mockResolvedValue([]);
-  });
-
-  it("sendet Messzeiten nur beim ausdrücklich markierten Einzelabruf", async () => {
-    const url = "https://patientenpfad.teamwork.contact/api/office/organization-plans/old";
-    const plan = { id: "old", snapshot: { snapshotVersion: 2, groups: [], ungroupedFunctions: [], workloadBaseline: null } };
-    mockPlanFindFirst.mockResolvedValue(plan);
-    const context = { params: Promise.resolve({ id: plan.id }) };
-    const normal = await getPlan(request(url), context);
-    const measured = await getPlan(new NextRequest(url, { headers: { [diagnosticHeader]: "1" } }), context);
-    expect(normal.headers.get("server-timing")).toBeNull();
-    expect(measured.headers.get("server-timing")).toMatch(/^server_read;dur=\d+\.\d+, server_validation;dur=\d+\.\d+$/);
-    expect(await measured.json()).toEqual(await normal.json());
-    expect(mockPlanFindFirst).toHaveBeenCalledWith({ where: { id: plan.id, practice_id: "practice-1" } });
   });
 
   it("begrenzt Planlisten immer auf die Praxis aus der Session", async () => {
