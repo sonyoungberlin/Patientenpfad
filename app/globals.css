@@ -1390,7 +1390,9 @@ summary {
 .organization-plan-version { margin: 0; color: var(--muted-foreground); font-size: 0.82rem; }
 .organization-template-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0.4rem; margin-top: 0.55rem; padding-top: 0.7rem; border-top: 1px solid var(--border); }
 .organization-template-list > strong { grid-column: 1 / -1; }
-.organization-template-list button { min-width: 0; max-width: 100%; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.organization-template-list > button { display: block; box-sizing: border-box; width: 100%; min-width: 0; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.organization-template-list > button > span,
+.organization-template-list > button > small { display: block; }
 .organization-plan-editor { min-width: 0; display: grid; gap: 0.9rem; }
 .organization-plan-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 0.65rem; }
 .organization-plan-fields > * { min-width: 0; }
@@ -1441,7 +1443,8 @@ summary {
 .organization-plan-function .organization-plan-content { grid-column: 1 / -1; }
 .organization-plan-empty-content { margin: 0; color: var(--muted-foreground); font-size: 0.82rem; }
 .organization-plan-ungrouped { display: grid; gap: 0.4rem; padding-top: 0.6rem; border-top: 1px solid var(--border); }
-.organization-plan-savebar { padding: 0.7rem 0; border-top: 1px solid var(--border); }
+.organization-plan-savebar { position: static; margin-top: 1rem; padding: 0.7rem 0; border-top: 1px solid var(--border); }
+.organization-plan-savebar button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .organization-plan-savebar span { color: var(--muted-foreground); font-size: 0.85rem; }
 .organization-plan-actions .button-danger { color: #8d3935; }
 .button-subtle { justify-self: start; padding: 0.25rem 0.45rem; border: 0; background: transparent; color: #8d3935; }

@@ -233,12 +233,13 @@ export async function buildOrganizationPlanSnapshot(input: {
       entries.push({ id: retained?.id ?? randomUUID(), ref, fromPackage: true, context: retained?.context ?? "", flexible: retained?.flexible ?? true,
         ...(retained?.timing ? { timing: retained.timing } : {}),
         assignedPersonId: retained?.assignedPerson?.id ?? null, startMinuteOfDay: retained?.startMinuteOfDay ?? null, endMinuteOfDay: retained?.endMinuteOfDay ?? null,
-        ...(retained?.needsReassignment ? { needsReassignment: true as const } : {}) });
+        ...(retained?.needsReassignment ? { needsReassignment: true as const } : {}),
+        ...(retained?.excludedAssigneeIds ? { excludedAssigneeIds: retained.excludedAssigneeIds } : {}) });
     }
     const tasks: OrganizationPlanTask[] = [];
     const adopted = new Set<string>();
     const delegated = new Set<string>();
-    for (const { ref, assignedPersonId, id, context, startMinuteOfDay, endMinuteOfDay, flexible, timing, replacementId, replacesTaskId, fromPackage, needsReassignment } of entries) {
+    for (const { ref, assignedPersonId, id, context, startMinuteOfDay, endMinuteOfDay, flexible, timing, replacementId, replacesTaskId, fromPackage, needsReassignment, excludedAssigneeIds } of entries) {
       const original = old?.tasks?.find((task) => task.id === id);
       if (original && (contentKey(original.content) !== contentKey(ref) || original.replacementId !== replacementId ||
         original.replacesTaskId !== replacesTaskId || original.fromPackage !== fromPackage)) return null;
@@ -264,6 +265,7 @@ export async function buildOrganizationPlanSnapshot(input: {
         ...(replacesTaskId === undefined ? {} : { replacesTaskId }),
         ...(fromPackage ? { fromPackage } : {}),
         ...(needsReassignment ? { needsReassignment } : {}),
+        ...(excludedAssigneeIds?.length ? { excludedAssigneeIds } : {}),
       });
     }
     return tasks;

@@ -43,6 +43,7 @@ export default function OrganizationPlanTasks({ id, content, entries, inheritedI
   const applicableRules = replacements.filter(({ task }) => !task || tasks.some((entry) => !entry.replacementId && contentKey(entry.ref) === contentKey(task)));
   const byKey = new Map(library.map((item) => [contentVersionKey(item), item]));
   const statuses = (task: OrganizationPlanTaskInput) => (task.assignedPersonId ? [task.assignedPersonId] : task.replacementId || task.needsReassignment ? [] : inheritedIds)
+    .filter((id) => task.assignedPersonId || !task.excludedAssigneeIds?.includes(id))
     .map((id) => ({ id, label: labels[planTaskSuitability(profiles, id, task.ref)] }));
   const deviations = tasks.filter((task) => task.assignedPersonId && !task.replacementId).length;
   const review = tasks.filter((task) => statuses(task).some(({ label }) => label !== labels.included)).length;

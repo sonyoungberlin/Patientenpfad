@@ -1,4 +1,5 @@
 import { contentKey, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
+import { formatPlanningDate, PLANNING_TIME_ZONE } from "./dates";
 import { planTaskSuitability, type OrganizationPlanFunction, type OrganizationPlanGroupSnapshot, type OrganizationPlanPersonSnapshot, type OrganizationPlanSnapshot, type OrganizationPlanTask } from "./organizationPlanSnapshot";
 
 export type OrganizationPlanTeamTask = {
@@ -12,6 +13,8 @@ export type OrganizationPlanTeamTask = {
   sourceAssignees: string[];
   change: "unchanged" | "changed" | "additional" | "unknown";
   replacement: boolean;
+  displayGroup?: number;
+  coverageNote?: string;
 };
 
 export type OrganizationPlanTeamAlternative = {
@@ -39,6 +42,15 @@ export type OrganizationPlanTeamView = {
 };
 
 type PlanMeta = { id: string; title: string; version: number; start_date: Date | string; end_date: Date | string; updated_at: Date | string };
+
+export function organizationPlanOptionLabel(plan: Pick<PlanMeta, "title" | "start_date" | "end_date" | "version" | "updated_at">): string {
+  const saved = new Date(plan.updated_at);
+  const savedLabel = Number.isFinite(saved.getTime()) ? ` · gespeichert ${new Intl.DateTimeFormat("de-DE", {
+    dateStyle: "short", timeStyle: "medium", timeZone: PLANNING_TIME_ZONE,
+  }).format(saved)}` : "";
+  const versionLabel = Number.isInteger(plan.version) ? ` · Version ${plan.version}` : "";
+  return `${plan.title} · ${formatPlanningDate(dateKey(plan.start_date))} – ${formatPlanningDate(dateKey(plan.end_date))}${savedLabel}${versionLabel}`;
+}
 type TaskLike = Omit<OrganizationPlanTask, "content"> & { content: OrganizationPlanTask["content"] };
 type PackageLike = {
   id: string;
@@ -49,7 +61,7 @@ type PackageLike = {
   assignments?: OrganizationPlanFunction["assignments"];
 };
 type FlatTask = OrganizationPlanTeamTask & { packageId: string; ref: OrganizationContentRef; taskId: string; replacementId?: string;
-  assignedToIds?: OrganizationPlanPersonSnapshot[] };
+  context: string; assignedToIds?: OrganizationPlanPersonSnapshot[] };
 
 export function buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot, sourceAvailable }: {
   plan: PlanMeta; snapshot: OrganizationPlanSnapshot; sourceSnapshot: OrganizationPlanSnapshot | null; sourceAvailable: boolean;
@@ -66,14 +78,18 @@ export function buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot, 
     return { ...task, sourceAssignees, change: task.replacement ? "additional" as const : !sourceAvailable ? "unknown" as const
       : !prior ? "additional" as const : samePeople(assignedTo, sourceAssignees) && prior.time === task.time ? "unchanged" as const : "changed" as const };
   });
-  const publicTasks: OrganizationPlanTeamTask[] = tasks.map(({ id, title, packageName, date, time, areas, assignedTo, sourceAssignees, change, replacement }) => ({
-    id, title, packageName, date, time, areas, assignedTo, sourceAssignees, change, replacement,
-  }));
+  const displayGroups = new Map<string, number>();
+  const publicTasks: OrganizationPlanTeamTask[] = tasks.map(({ id, title, packageId, packageName, context, date, time, areas, assignedTo, sourceAssignees, change, replacement, coverageNote }) => {
+    const key = JSON.stringify([title, packageId, context, date, areas]);
+    const displayGroup = displayGroups.get(key) ?? displayGroups.size;
+    displayGroups.set(key, displayGroup);
+    return { id, title, displayGroup, packageName, date, time, areas, assignedTo, sourceAssignees, change, replacement, coverageNote };
+  });
   const people = new Map<string, { id: string; name: string; tasks: OrganizationPlanTeamTask[] }>();
   const unassigned: OrganizationPlanTeamTask[] = [];
   for (const [index, task] of tasks.entries()) {
     const publicTask = publicTasks[index];
-    if (!task.assignedTo.length) unassigned.push(task);
+    if (!task.assignedTo.length) unassigned.push(publicTask);
     for (const person of task.assignedToIds ?? []) {
       const member = people.get(person.id) ?? { id: person.id, name: person.name, tasks: [] };
       member.tasks.push(publicTask);
@@ -86,9 +102,7 @@ export function buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot, 
     id: plan.id, title: plan.title, version: plan.version, startDate, endDate,
     savedDate: dateKey(plan.updated_at), sourceAvailable,
     members: [...people.values()].sort((left, right) => left.name.localeCompare(right.name, "de")),
-    unassigned: unassigned.map(({ id, title, packageName, date, time, areas, assignedTo, sourceAssignees, change, replacement }) => ({
-      id, title, packageName, date, time, areas, assignedTo, sourceAssignees, change, replacement,
-    })), alternatives, openQuestions,
+    unassigned, alternatives, openQuestions,
   };
 }
 
@@ -102,12 +116,14 @@ function flattenTasks(snapshot: OrganizationPlanSnapshot, fallbackDate: string):
       id: "", content, context: "", startMinuteOfDay: null, endMinuteOfDay: null, flexible: true, assignedPerson: null, fromPackage: true as const,
     }))];
     for (const task of entries) {
-      const people = task.assignedPerson ? [task.assignedPerson] : task.replacementId || task.needsReassignment ? [] : inherited;
+      const people = task.assignedPerson ? [task.assignedPerson] : task.replacementId || task.needsReassignment ? []
+        : inherited.filter(({ id }) => !task.excludedAssigneeIds?.includes(id));
       const ref = { kind: task.content.kind, id: task.content.id, ...(task.content.standardEntryId ? { standardEntryId: task.content.standardEntryId } : {}) } as OrganizationContentRef;
       const identity = task.replacementId
         ? `${pkg.id}:replacement:${task.replacementId}:${task.replacesTaskId ?? task.id}`
         : task.fromPackage ? `${pkg.id}:package:${contentKey(ref)}` : `${pkg.id}:task:${task.id}`;
-      tasks.push({ id: identity, packageId: pkg.id, taskId: task.id, title: task.content.title, packageName, date,
+      tasks.push({ id: identity, packageId: pkg.id, taskId: task.id, title: task.content.title, packageName, date, context: task.context,
+        coverageNote: task.assignedPerson ? undefined : organizationTaskCoverageNote(task, pkg.assignments?.map(({ person, ...entry }) => ({ ...entry, personId: person.id }))),
         time: formatOrganizationTaskTime(task, groupStart, groupEnd, pkg.assignments), areas, assignedTo: people.map(({ name }) => name), assignedToIds: people, sourceAssignees: [],
         change: "unchanged", replacement: Boolean(task.replacementId), ...(task.replacementId ? { replacementId: task.replacementId } : {}), ref });
     }
@@ -120,6 +136,27 @@ function flattenTasks(snapshot: OrganizationPlanSnapshot, fallbackDate: string):
   }
   for (const fn of snapshot.ungroupedFunctions) append(fn, fn.title, fallbackDate, [], functionPeople(fn));
   return tasks;
+}
+
+export function organizationTaskCoverageNote(task: Pick<TaskLike, "excludedAssigneeIds" | "needsReassignment">,
+  assignments?: readonly { personId: string; startMinuteOfDay: number; endMinuteOfDay: number }[]): string | undefined {
+  const excluded = task.excludedAssigneeIds;
+  if (!excluded?.length || task.needsReassignment) return undefined;
+  if (!assignments?.length) return "Mitbesetzung reduziert · Bedarf prüfen";
+  const ranges = ({ startMinuteOfDay: start, endMinuteOfDay: end }: (typeof assignments)[number]) =>
+    end > start ? [[start, end]] : [[start, 1440], [0, end]];
+  const covered = assignments.filter(({ personId }) => !excluded.includes(personId)).flatMap(ranges);
+  const uncovered = assignments.filter(({ personId }) => excluded.includes(personId)).flatMap(ranges)
+    .reduce<number[][]>((result, range) => [...result, ...covered.reduce((gaps, [start, end]) => gaps.flatMap(([low, high]) =>
+      start >= high || end <= low ? [[low, high]] : [[low, start], [end, high]].filter(([a, b]) => a < b)), [range])], []);
+  const merged: number[][] = [];
+  for (const [start, end] of uncovered.filter(([start, end]) => start < end).sort(([left], [right]) => left - right)) {
+    const last = merged.at(-1);
+    if (last && last[1] >= start) last[1] = Math.max(last[1], end);
+    else merged.push([start, end]);
+  }
+  return merged.length ? `Zeitlich offen: ${merged.map(([start, end]) => `${clock(start)}–${clock(end)}`).join(", ")}`
+    : "Mitbesetzung reduziert · Zeitfenster weiterhin abgedeckt";
 }
 
 function functionPeople(fn: OrganizationPlanFunction): OrganizationPlanPersonSnapshot[] {

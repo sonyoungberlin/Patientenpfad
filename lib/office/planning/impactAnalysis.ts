@@ -365,8 +365,10 @@ function prepare(state: ImpactState, input: ImpactInput) {
       const key = contentKey(task.ref);
       const day = group ? taskDate(group, taskStart(task)) : date;
       const explicitWindow = day ? explicitTaskWindow(day, task, input.timeZone) : null;
+      const currentPeople = (ids: string[]) => ids.filter((id) => !task.excludedAssigneeIds?.includes(id));
+      const currentSegments = segments?.map((segment) => ({ ...segment, people: currentPeople(segment.people) }));
       const taskSegments = task.assignedPersonId ? [{ key: "", people: [task.assignedPersonId], window: null }] : task.replacementId || task.needsReassignment ? [{ key: "", people: [], window: null }] :
-        segments?.length ? segments : [{ key: "", people, window }];
+        currentSegments?.length ? currentSegments : [{ key: "", people: currentPeople(people), window }];
       const taskWindow = (segment: typeof taskSegments[number]) => segment.key && segments?.length
         ? explicitWindow ? segment.window ? intersection(explicitWindow, segment.window) : null : segment.window
         : explicitWindow ?? segment.window ?? window;
@@ -376,7 +378,7 @@ function prepare(state: ImpactState, input: ImpactInput) {
         entries.push({ key: `task:${pkg.id}:${task.fromPackage ? key : task.id}`, task: true, ref: task.ref, refs: [...refs, key],
           title: state.contentTitles?.get(key) ?? "Bibliotheksaufgabe", context: task.context ? `${context}: ${task.context}` : context,
           date: day, window: requiredWindow ? explicitWindow : task.timing ? null : window,
-          staffing: !task.assignedPersonId && !task.replacementId && !task.needsReassignment && segments?.length ? segments : undefined,
+          staffing: !task.assignedPersonId && !task.replacementId && !task.needsReassignment && currentSegments?.length ? currentSegments : undefined,
           people: [...new Set(taskSegments.flatMap((segment) => segment.people))], groupId, packageId: pkg.id, flexible, requiredWindow,
           minimum: task.timing && task.timing.mode !== "flexible" ? task.timing.minimum : undefined, point: task.timing?.mode === "point",
           replacements: replacements.filter((rule) => !rule.task || contentKey(rule.task) === key),
@@ -685,6 +687,13 @@ export function analyzeOrganizationImpact(input: ImpactInput): { findings: Impac
     ];
     return { title: entry.title, context: entry.context, groupId: entry.groupId, packageId: entry.packageId,
       people: prepared.display(entry.people), replacements: entry.replacements, prerequisites: prepared.prerequisites(entry.refs),
+      candidates: gap ? state.people.filter(({ id }) => !entry.people.includes(id)).map(({ id, name }) => ({
+        id, name, suitability: planTaskSuitability(state.taskProfiles, id, entry.ref!),
+        availability: prepared.availability(id, entry.window ?? undefined),
+        otherAssignments: [...new Set((prepared.byPerson.get(id) ?? []).filter((other) => other.key !== entry.key &&
+          (other.task || other.packageId !== entry.packageId) &&
+          (!entry.date || !other.date || entry.date === other.date)).map((other) => other.title))],
+      })) : undefined,
       status: gap ? "gap" : hasRoom ? "ok" : "unknown",
       causes: !gap && !hasRoom ? causes.length ? [...new Set(causes)].sort() : ["other_uncertainty"] : undefined,
       reason: gap ? suitable.length ? "Die zugewiesene Person hat diese Aufgabe ausdrücklich ausgeschlossen; sie bleibt offen." : "Für die flexible Aufgabe fehlt eine geeignete Zuständigkeit."
@@ -717,7 +726,7 @@ export function analyzeOrganizationImpact(input: ImpactInput): { findings: Impac
       reason: removed ? "Zuordnung im Entwurf entfernt." : !entry.window ? (changed ? "Zuordnung geändert; zeitliche Abdeckung nicht bestimmbar." : "Kein eindeutig bestimmbares Zeitfenster; zeitliche Abdeckung offen.") : "Konkrete Zuordnung oder Planzeit geändert.",
       causes: !entry.window && !removed ? ["work_coverage_unknown"] : undefined,
       groupId: entry.groupId, packageId: entry.packageId,
-      people: prepared.display(entry.people), replacements: entry.replacements, prerequisites: prepared.prerequisites(entry.refs),
+      people: removed ? [] : prepared.display(entry.people), replacements: entry.replacements, prerequisites: prepared.prerequisites(entry.refs),
       candidates: entry.ref && !entry.window && !removed ? state.people.filter(({ id }) => !entry.people.includes(id)).map(({ id, name }) => ({
         id, name, suitability: planTaskSuitability(state.taskProfiles, id, entry.ref!), availability: "unknown",
         otherAssignments: [...new Set(prepared.entries.filter((other) => other.key !== entry.key && other.packageId !== entry.packageId && other.people.includes(id)).map((other) => other.title))],

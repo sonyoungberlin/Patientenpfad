@@ -101,7 +101,7 @@ export async function GET(request: NextRequest) {
         ...(until ? { start_date: { lte: new Date(`${until}T00:00:00.000Z`) } } : {}),
       },
       orderBy: [{ start_date: "desc" }, { updated_at: "desc" }],
-      select: { id: true, title: true, start_date: true, end_date: true, source_template_title: true },
+      select: { id: true, title: true, start_date: true, end_date: true, source_template_title: true, updated_at: true, version: true },
       take: 100,
     });
     return NextResponse.json({ ok: true, plans });

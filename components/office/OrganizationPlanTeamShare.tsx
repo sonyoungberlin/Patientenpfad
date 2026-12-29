@@ -39,12 +39,13 @@ export default function OrganizationPlanTeamShare({ view }: { view: Organization
 
     <section className="organization-team-section" aria-labelledby="organization-team-members-heading">
       <h2 id="organization-team-members-heading">Zuständigkeiten und Aufgaben</h2>
-      {view.members.length ? view.members.map((member) => <section className="organization-team-member" key={member.id}>
-        <TaskList heading={member.name} tasks={member.tasks} />
-      </section>) : <p>Für diesen Zeitraum sind keine Teamzuständigkeiten eingetragen.</p>}
       {view.unassigned.length > 0 && <section className="organization-team-unassigned">
         <TaskList heading="Noch ohne Zuständigkeit" tasks={view.unassigned} />
       </section>}
+      {view.members.length ? [...view.members].sort((left, right) => Math.min(...left.tasks.map(priority)) - Math.min(...right.tasks.map(priority)))
+        .map((member) => <section className="organization-team-member" key={member.id}>
+          <TaskList heading={member.name} tasks={member.tasks} />
+        </section>) : <p>Für diesen Zeitraum sind keine Teamzuständigkeiten eingetragen.</p>}
     </section>
 
     <section className={`organization-team-section${view.alternatives.length ? "" : " organization-team-empty-print"}`} aria-labelledby="organization-team-alternatives-heading">
@@ -66,18 +67,34 @@ export default function OrganizationPlanTeamShare({ view }: { view: Organization
 }
 
 function TaskList({ heading, tasks }: { heading: string; tasks: OrganizationPlanTeamTask[] }) {
+  const groups = new Map<string, OrganizationPlanTeamTask[]>();
+  for (const task of [...tasks].sort((left, right) => priority(left) - priority(right) || left.date.localeCompare(right.date) || left.time.localeCompare(right.time))) {
+    const key = String(task.displayGroup ?? task.id);
+    const entries = groups.get(key) ?? [];
+    entries.push(task);
+    groups.set(key, entries);
+  }
   return <table className="organization-team-tasks"><thead><tr><th scope="col"><h3>{heading}</h3></th></tr></thead>
-    <tbody>{tasks.map((task) => <tr key={task.id}><td>
+    <tbody>{[...groups].map(([key, entries]) => <tr key={key}><td>
     <div className="organization-team-task-title">
-      <strong>{task.title}</strong>
+      <strong>{entries[0].title}</strong>
+      {entries.length > 1 && <span>{entries.length} Aufgaben</span>}
+    </div>
+    <span>{formatDate(entries[0].date)} · {entries[0].packageName}{entries[0].areas.length ? ` · ${entries[0].areas.join(", ")}` : ""}</span>
+    {entries.map((task) => <div className="organization-team-task-title organization-team-occurrence" key={task.id}>
+      <span>{task.time}</span>
       {!task.assignedTo.length && <span className="organization-team-change organization-team-change-open">Offen · neu zu verteilen</span>}
+      {task.coverageNote && <span className="organization-team-change organization-team-change-open">{task.coverageNote}</span>}
       {task.change !== "unchanged" && <span className={`organization-team-change organization-team-change-${task.change}`}>
         {task.replacement ? "Ersatzlösung" : task.change === "additional" ? "Zusätzlich übernommen" : task.change === "changed" ? "Geändert" : "Vergleich nicht möglich"}
       </span>}
-    </div>
-    <span>{formatDate(task.date)} · {task.time} · {task.packageName}{task.areas.length ? ` · ${task.areas.join(", ")}` : ""}</span>
-    {task.sourceAssignees.length > 0 && task.change === "changed" && <small>Vorher: {task.sourceAssignees.join(", ")}</small>}
+      {task.sourceAssignees.length > 0 && task.change === "changed" && <small>Vorher: {task.sourceAssignees.join(", ")}</small>}
+    </div>)}
   </td></tr>)}</tbody></table>;
+}
+
+function priority(task: OrganizationPlanTeamTask): number {
+  return !task.assignedTo.length || task.coverageNote ? 0 : task.change === "changed" || task.change === "additional" ? 1 : 2;
 }
 
 function formatDate(value: string): string {

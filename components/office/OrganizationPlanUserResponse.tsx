@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, type ReactNode } from "react";
-import { formatPlanningDate } from "@/lib/office/planning/dates";
+import { organizationPlanOptionLabel } from "@/lib/office/planning/organizationPlanTeamView";
 import type { PlanningDataResult } from "@/lib/office/planning/types";
 import { contentKey, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
 
@@ -19,13 +19,15 @@ export type OperationalTask = {
   personIds: string[];
   assignedPersonId: string | null;
   needsReassignment?: true;
+  excludedAssigneeIds?: string[];
+  coverageNote?: string;
   replacements: { id: string; task: OrganizationContentRef | null; action: OrganizationContentRef | null; actionTitle: string | null;
     groupName: string | null; areaName: string | null; closureAreaName: string | null;
     closure?: { startMinuteOfDay: number; endMinuteOfDay: number } }[];
 };
 
 type Person = { id: string; name: string };
-type Plan = { id: string; title: string; start_date: string; end_date: string };
+type Plan = Parameters<typeof organizationPlanOptionLabel>[0] & { id: string };
 type Absence = { personId: string; startDate: string; endDate: string } | null;
 type View = "day" | "person" | "area";
 
@@ -50,7 +52,8 @@ export default function OrganizationPlanUserResponse({
   const [absencePersonId, setAbsencePersonId] = useState(people[0]?.id ?? "");
   const [absenceStart, setAbsenceStart] = useState(startDate);
   const [absenceEnd, setAbsenceEnd] = useState(endDate);
-  const affected = absence ? tasks.filter((task) => task.date >= absence.startDate && task.date <= absence.endDate && task.needsReassignment) : [];
+  const affected = absence ? tasks.filter((task) => task.date >= absence.startDate && task.date <= absence.endDate &&
+    (task.needsReassignment || task.excludedAssigneeIds?.includes(absence.personId))) : [];
   const buckets = useMemo(() => {
     const grouped = new Map<string, OperationalTask[]>();
     for (const task of tasks) {
@@ -65,6 +68,8 @@ export default function OrganizationPlanUserResponse({
   const taskRow = (task: OperationalTask) => <li key={task.key}>
     <div><strong>{task.title}</strong>{task.context && <span>{task.context}</span>}
       {task.needsReassignment && <strong>Offen · neu zu verteilen</strong>}
+      {task.coverageNote && <strong>{task.coverageNote}</strong>}
+      {task.coverageNote && task.personIds.length > 0 && <small>Weiter zuständig: {task.personIds.map((id) => people.find((person) => person.id === id)?.name ?? id).join(", ")}</small>}
       <small>{formatDate(task.date)} · {task.time} · {task.areaNames.join(", ") || "Ohne Bereich"} · {task.groupName}</small>
       {task.ref.kind === "process" && <a href={`/practice/catalog/${encodeURIComponent(task.ref.id)}`}>Arbeitsprozess öffnen</a>}
       {task.replacements.filter((rule) => !rule.task || contentKey(rule.task) === contentKey(task.ref)).map((rule) => <div key={rule.id}>
@@ -100,7 +105,7 @@ export default function OrganizationPlanUserResponse({
       <label className="organization-user-plan-select">Vorgesehene Organisation
         <select value={selectedId ?? ""} disabled={saving || opening} onChange={(event) => onPlanSelect(event.target.value)}>
           <option value="">{plans.length ? "Plan auswählen" : "Keine gespeicherten Pläne"}</option>
-          {plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.title} · {formatPlanningDate(plan.start_date.slice(0, 10))} – {formatPlanningDate(plan.end_date.slice(0, 10))}</option>)}
+          {plans.map((plan) => <option key={plan.id} value={plan.id}>{organizationPlanOptionLabel(plan)}</option>)}
         </select>
       </label>
     </div>

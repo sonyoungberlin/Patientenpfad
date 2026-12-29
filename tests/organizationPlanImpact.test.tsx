@@ -177,7 +177,11 @@ it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum s
       return { ok: true, plan: operationalPlan };
     }
     if (path === "/api/office/organization-plans/operational-plan") return { ok: true, plan: operationalPlan ?? plan };
-    if (path === "/api/office/organization-plans") return { ok: true, plans: [metadata, ...(operationalPlan ? [{ ...metadata, id: operationalPlan.id, title: operationalPlan.title }] : [])] };
+    if (path === "/api/office/organization-plans") return { ok: true, plans: [
+      { ...metadata, version: 1, updated_at: `${day}T08:00:00Z` },
+      { ...metadata, id: "same-title", version: 2, updated_at: `${day}T09:00:00Z` },
+      ...(operationalPlan ? [operationalPlan] : []),
+    ] };
     if (path.startsWith("/api/office/planning?")) return { ok: true, data: { status: "empty", provider: null, people: [], shifts: [] } };
     return { ok: false, error: "Unbekannter Testaufruf" };
   } }));
@@ -189,6 +193,8 @@ it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum s
     expect(container.textContent).toContain("Auf Änderungen reagieren");
     expect(container.textContent).not.toContain("Arbeitszeit-Baseline");
     const selector = container.querySelector<HTMLSelectElement>(".organization-user-plan-select select")!;
+    const labels = [...selector.options].filter((option) => [plan.id, "same-title"].includes(option.value)).map((option) => option.textContent);
+    expect(labels).toEqual([expect.stringMatching(/gespeichert .+ · Version 1$/), expect.stringMatching(/gespeichert .+ · Version 2$/)]);
     await choose(selector, plan.id);
     expect([...container.querySelectorAll<HTMLInputElement>('.organization-user-absence input[type="date"]')].map((input) => [input.value, input.min, input.max])).toEqual([[day, day, day], [day, day, day]]);
     expect(container.textContent).toContain("Telefonische Rückmeldung");

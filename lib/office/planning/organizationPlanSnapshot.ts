@@ -33,6 +33,7 @@ export type OrganizationPlanTaskInput = {
   timing?: TaskTiming;
   assignedPersonId: string | null;
   needsReassignment?: true;
+  excludedAssigneeIds?: string[];
   replacementId?: string;
   replacesTaskId?: string;
   fromPackage?: true;
@@ -330,6 +331,7 @@ function validTasks(value: unknown, ids: Set<string>, snapshot: boolean): boolea
       (task.timing !== undefined && !parseTaskTiming(task.timing)) ||
       (task.needsReassignment !== undefined && (task.needsReassignment !== true ||
         (snapshot ? task.assignedPerson !== null : task.assignedPersonId !== null))) ||
+      (task.excludedAssigneeIds !== undefined && !validIdList(task.excludedAssigneeIds, 100)) ||
         (task.flexible !== undefined && typeof task.flexible !== "boolean") ||
       ((task.startMinuteOfDay === null) !== (task.endMinuteOfDay === null)) ||
       (task.startMinuteOfDay !== null && task.startMinuteOfDay === task.endMinuteOfDay) ||

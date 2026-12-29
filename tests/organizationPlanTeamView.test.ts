@@ -47,6 +47,8 @@ it("zeigt operative Änderungen, Ersatzhandlungen, Schließungen und offene Frag
   ]));
   expect(view.alternatives).toEqual([expect.objectContaining({ status: "Übernommen", closure: "Sprechzimmer · 12:00–14:00" })]);
   expect(view.openQuestions).toContain("Schlüsselübergabe klären");
+  expect(view.openQuestions).toContain("Eignung noch zu prüfen: Sam · Rückruf.");
+  expect(view.openQuestions.join(" ")).not.toContain("Alex");
   const serialized = JSON.stringify(view);
   expect(serialized).not.toContain("VERTRAULICHE");
 
@@ -58,6 +60,26 @@ it("zeigt operative Änderungen, Ersatzhandlungen, Schließungen und offene Frag
   expect(unavailableSource.openQuestions).toContain("Der vorgesehene Ausgangsplan ist nicht verfügbar; Änderungen lassen sich nicht mit ihm vergleichen.");
 });
 
+it("erhält bei Ausfall die verbleibende Zeitzuordnung und weist nur das fehlende Zeitfenster aus", () => {
+  const absent = { id: "alex", name: "Alex", initials: "A", color: "#456" };
+  const remaining = { id: "sam", name: "Sam", initials: "S", color: "#654" };
+  const content = { kind: "block" as const, id: "task-block", title: "Rückruf", description: null, version: 1, notices: [] };
+  const plan = { id: "operational", title: "Plan", version: 2, start_date: "2026-12-28", end_date: "2026-12-28", updated_at: "2026-12-28" };
+  const original: OrganizationPlanSnapshot = { snapshotVersion: 2, workloadBaseline: null, groups: [], ungroupedFunctions: [{
+    id: "function", title: "Telefon", sortOrder: 0, assignedPerson: null, suggestedPerson: null, note: "", content: [content],
+    assignments: [{ id: "morning-slot", person: absent, startMinuteOfDay: 480, endMinuteOfDay: 600 },
+      { id: "late-slot", person: remaining, startMinuteOfDay: 540, endMinuteOfDay: 660 }],
+  }] };
+  const snapshot = { ...original, ungroupedFunctions: [{ ...original.ungroupedFunctions[0], tasks: [{ id: "task", content, context: "",
+    startMinuteOfDay: null, endMinuteOfDay: null, assignedPerson: null, fromPackage: true as const, excludedAssigneeIds: [absent.id],
+  }] }] };
+  const view = buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot: original, sourceAvailable: true });
+  expect(view.members.map(({ id }) => id)).toEqual([remaining.id]);
+  expect(view.unassigned).toEqual([]);
+  expect(view.members[0].tasks[0]).toMatchObject({ assignedTo: [remaining.name], change: "changed", coverageNote: "Zeitlich offen: 08:00–09:00" });
+  expect(view.openQuestions.join(" ")).not.toContain(absent.name);
+});
+
 it("druckt den gespeicherten Teamstand und kopiert nur den praxisinternen Link", async () => {
   const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   environment.IS_REACT_ACT_ENVIRONMENT = true;
@@ -67,12 +89,24 @@ it("druckt den gespeicherten Teamstand und kopiert nur den praxisinternen Link",
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   const view: OrganizationPlanTeamView = { id: "operativ+1", title: "Operativer Montag", version: 4, startDate: "2026-12-28", endDate: "2026-12-28",
     savedDate: "2026-12-27", sourceAvailable: true, members: [], unassigned: [], alternatives: [], openQuestions: [] };
+  const task = { id: "first", title: "Rückruf", displayGroup: 1, packageName: "Telefon", date: view.startDate, time: "08:00", areas: [],
+    assignedTo: ["Sam"], sourceAssignees: [], change: "unchanged" as const, replacement: false };
+  view.members.push({ id: "sam", name: "Sam", tasks: [task, { ...task, id: "second", time: "09:00" },
+    { ...task, id: "independent", displayGroup: 2, time: "10:00", change: "changed" }] });
+  view.unassigned.push({ ...task, id: "open", displayGroup: 3, title: "Offene Aufgabe", assignedTo: [] });
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
   const button = (text: string) => [...container.querySelectorAll("button")].find((item) => item.textContent === text)!;
   try {
     await act(async () => root.render(createElement(OrganizationPlanTeamShare, { view })));
     expect(container.querySelector(".organization-team-print-page")?.textContent).toContain("Version 4");
+    expect(container.querySelector("table thead")?.textContent).toContain("Noch ohne Zuständigkeit");
+    const rows = [...container.querySelectorAll(".organization-team-member tbody tr")];
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain("10:00");
+    expect(rows[1].querySelectorAll(".organization-team-occurrence")).toHaveLength(2);
+    expect(rows[1].textContent).toContain("08:00");
+    expect(rows[1].textContent).toContain("09:00");
     await act(async () => button("Drucken / PDF").click());
     expect(print).toHaveBeenCalledTimes(1);
     await act(async () => button("Link kopieren").click());
