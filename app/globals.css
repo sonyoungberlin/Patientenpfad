@@ -922,6 +922,7 @@ summary {
 }
 
 .planning-date-controls input,
+.planning-area-filter select,
 .planning-order-actions select {
   min-height: 2.4rem;
   padding: 0.35rem 0.5rem;
@@ -932,8 +933,21 @@ summary {
   font: inherit;
 }
 
-.planning-date-input-label {
+.planning-date-input-label,
+.planning-area-filter {
   font-size: 0.88rem;
+}
+
+.planning-area-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.planning-area-filter select {
+  max-width: min(100%, 16rem);
 }
 
 .planning-order-controls summary {
@@ -1030,6 +1044,31 @@ summary {
   display: grid;
   position: relative;
   width: 100%;
+}
+
+.planning-area-heading {
+  min-width: 0;
+  padding: 0.25rem 0.45rem;
+  border-bottom: 1px solid var(--border);
+  background: #f7f8f8;
+  font-size: 0.8rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.planning-day-board .planning-area-heading {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  border-left: 1px solid var(--border);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.planning-day-grouped .planning-person-heading,
+.planning-day-grouped .planning-day-corner {
+  top: 1.75rem;
 }
 
 .planning-day-corner,

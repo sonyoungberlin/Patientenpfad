@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Es können höchstens sieben Tage geladen werden." }, { status: 400 });
   }
 
-  const data = await getPlanningDataForRange(practiceId, startDate, endDate);
+  const data = await getPlanningDataForRange(practiceId, startDate, endDate, { includeAreas: true });
   return NextResponse.json({ ok: true, data });
 }
 

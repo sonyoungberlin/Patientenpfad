@@ -11,6 +11,7 @@ export async function getPlanningDataForRange(
   practiceId: string,
   startDate: string,
   endDate: string,
+  { includeAreas = false } = {},
 ): Promise<PlanningDataResult> {
   let selectedProvider: PlanningDataResult["provider"] = null;
   let selectedSourceId: string | null = null;
@@ -38,9 +39,14 @@ export async function getPlanningDataForRange(
     const peopleRows = await prisma.practicePlanningPerson.findMany({
       where: { practice_id: practiceId },
       orderBy: [{ position: "asc" }, { name: "asc" }],
-      select: { id: true, name: true, initials: true, color: true, position: true },
+      select: { id: true, name: true, initials: true, color: true, position: true,
+        area_memberships: includeAreas ? { select: { area_id: true } } : false },
     });
-    people = peopleRows.map((person) => ({ ...person, accountId: null }));
+    people = peopleRows.map(({ area_memberships, ...person }) => ({
+      ...person,
+      accountId: null,
+      ...(includeAreas ? { areaIds: area_memberships.map(({ area_id }) => area_id) } : {}),
+    }));
     if (source.connection_status === PlanningSourceConnectionStatus.REAUTH_REQUIRED) {
       return unavailable("authorization_error", source.provider, people, "Die Autorisierung der Schichtplanquelle muss erneuert werden.", source.id);
     }
@@ -88,6 +94,11 @@ export async function getPlanningDataForRange(
       where: { id: source.id, practice_id: practiceId },
       data: { last_error: null },
     });
+    const areas = includeAreas ? await prisma.practicePlanningArea.findMany({
+      where: { practice_id: practiceId },
+      orderBy: [{ sort_order: "asc" }, { name: "asc" }],
+      select: { id: true, name: true },
+    }) : undefined;
     return {
       status: failed ? "error" : incomplete ? "incomplete" : shifts.length === 0 ? "empty" : "complete",
       ...(incomplete ? { error: failed ? "Schichtplandaten konnten nicht geladen werden." : "Der Schichtplanabruf ist unvollständig." } : {}),
@@ -98,6 +109,7 @@ export async function getPlanningDataForRange(
       period: { startDate, endDate, timeZone: PLANNING_TIME_ZONE },
       coverage: { sourceKey: fingerprint([practiceId, source.id, source.provider, source.connected_at?.toISOString() ?? null]), people: coverage },
       people,
+      ...(areas ? { areas } : {}),
       shifts: shifts.map(toPlanningViewShift),
     };
   } catch (error) {

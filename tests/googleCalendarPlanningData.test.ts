@@ -11,6 +11,7 @@ jest.mock("@/lib/prisma", () => ({
       updateMany: jest.fn(),
     },
     practicePlanningPerson: { findMany: jest.fn() },
+    practicePlanningArea: { findMany: jest.fn() },
     practicePlanningResourceMapping: { findMany: jest.fn() },
   },
 }));
@@ -28,6 +29,7 @@ const db = mockedPrisma as unknown as {
   practicePlanningSource: { findFirst: jest.Mock; updateMany: jest.Mock };
   googleCalendarConnection: { findUnique: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
   practicePlanningPerson: { findMany: jest.Mock };
+  practicePlanningArea: { findMany: jest.Mock };
   practicePlanningResourceMapping: { findMany: jest.Mock };
 };
 const testKey = Buffer.alloc(32, 5).toString("base64");
@@ -93,7 +95,9 @@ describe("Google-Kalender Planungsdatenquelle", () => {
       initials: "PT",
       color: "#246b8e",
       position: 0,
+      area_memberships: [{ area_id: "area-1" }, { area_id: "area-2" }],
     }]);
+    db.practicePlanningArea.findMany.mockResolvedValue([{ id: "area-1", name: "Empfang" }, { id: "area-2", name: "Labor" }]);
     db.practicePlanningResourceMapping.findMany.mockResolvedValue([{
       external_resource_id: "team@example.test",
       time_zone: "Europe/Berlin",
@@ -114,10 +118,12 @@ describe("Google-Kalender Planungsdatenquelle", () => {
         }],
       }), { status: 200 }));
 
-    const result = await getPlanningDataForRange("practice-1", "2026-12-28", "2027-01-03");
+    const result = await getPlanningDataForRange("practice-1", "2026-12-28", "2027-01-03", { includeAreas: true });
 
     expect(result.status).toBe("complete");
     expect(result.provider).toBe("GOOGLE_CALENDAR");
+    expect(db.practicePlanningArea.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { practice_id: "practice-1" } }));
+    expect(result.areas).toEqual([{ id: "area-1", name: "Empfang" }, { id: "area-2", name: "Labor" }]);
     expect(result.people).toEqual([{
       id: "person-1",
       name: "Praxis-Team",
@@ -125,6 +131,7 @@ describe("Google-Kalender Planungsdatenquelle", () => {
       color: "#246b8e",
       position: 0,
       accountId: null,
+      areaIds: ["area-1", "area-2"],
     }]);
     expect(result.shifts).toEqual([{
       id: createHash("sha256").update("source-1:shift-1:").digest("hex"),

@@ -15,7 +15,7 @@ export default async function OfficePlanningPage() {
   const weekDates = getWeekDateKeys(today);
   const practice = account.current_practice!;
   const [initialData, preferences] = await Promise.all([
-    getPlanningDataForRange(practice.id, weekDates[0], weekDates[6]),
+    getPlanningDataForRange(practice.id, weekDates[0], weekDates[6], { includeAreas: true }),
     prisma.practice.findUnique({ where: { id: practice.id }, select: { planning_weekdays: true } }),
   ]);
   return (

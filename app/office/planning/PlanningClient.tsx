@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   addDays,
   formatPlanningDate,
@@ -27,6 +27,7 @@ type PlanningClientProps = {
 };
 
 type PlanningView = "day" | "week" | "plans";
+type PeopleGroup = { id: string | null; name?: string; people: PlanningPerson[] };
 
 const DAY_START_MINUTE = 6 * 60;
 const DAY_END_MINUTE = 24 * 60;
@@ -52,22 +53,22 @@ function getWeekRangeLabel(weekDates: string[]): string {
   return `${start} – ${end}`;
 }
 
-function getDayColumnStyle(personCount: number): CSSProperties {
+function getDayColumnStyle(personCount: number, grouped: boolean): CSSProperties {
   return {
     gridTemplateColumns: `56px repeat(${personCount}, minmax(148px, 1fr))`,
     minWidth: `${56 + personCount * 148}px`,
-    gridTemplateRows: `${56}px ${HOUR_LABELS.length * HOUR_HEIGHT}px`,
+    gridTemplateRows: `${grouped ? "1.75rem " : ""}56px ${HOUR_LABELS.length * HOUR_HEIGHT}px`,
   };
 }
 
 function DayView({
   date,
-  people,
+  groups,
   shifts,
   coverageUnproven,
 }: {
   date: string;
-  people: PlanningPerson[];
+  groups: PeopleGroup[];
   shifts: PlanningShift[];
   coverageUnproven?: boolean;
 }) {
@@ -77,7 +78,13 @@ function DayView({
   );
   const confirmed = shifts.filter(({ availabilityUnclear }) => !availabilityUnclear);
   const summary = getDayStaffingSummary(confirmed, date);
-  const boardStyle = getDayColumnStyle(people.length);
+  const grouped = groups.some(({ name }) => name !== undefined);
+  let nextColumn = 2;
+  const columns = groups.flatMap((group) => group.people.map((person, index) => ({
+    person, column: nextColumn++, group, first: index === 0, key: JSON.stringify([group.id, person.id]),
+  })));
+  const headingRow = grouped ? 2 : 1;
+  const boardStyle = getDayColumnStyle(columns.length, grouped);
 
   return (
     <>
@@ -106,32 +113,34 @@ function DayView({
       </section>
 
       <div className="planning-day-scroll">
-        <div className="planning-day-board" style={boardStyle}>
-          <div className="planning-day-corner" aria-hidden="true">Zeit</div>
-          {people.map((person, index) => (
+        <div className={`planning-day-board${grouped ? " planning-day-grouped" : ""}`} style={boardStyle}>
+          <div className="planning-day-corner" style={{ gridColumn: 1, gridRow: headingRow }} aria-hidden="true">Zeit</div>
+          {columns.map(({ person, column, group, first, key }) => (
+            <Fragment key={key}>
+            {first && group.name && <div className="planning-area-heading" title={group.name} style={{ gridColumn: `${column} / span ${group.people.length}`, gridRow: 1 }}>{group.name}</div>}
             <div
               className="planning-person-heading"
-              key={person.id}
-              style={{ gridColumn: index + 2, gridRow: 1 }}
+              style={{ gridColumn: column, gridRow: headingRow }}
               title={person.name}
             >
               <span className="planning-person-swatch" style={{ backgroundColor: person.color }} aria-hidden="true" />
               <span><strong>{person.initials}</strong><small>{person.name}</small></span>
             </div>
+            </Fragment>
           ))}
 
-          <div className="planning-time-axis" style={{ gridColumn: 1, gridRow: 2 }}>
+          <div className="planning-time-axis" style={{ gridColumn: 1, gridRow: headingRow + 1 }}>
             {HOUR_LABELS.map((hour) => (
               <span key={hour} style={{ top: (hour - 6) * HOUR_HEIGHT }}>
                 {String(hour).padStart(2, "0")}:00
               </span>
             ))}
           </div>
-          {people.map((person, index) => (
+          {columns.map(({ person, column, key }) => (
             <div
               className="planning-person-column"
-              key={person.id}
-              style={{ gridColumn: index + 2, gridRow: 2 }}
+              key={key}
+              style={{ gridColumn: column, gridRow: headingRow + 1 }}
               aria-label={`${person.name}, feste Spalte`}
             >
               {lanes
@@ -164,7 +173,7 @@ function DayView({
         </div>
       </div>
       {coverageUnproven && dateShifts.filter(({ startMinute, endMinute }) => startMinute < DAY_START_MINUTE || endMinute > DAY_END_MINUTE).map(({ shift }) => (
-        <p className="planning-caption" key={shift.id}>{people.find(({ id }) => id === shift.personId)?.name}: {shift.startTime}–{shift.endTime}{shift.availabilityUnclear ? " (Verfügbarkeit unklar)" : ""}</p>
+        <p className="planning-caption" key={shift.id}>{columns.find(({ person }) => person.id === shift.personId)?.person.name}: {shift.startTime}–{shift.endTime}{shift.availabilityUnclear ? " (Verfügbarkeit unklar)" : ""}</p>
       ))}
       <p className="planning-caption">Alle Werte zeigen geplante Schichten, keine tatsächliche Anwesenheit.</p>
     </>
@@ -173,12 +182,12 @@ function DayView({
 
 function WeekView({
   weekDates,
-  people,
+  groups,
   shifts,
   coverageUnproven,
 }: {
   weekDates: string[];
-  people: PlanningPerson[];
+  groups: PeopleGroup[];
   shifts: PlanningShift[];
   coverageUnproven?: boolean;
 }) {
@@ -200,7 +209,9 @@ function WeekView({
             );
           })}
 
-          {people.map((person) => (
+          {groups.map((group) => <Fragment key={group.id ?? "ungrouped"}>
+            {group.name && <div className="planning-area-heading" style={{ gridColumn: "1 / -1" }}>{group.name}</div>}
+            {group.people.map((person) => (
             <div className="planning-week-row" key={person.id}>
               <div className="planning-week-person">
                 <span className="planning-person-swatch" style={{ backgroundColor: person.color }} aria-hidden="true" />
@@ -222,7 +233,8 @@ function WeekView({
                 );
               })}
             </div>
-          ))}
+            ))}
+          </Fragment>)}
         </div>
       </div>
 
@@ -296,6 +308,7 @@ export default function PlanningClient({ initialDate, initialData, organizationP
   const [weekdaysMessage, setWeekdaysMessage] = useState("");
   const [selectedDate, setSelectedDate] = useState(initialDate);
   const [view, setView] = useState<PlanningView>("day");
+  const [areaId, setAreaId] = useState("");
   const [lastScheduleView, setLastScheduleView] = useState<"day" | "week">("day");
   const [planningData, setPlanningData] = useState<PlanningDataResult>(() => initialData ?? {
     status: "demo",
@@ -323,6 +336,14 @@ export default function PlanningClient({ initialDate, initialData, organizationP
   const activePersonId = people.some((person) => person.id === selectedPersonId)
     ? selectedPersonId
     : people[0]?.id ?? "";
+  const areas = planningData.areas ?? [];
+  const selectedArea = areas.find((area) => area.id === areaId);
+  const areaIds = new Set(areas.map(({ id }) => id));
+  const visiblePeople = selectedArea ? people.filter((person) => person.areaIds?.includes(selectedArea.id)) : people;
+  const groups: PeopleGroup[] = selectedArea || !areas.length ? [{ id: null, people: visiblePeople }] : [
+    ...areas.map((area) => ({ ...area, people: people.filter((person) => person.areaIds?.includes(area.id)) })),
+    { id: null, name: "Ohne Funktionsbereich", people: people.filter((person) => !person.areaIds?.some((id) => areaIds.has(id))) },
+  ].filter((group) => group.people.length);
   const weekDates = getWeekDateKeys(selectedDate);
   const visibleWeekDates = weekDates.filter((_, index) => showAllDays || weekdays.includes(index));
 
@@ -353,7 +374,8 @@ export default function PlanningClient({ initialDate, initialData, organizationP
     rangeKey: `${initialWeekDates[0]}:${initialWeekDates[6]}`,
     refreshRequest: 0,
   });
-  const shifts = planningData.shifts;
+  const visiblePersonIds = new Set(visiblePeople.map(({ id }) => id));
+  const shifts = selectedArea ? planningData.shifts.filter(({ personId }) => visiblePersonIds.has(personId)) : planningData.shifts;
 
   useEffect(() => {
     if (rangeKey === lastRequestedRange.current.rangeKey && refreshRequest === lastRequestedRange.current.refreshRequest) return;
@@ -434,6 +456,10 @@ export default function PlanningClient({ initialDate, initialData, organizationP
               <button type="button" onClick={() => setSelectedDate(getTodayDateInTimeZone())}>Heute</button>
               <button type="button" onClick={() => setRefreshRequest((request) => request + 1)} disabled={isLoading}>Aktualisieren</button>
             </div>
+            {areas.length > 0 && <label className="planning-area-filter">Funktionsbereich <select value={selectedArea?.id ?? ""} onChange={(event) => setAreaId(event.target.value)}>
+              <option value="">Alle Bereiche</option>
+              {areas.map((area) => <option key={area.id} value={area.id}>{area.name}</option>)}
+            </select></label>}
             {people.length > 0 && (
               <ColumnOrderControls
                 people={people}
@@ -487,10 +513,12 @@ export default function PlanningClient({ initialDate, initialData, organizationP
               <h2>Planpersonen fehlen</h2>
               <p>Die Praxisverwaltung muss Planpersonen und Dienstplanzuordnungen einrichten.</p>
             </section>
+          ) : selectedArea && !visiblePeople.length ? (
+            <p role="status">Diesem Funktionsbereich sind keine Planpersonen zugeordnet.</p>
           ) : view === "day" ? (
-            <DayView date={selectedDate} people={people} shifts={shifts} coverageUnproven={planningData.coverageUnproven} />
+            <DayView date={selectedDate} groups={groups} shifts={shifts} coverageUnproven={planningData.coverageUnproven} />
           ) : (
-            <WeekView weekDates={visibleWeekDates} people={people} shifts={shifts} coverageUnproven={planningData.coverageUnproven} />
+            <WeekView weekDates={visibleWeekDates} groups={groups} shifts={shifts} coverageUnproven={planningData.coverageUnproven} />
           )}
         </section>
       )}

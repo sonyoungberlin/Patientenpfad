@@ -7,7 +7,10 @@ export type PlanningPerson = {
   color: string;
   position: number;
   accountId: string | null;
+  areaIds?: string[];
 };
+
+export type PlanningArea = { id: string; name: string };
 
 export type PlanningShift = {
   id: string;
@@ -53,6 +56,7 @@ export type PlanningDataResult = {
   coverage?: PlanningCoverage;
   people: PlanningPerson[];
   shifts: PlanningShift[];
+  areas?: PlanningArea[];
   error?: string;
 };
 

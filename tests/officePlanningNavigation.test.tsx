@@ -5,6 +5,67 @@ import { createRoot } from "react-dom/client";
 import PlanningClient from "@/app/office/planning/PlanningClient";
 import type { PlanningDataResult } from "@/lib/office/planning/types";
 
+it("gruppiert Planpersonen und zählt sie passend zum gemeinsamen Tages- und Wochenfilter", async () => {
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const date = "2026-12-28";
+  const people = [
+    { id: "alex", name: "Alex", initials: "A", areaIds: ["reception", "lab"] },
+    { id: "blair", name: "Blair", initials: "B", areaIds: ["lab"] },
+    { id: "chris", name: "Chris", initials: "C", areaIds: [] },
+  ].map((person, position) => ({ ...person, position, color: "#246b8e", accountId: null }));
+  const initialData: PlanningDataResult = {
+    status: "complete", provider: "GOOGLE_CALENDAR", people,
+    areas: [{ id: "reception", name: "Empfang" }, { id: "lab", name: "Labor" }, { id: "empty", name: "Beratung" }],
+    shifts: people.map(({ id }) => ({
+      id: `shift-${id}`, personId: id, sourceId: "source", timeZone: "Europe/Berlin", label: null,
+      startAt: `${date}T07:00:00.000Z`, endAt: `${date}T11:00:00.000Z`,
+      startDate: date, endDate: date, startTime: "08:00", endTime: "12:00",
+    })),
+  };
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const groupNames = () => [...container.querySelectorAll(".planning-area-heading")].map((element) => element.textContent);
+  const names = (selector: string) => [...container.querySelectorAll(`${selector} small`)].map((element) => element.textContent);
+  const selectArea = async (value: string) => {
+    const select = container.querySelector<HTMLSelectElement>(".planning-area-filter select")!;
+    await act(async () => {
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  };
+  try {
+    await act(async () => root.render(<PlanningClient initialDate={date} initialData={initialData} initialWeekdays={[0]} />));
+    expect(groupNames()).toEqual(["Empfang", "Labor", "Ohne Funktionsbereich"]);
+    expect(names(".planning-person-heading")).toEqual(["Alex", "Alex", "Blair", "Chris"]);
+    expect(container.textContent).toContain("Höchster Wert: 3 gleichzeitig eingeplant");
+
+    await selectArea("reception");
+    expect(names(".planning-person-heading")).toEqual(["Alex"]);
+    expect(container.textContent).toContain("Höchster Wert: 1 gleichzeitig eingeplant");
+    expect(container.querySelector('.planning-staffing-slot[title="08:00–08:30: 1 eingeplant"]')).not.toBeNull();
+
+    const weekButton = [...container.querySelectorAll(".planning-view-switch button")].find((button) => button.textContent === "Woche")!;
+    await act(async () => (weekButton as HTMLButtonElement).click());
+    expect(names(".planning-week-person")).toEqual(["Alex"]);
+    expect(container.textContent).toContain("1 gleichzeitig · 1 Schichten");
+    expect(container.querySelector('.planning-week-time-grid [title$="08:00: 1 eingeplant"]')).not.toBeNull();
+
+    await selectArea("empty");
+    expect(container.textContent).toContain("Diesem Funktionsbereich sind keine Planpersonen zugeordnet.");
+
+    await selectArea("");
+    expect(groupNames()).toEqual(["Empfang", "Labor", "Ohne Funktionsbereich"]);
+    expect(names(".planning-week-person")).toEqual(["Alex", "Alex", "Blair", "Chris"]);
+    expect(container.textContent).toContain("3 gleichzeitig · 3 Schichten");
+    expect(container.querySelector('.planning-week-time-grid [title$="08:00: 3 eingeplant"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    delete environment.IS_REACT_ACT_ENVIRONMENT;
+  }
+});
+
 it.each([false, true])("trennt temporäre Wochentage von der OWNER-Standardansicht (OWNER: %s)", async (owner) => {
   const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   environment.IS_REACT_ACT_ENVIRONMENT = true;
