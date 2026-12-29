@@ -11,7 +11,7 @@ import OrganizationPlanTasks, { type PlanReplacementOption } from "./Organizatio
 import OrganizationPlanImpact from "./OrganizationPlanImpact";
 import OrganizationPlanWorkloadComparison from "./OrganizationPlanWorkloadComparison";
 import { impactWorkFromBaseline, type ImpactInput, type ImpactState, type ImpactWorkInterval } from "@/lib/office/planning/impactAnalysis";
-import { removePersonFromPeriod, variantWork, variantWorkFromSchedule } from "@/lib/office/planning/organizationPlanVariant";
+import { assumePersonAbsent, variantWork, variantWorkFromSchedule } from "@/lib/office/planning/organizationPlanVariant";
 import OrganizationPlanVariantControls, { type VariantPerson } from "./OrganizationPlanVariantControls";
 import OrganizationPlanUserResponse, { type OperationalTask } from "./OrganizationPlanUserResponse";
 import { selectOrganizationPlanRules } from "@/lib/office/planning/organizationPlanRuleSelection";
@@ -308,7 +308,6 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     return () => { requestActive = false; };
   }, [active, catalog, shouldLoadSchedule, regularDraft.startDate, regularDraft.endDate, scheduleRefresh]);
 
-  const filteredPlans = useMemo(() => plans.filter((plan) => plan.end_date.slice(0, 10) >= draft.startDate && plan.start_date.slice(0, 10) <= draft.endDate), [plans, draft.startDate, draft.endDate]);
   const savedPackages = useMemo(() => new Map([
     ...(draft.baseSnapshot?.groups ?? []), ...(draft.baseSnapshot?.groups.flatMap((group) => group.functions) ?? []),
     ...(draft.baseSnapshot?.ungroupedFunctions ?? []),
@@ -521,6 +520,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     setFailedPlan(null);
     if (!id) {
       setOpeningId(null);
+      setUserAbsence(null); setUserSavedMessage("");
       setSelectedId(null); setVersion(null); setDraft(catalog ? currentStandardDraft(catalog, regularDraft.startDate, regularDraft.endDate) : emptyDraft(regularDraft.startDate, regularDraft.endDate)); setDirty(false); setError(""); setVersionConflict(false); setExpandedGroups([]); setCopyTarget(null); setCopyFeedback("");
       return;
     }
@@ -535,6 +535,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
       const plan = result.plan as PlanRecord;
       const next = planToDraft(plan);
       setSelectedId(plan.id); setVersion(plan.version); setDraft(next); setDirty(false); setError(""); setVersionConflict(false);
+      setUserAbsence(null); setUserSavedMessage("");
       if (catalog?.canDelete && plan.snapshot.strategicVariant) {
         const savedVariant = plan.snapshot.strategicVariant;
         setStrategicStep("variants");
@@ -675,7 +676,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
       const plan = result.plan as PlanRecord;
       setSelectedId(plan.id); setVersion(plan.version); setDraft(planToDraft(plan)); setDirty(false); setVersionConflict(false);
       setBaselineFeedback(result.baselineWarning ?? (draft.workloadBaselineAction === "capture" && plan.snapshot.workloadBaseline
-        ? `Baseline mit ${plan.snapshot.workloadBaseline.intervals.length} geplanten Intervallen bestätigt.`
+        ? `Dienstplanstand mit ${plan.snapshot.workloadBaseline.intervals.length} geplanten Intervallen bestätigt.`
         : ""));
       await loadPlans();
     } catch (reason) {
@@ -882,9 +883,11 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     const savedVariantIntervals = draft.baseSnapshot?.strategicVariant?.intervals;
     const savedWork = savedVariantIntervals ? { intervals: savedVariantIntervals } : draft.workloadBaselineAction === "clear" ? undefined : before?.work;
     const liveWork = variantWorkFromSchedule(scheduleLoading ? null : schedule, period);
-    const afterWork = userAbsence ? variantWork(liveWork ?? savedWork, removePersonFromPeriod(
-      liveWork?.intervals ?? savedWork?.intervals ?? [], userAbsence.personId, userAbsence.startDate, userAbsence.endDate, period.timeZone,
-    )) : savedWork;
+    const currentWork = liveWork ?? savedWork;
+    if (!catalog?.canDelete && userAbsence) return { ...period, before: editorImpact(currentWork), after: editorImpact(assumePersonAbsent(
+      currentWork, userAbsence.personId, userAbsence.startDate, userAbsence.endDate, period.timeZone,
+    )) };
+    const afterWork = catalog?.canDelete ? savedWork : currentWork;
     return { before, after: editorImpact(afterWork, draft.snapshot),
       startDate: draft.startDate, endDate: draft.endDate, beforePeriod: draft.basePeriod,
       timeZone: draft.basePeriod?.timeZone ?? catalog?.timeZone ?? PLANNING_TIME_ZONE };
@@ -897,11 +900,14 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
   const showPlanEditor = !ownerStrategy || strategicStep === "wish" || (strategicStep === "variants" && Boolean(variant));
   const showExternalContext = !ownerStrategy || strategicStep === "compare" || (strategicStep === "variants" && Boolean(variant));
   const showAnalysis = !ownerStrategy || strategicStep === "compare" || (strategicStep === "variants" && Boolean(variant));
+  const shareHref = selectedId && draft.baseSnapshot?.operationalPlan ? `/office/organization-plans/${encodeURIComponent(selectedId)}/team` : null;
 
   if (loading) return <section className="planning-placeholder" role="status">Organisationspläne werden geladen …</section>;
   if (!catalog) return <section className="planning-placeholder" role="alert"><h2>Organisationspläne nicht verfügbar</h2><p>{error}</p><button type="button" onClick={() => { setLoading(true); setListRetry((count) => count + 1); }}>Erneut versuchen</button></section>;
-  if (!catalog.canDelete) return <>
+  return <>
+    {!catalog.canDelete ? <div inert={!!pendingPlanId}>
     <OrganizationPlanUserResponse
+      key={`${selectedId ?? ""}:${draft.startDate}:${draft.endDate}`}
       startDate={draft.startDate}
       endDate={draft.endDate}
       plans={plans}
@@ -911,37 +917,33 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
       schedule={schedule}
       scheduleLoading={scheduleLoading}
       absence={userAbsence}
+      impact={selectedId && <OrganizationPlanImpact title="Ersatzpersonen und verbleibende Probleme" input={impactInput}
+        areaNames={catalog.areas} operational={!!userAbsence} defaultOpen={!!userAbsence}
+        key={userAbsence ? `${userAbsence.personId}:${userAbsence.startDate}:${userAbsence.endDate}` : "regular"} />}
       dirty={dirty}
       saving={saving}
       error={error}
       savedMessage={userSavedMessage}
-      onRangeChange={(startDate, endDate) => {
-        if (!validDateKey(startDate) || !validDateKey(endDate) || endDate < startDate ||
-          Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`) > 6 * 86_400_000) return;
-        setSelectedId(null); setVersion(null); setDraft(currentStandardDraft(catalog, startDate, endDate));
-        setDirty(false); setUserAbsence(null); setUserSavedMessage(""); setError("");
-      }}
-      onPlanSelect={(id) => void switchPlan(id)}
+      onPlanSelect={(id) => void switchPlan(id || null)}
+      opening={!!openingId}
       onAssign={assignOperationalTask}
       onAdoptReplacement={adoptOperationalReplacement}
       onAbsence={(personId, startDate, endDate) => setUserAbsence({ personId, startDate, endDate })}
       onClearAbsence={() => setUserAbsence(null)}
       onRefresh={() => setScheduleRefresh((count) => count + 1)}
       onSave={() => void saveOperationalPlan()}
-      shareHref={selectedId && draft.baseSnapshot?.operationalPlan ? `/office/organization-plans/${encodeURIComponent(selectedId)}/team` : null}
+      shareHref={shareHref}
       savedVersion={draft.baseSnapshot?.operationalPlan ? version : null}
     />
-    {selectedId && <OrganizationPlanImpact title="Betroffene Aufgaben und organisatorische Probleme" input={impactInput}
-      onNavigate={navigateToFinding} defaultOpen />}
-  </>;
-
-  return (<>
+    {failedPlan && <p role="alert">{failedPlan.message} <button type="button" onClick={() => void switchPlan(failedPlan.id)}>Erneut versuchen</button></p>}
+    </div> :
     <section className="organization-plans" aria-labelledby="organization-plans-heading" inert={!!pendingPlanId}>
       <header className="organization-plans-header">
         <div><h2 id="organization-plans-heading">{ownerStrategy ? "Strategische Praxisplanung" : "Direkter Organisationsabgleich"}</h2><p>{ownerStrategy
           ? "Wunschorganisation und Team zuerst klären, anschließend abgleichen und Varianten prüfen."
           : "Wochentagsstandards mit dem aktuell abgerufenen Dienstplan vergleichen."}</p></div>
         {!variant && <div className="organization-plan-actions">{ownerStrategy ? <>
+          {shareHref && <a className="button" href={shareHref}>Gespeicherten Teamstand öffnen</a>}
           {strategicStep === "wish" && <>
             {!selectedId && <button type="button" onClick={applyCurrentStandards} disabled={saving || !!openingId}>Wunsch aus Standards aufbauen</button>}
             <a className="button" href="/practice/organization">Organisationsgrundlagen bearbeiten</a>
@@ -986,13 +988,13 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
             : "Arbeitszeitrahmen nicht hinterlegt";
           return <li key={person.id}><details><summary><span className="planning-person-swatch" style={{ backgroundColor: person.color }} />{person.name} · {profileSummary} · {frameSummary}</summary>
             {profile && <p>Aufgabenprofil: {profileSummary}</p>}
-            {!frame && <p>Vertraglicher Arbeitszeitrahmen fehlt.</p>}
+            {!frame && <p>Optionaler Arbeitszeitrahmen nicht hinterlegt. Vertragsgrenzen werden für diese Person nicht geprüft.</p>}
             {frame?.windows.length ? <ul>{frame.windows.map((window, index) => <li key={`${window.weekday}-${index}`}>
               {WEEKDAY_LABELS[window.weekday]} {formatClockTime(window.startMinuteOfDay)}–{formatClockTime(window.endMinuteOfDay)}
             </li>)}</ul> : frame && <p>Keine wiederkehrenden Zeitfenster hinterlegt.</p>}
           </details></li>;
         })}</ul> : <p>Für diese Praxis sind noch keine Planpersonen hinterlegt.</p>}
-        <a className="button" href="/practice/organization">Team, Profile und Arbeitszeitrahmen bearbeiten</a>
+        <a className="button" href="/practice/organization#planning-people-heading">Team, Profile und Arbeitszeitrahmen bearbeiten</a>
       </section>}
 
       <div className={variant ? undefined : ownerStrategy && strategicStep === "compare" ? "organization-plan-layout organization-plan-layout-single" : "organization-plan-layout"} hidden={ownerStrategy && strategicStep === "team"}>
@@ -1005,16 +1007,23 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
           {openingId && <p role="status">Plan wird geöffnet …</p>}
           {failedPlan && <p role="alert">{failedPlan.message} <button type="button" onClick={() => void switchPlan(failedPlan.id)}>Erneut versuchen</button></p>}
           {selectedId && !openingId && <button type="button" disabled={saving} onClick={() => void switchPlan(selectedId)}>Gespeicherten Stand neu laden</button>}
-          <p>{filteredPlans.length} Pläne im gewählten Zeitraum</p>
-          <div className="organization-template-list" inert={!!openingId}>
+          {strategicStep === "wish" && <div className="organization-template-list" inert={!!openingId}>
             <strong>Vorlage übernehmen</strong>
             {catalog.templates.length ? catalog.templates.map((template) => <button type="button" key={template.id} disabled={!template.selectable} title={template.notices.join(" ")} onClick={() => applyTemplate(template)}>{template.title}{template.notices.length > 0 && <small>{template.notices.join(" ")}</small>}</button>) : <span>Keine aktiven Vorlagen</span>}
             {catalog.unavailableTemplateCount > 0 && <small>{catalog.unavailableTemplateCount} Vorlage(n) wegen fehlender oder ungültiger Gruppen gesperrt</small>}
-          </div>
+          </div>}
           {selectedId && <p className="organization-plan-version">Version {version} · {plans.find((plan) => plan.id === selectedId)?.source_template_title ?? ""}</p>}
         </aside>}
 
         <div className="organization-plan-editor" inert={!!openingId} aria-busy={!!openingId}>
+          {!variant && (!catalog.people.length || !catalog.templates.some((template) => template.selectable) || catalog.people.some((person) => !catalog.taskProfiles?.some((profile) => profile.personId === person.id))) && <section aria-label="Planungsgrundlagen">
+            <h3>Planungsgrundlagen ergänzen</h3>
+            <ul>
+              {!catalog.people.length && <li>Ohne Planpersonen lässt sich keine Zuständigkeit eintragen. <a href="/practice/organization#planning-people-heading">Planpersonen anlegen</a></li>}
+              {!catalog.templates.some((template) => template.selectable) && <li>Ohne verwendbare Vorlage gibt es keinen automatischen Vorschlag für die Wunschorganisation. Manuell planen ist möglich. <a href="/practice/organization#organization-templates-heading">Vorlagen prüfen</a></li>}
+              {catalog.people.some((person) => !catalog.taskProfiles?.some((profile) => profile.personId === person.id)) && <li>Ohne bestätigte Aufgabenprofile bleibt die Eignung für einzelne Aufgaben offen. <a href="/practice/organization#planning-people-heading">Aufgabenprofile pflegen</a></li>}
+            </ul>
+          </section>}
           {variant ? <OrganizationPlanVariantControls key={variantReset} title={variant.initial.title} origin={selectedId ? dirty ? "Entwurf eines gespeicherten Plans" : "Gespeicherter Plan" : "Ungespeicherter Planentwurf"}
             period={period} source={variant.source} sourceIntervals={variant.before.work?.intervals ?? []} intervals={variant.intervals} people={planPeople} temporaryPeople={variant.people} areas={catalog.areas} library={planLibrary} profiles={variant.before.taskProfiles}
             canSave={catalog.canDelete} saving={saving} savedMessage={variantSavedMessage} error={error} onSave={() => void saveVariant()}
@@ -1030,24 +1039,26 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
             <strong>Aktueller externer Dienstplan</strong>
             {scheduleLoading ? <span>wird geladen …</span> : schedule?.status === "demo" ? <span>Beispieldaten, keine reale Besetzung</span> : schedule && (schedule.status === "complete" || schedule.status === "empty" || schedule.coverageUnproven) ? <span>{schedule.coverageUnproven ? `${schedule.shifts.length} gelieferte Arbeitsintervalle. ${schedule.error ?? "Weitere Zeiten sind unklar."}` : `Nur Leseansicht · ${schedule.shifts.length} Schichten verfügbar`}</span> : <span>{schedule?.error ?? "Keine bestätigten Schichtdaten"}</span>}
             <button type="button" onClick={() => setScheduleRefresh((count) => count + 1)} disabled={scheduleLoading}>Aktualisieren</button>
+            {!scheduleLoading && (!schedule?.provider || (schedule.status !== "complete" && schedule.status !== "empty")) &&
+              <a href="/practice/calendar-planning">Dienstplanquelle und Zuordnungen prüfen</a>}
             <small>Schichtdaten bleiben eine externe Vergleichsquelle und werden nicht als feste Zuteilung übernommen.</small>
           </div>
           {schedule && schedule.status !== "demo" && schedule.status !== "complete" && schedule.status !== "empty" && <p className="organization-plan-warning">{schedule.error ?? "Der Schichtabruf ist unvollständig oder nicht eingerichtet. Daraus wird keine Abwesenheit abgeleitet."}</p>}
           </>}
 
           {(!ownerStrategy || strategicStep === "compare") && <section className="organization-plan-baseline" aria-labelledby="organization-plan-baseline-heading">
-            <h3 id="organization-plan-baseline-heading">Geplante Arbeitszeit-Baseline</h3>
+            <h3 id="organization-plan-baseline-heading">Bestätigter Dienstplanstand</h3>
             <p>Enthält nur extern geplante Zeitintervalle für den gespeicherten Zeitraum. Es werden keine Sollstunden oder tatsächlichen Arbeitszeiten erfasst.</p>
             {draft.savedWorkloadBaseline && draft.workloadBaselineAction !== "clear" && <details className="organization-plan-baseline-details" open>
               <summary>{draft.savedWorkloadBaseline.intervals.length} Intervalle · {draft.savedWorkloadBaseline.source.provider} · bestätigt {formatPlanningDate(draft.savedWorkloadBaseline.period.startDate)} bis {formatPlanningDate(draft.savedWorkloadBaseline.period.endDate)}</summary>
               <ul>{draft.savedWorkloadBaseline.intervals.map((interval, index) => <li key={`${interval.personId}-${interval.startAt}-${index}`}><strong>{interval.personName}</strong> · {formatBaselineInstant(interval.startAt, interval.timeZone)}–{formatBaselineInstant(interval.endAt, interval.timeZone)}</li>)}</ul>
             </details>}
-            {draft.workloadBaselineAction === "capture" && <p role="status">Beim Speichern wird die externe Quelle erneut abgerufen; nur ein vollständiger Abruf ersetzt die Baseline.</p>}
-            {draft.workloadBaselineAction === "clear" && <p role="status">Die gespeicherte Baseline wird beim Speichern entfernt.</p>}
+            {draft.workloadBaselineAction === "capture" && <p role="status">Beim Speichern wird die externe Quelle erneut abgerufen. Nur ein vollständiger Abruf ersetzt den bisherigen Dienstplanstand.</p>}
+            {draft.workloadBaselineAction === "clear" && <p role="status">Der bestätigte Dienstplanstand wird beim Speichern entfernt.</p>}
             <div className="organization-plan-actions">
               <button type="button" onClick={requestBaselineCapture} disabled={!canCaptureBaseline || saving}>Aktuelle Intervalle ausdrücklich bestätigen</button>
               {draft.workloadBaselineAction !== "preserve" && <button type="button" className="button-subtle" onClick={() => updateDraft((current) => ({ ...current, workloadBaselineAction: "preserve" }))}>Änderung zurücknehmen</button>}
-              {draft.savedWorkloadBaseline && draft.workloadBaselineAction !== "clear" && <button type="button" className="button-subtle" onClick={requestBaselineRemoval}>Baseline entfernen</button>}
+              {draft.savedWorkloadBaseline && draft.workloadBaselineAction !== "clear" && <button type="button" className="button-subtle" onClick={requestBaselineRemoval}>Bestätigten Stand entfernen</button>}
             </div>
             {!canCaptureBaseline && <small>Keine bestätigbare Abdeckung für geplante Arbeitszeit verfügbar. Der Organisationsplan kann trotzdem gespeichert werden.</small>}
             {baselineFeedback && <p role="status">{baselineFeedback}</p>}
@@ -1106,7 +1117,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
           </section>
           </div>
 
-          {showAnalysis && <OrganizationPlanImpact key={variant ? `variant-${variantReset}` : selectedId ?? "regular"} title={ownerStrategy ? variant ? "Auswirkungen der strategischen Variante" : "Soll–Ist-Abgleich" : variant ? "Organisatorische Auswirkungen der Planungsvariante" : undefined} onNavigate={navigateToFinding} input={impactInput} provisional={!variant && !selectedId} />}
+          {showAnalysis && <OrganizationPlanImpact key={variant ? `variant-${variantReset}` : selectedId ?? "regular"} title={ownerStrategy ? variant ? "Auswirkungen der strategischen Variante" : "Soll–Ist-Abgleich" : variant ? "Organisatorische Auswirkungen der Planungsvariante" : undefined} onNavigate={navigateToFinding} input={impactInput} areaNames={catalog.areas} settingsLinks provisional={!variant && !selectedId} />}
           {showExternalContext && liveTimeMonkeyWork && <OrganizationPlanImpact title="Aktueller Organisationsabgleich mit TimeMonkey" onNavigate={navigateToFinding}
             input={{ ...period, after: editorImpact(liveTimeMonkeyWork) }} />}
           {showExternalContext && !variant && draft.baseSnapshot && draft.basePeriod && <OrganizationPlanWorkloadComparison
@@ -1118,7 +1129,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
           {!variant && showPlanEditor && <footer className="organization-plan-savebar"><span>{dirty ? "Ungespeicherte Änderungen" : selectedId ? "Gespeichert" : "Neuer Entwurf"}</span><button type="button" onClick={() => void save()} disabled={saving || !draft.title.trim() || draft.endDate < draft.startDate || Date.parse(`${draft.endDate}T00:00:00Z`) - Date.parse(`${draft.startDate}T00:00:00Z`) > 6 * 86_400_000}>{saving ? "Speichern …" : ownerStrategy && strategicStep === "wish" ? "Wunschorganisation separat speichern" : "Plan speichern"}</button></footer>}
         </div>
       </div>
-    </section>
+    </section>}
     {pendingPlanId && <div className="modal-overlay" onClick={() => resolvePlanConfirmation(false)}>
       <div className="modal-box card" role="dialog" aria-modal="true" aria-labelledby="organization-plan-confirm-title" aria-describedby="organization-plan-confirm-description"
         onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
@@ -1143,7 +1154,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
         </div>
       </div>
     </div>}
-  </>);
+  </>;
 }
 
 function FunctionEditor({ fn, group, people, items, profiles, replacements, onChange, onRemove }: { fn: FunctionDraft; group?: GroupDraft; people: Person[]; items: LibraryItem[]; profiles: OrganizationPlanTaskProfile[] | undefined; replacements: PlanReplacementOption[]; onChange: (fn: FunctionDraft) => void; onRemove: () => void }) {

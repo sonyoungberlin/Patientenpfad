@@ -22,16 +22,21 @@ export function variantWork(base: ImpactWork | undefined, intervals: readonly Im
 }
 
 export function removePersonFromPeriod(intervals: readonly ImpactWorkInterval[], personId: string, startDate: string, endDate: string, timeZone: string): ImpactWorkInterval[] {
-  if (!personId || !validDateKey(startDate) || !validDateKey(endDate) || endDate < startDate) return [...intervals];
+  return assumePersonAbsent({ intervals }, personId, startDate, endDate, timeZone).intervals.slice();
+}
+
+export function assumePersonAbsent(work: ImpactWork | undefined, personId: string, startDate: string, endDate: string, timeZone: string): ImpactWork {
+  const intervals = work?.intervals ?? [];
+  if (!personId || !validDateKey(startDate) || !validDateKey(endDate) || endDate < startDate) return { ...work, intervals };
   try {
     const absence = {
       personId,
       startAt: localDateTimeToInstant(startDate, "00:00", timeZone),
       endAt: localDateTimeToInstant(addDays(endDate, 1), "00:00", timeZone),
     };
-    return subtractPlanningIntervals(intervals, [absence]);
+    return { ...work, intervals: subtractPlanningIntervals(intervals, [absence]), assumedNotPlanned: [...(work?.assumedNotPlanned ?? []), absence] };
   } catch {
-    return [...intervals];
+    return { ...work, intervals };
   }
 }
 

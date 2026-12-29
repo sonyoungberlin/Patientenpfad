@@ -172,13 +172,13 @@
   }
 
   .organization-team-heading,
-  .organization-team-section,
-  .organization-team-member,
-  .organization-team-unassigned,
   .organization-team-tasks li,
   .organization-team-alternatives li {
     break-inside: avoid;
   }
+
+  .organization-team-section h2,
+  .organization-team-section h3 { break-after: avoid; }
 
   .organization-team-heading h1 {
     font-size: 18pt;
@@ -995,6 +995,13 @@ summary {
   font-variant-numeric: tabular-nums;
 }
 
+.planning-staffing-hours > span { grid-column: span 2; }
+.planning-staffing-strip, .planning-staffing-hours { margin-left: 0; }
+
+@media (max-width: 600px) {
+  .planning-staffing-hours > span:nth-child(even) { visibility: hidden; }
+}
+
 .planning-day-scroll,
 .planning-week-scroll,
 .planning-week-time-scroll {
@@ -1124,12 +1131,15 @@ summary {
 
 .planning-week-content {
   display: grid;
+  min-width: 0;
+  container-type: inline-size;
   gap: 1.5rem;
 }
 
 .planning-week-matrix {
   display: grid;
-  min-width: 1170px;
+  grid-template-columns: minmax(0, 0.9fr) repeat(var(--visible-days), minmax(0, 1fr));
+  overflow-wrap: anywhere;
   border-top: 1px solid var(--border);
   border-left: 1px solid var(--border);
 }
@@ -1163,6 +1173,17 @@ summary {
 
 .planning-week-row {
   display: contents;
+}
+
+.planning-week-cell-date { display: none; }
+.planning-week-options { display: flex; flex-wrap: wrap; align-items: start; gap: 0.75rem; }
+
+@container (max-width: 760px) {
+  .planning-week-matrix, .planning-week-row { grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); }
+  .planning-week-person-label { display: none; }
+  .planning-week-row { display: grid; grid-column: 1 / -1; }
+  .planning-week-person { grid-column: 1 / -1; position: static; }
+  .planning-week-cell-date { display: block; }
 }
 
 .planning-week-person {
@@ -1281,7 +1302,7 @@ summary {
 .organization-user-response-header h2,
 .organization-user-tasks h3 { margin: 0; }
 .organization-user-response-header p { margin: 0.2rem 0 0; color: var(--muted-foreground); }
-.organization-user-period { display: grid; grid-template-columns: minmax(9rem, 0.5fr) minmax(9rem, 0.5fr) minmax(16rem, 2fr); gap: 0.7rem; align-items: end; padding-block: 0.85rem; border-block: 1px solid var(--border); }
+.organization-user-period { display: grid; grid-template-columns: minmax(0, 32rem); padding-block: 0.85rem; border-block: 1px solid var(--border); }
 .organization-user-period label,
 .organization-user-absence label,
 .organization-user-task-groups label { display: grid; gap: 0.25rem; min-width: 0; font-size: 0.82rem; font-weight: 650; }
@@ -1318,7 +1339,7 @@ summary {
 
 .organization-plan-layout {
   display: grid;
-  grid-template-columns: minmax(220px, 0.7fr) minmax(0, 2fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.25rem;
   align-items: start;
 }
@@ -1328,8 +1349,7 @@ summary {
   display: grid;
   gap: 0.55rem;
   align-content: start;
-  position: sticky;
-  top: 0.75rem;
+  min-width: 0;
 }
 
 .organization-plan-list select,
@@ -1351,10 +1371,12 @@ summary {
 
 .organization-plan-list > p,
 .organization-plan-version { margin: 0; color: var(--muted-foreground); font-size: 0.82rem; }
-.organization-template-list { display: grid; gap: 0.4rem; margin-top: 0.55rem; padding-top: 0.7rem; border-top: 1px solid var(--border); }
-.organization-template-list button { text-align: left; }
+.organization-template-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0.4rem; margin-top: 0.55rem; padding-top: 0.7rem; border-top: 1px solid var(--border); }
+.organization-template-list > strong { grid-column: 1 / -1; }
+.organization-template-list button { min-width: 0; text-align: left; overflow-wrap: anywhere; }
 .organization-plan-editor { min-width: 0; display: grid; gap: 0.9rem; }
-.organization-plan-fields { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(130px, 1fr)); gap: 0.65rem; }
+.organization-plan-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 0.65rem; }
+.organization-plan-fields > * { min-width: 0; }
 .organization-plan-fields label,
 .organization-plan-function > label,
 .organization-plan-note { display: grid; gap: 0.3rem; font-size: 0.86rem; font-weight: 600; }
@@ -1412,11 +1434,8 @@ summary {
   .organization-plan-layout { grid-template-columns: 1fr; }
   .organization-strategy-steps button { flex: 1 1 11rem; }
   .organization-plan-list { position: static; }
-  .organization-plan-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .organization-plan-fields label:first-child { grid-column: 1 / -1; }
   .organization-plan-function { grid-template-columns: 1fr; }
   .organization-plan-function .organization-plan-content { grid-column: auto; }
-  .organization-user-period { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .organization-user-plan-select { grid-column: 1 / -1; }
   .organization-user-task-groups li { grid-template-columns: 1fr; }
 }

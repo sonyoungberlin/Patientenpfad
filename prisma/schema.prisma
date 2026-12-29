@@ -802,6 +802,7 @@ model Practice {
   office_cases_enabled          Boolean @default(false)
   /// Pilotfreigabe für Organisationspläne; unabhängig vom bestehenden Officepfad.
   organization_planning_enabled Boolean @default(false)
+  planning_weekdays Int[] @default([0, 1, 2, 3, 4, 5, 6])
 
   /// Freigabe für das Arbeitsprozesse-Modul (Musterprozess-Dokumentation).
   arbeitsprozesse_enabled       Boolean @default(false)

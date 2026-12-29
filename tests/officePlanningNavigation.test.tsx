@@ -5,6 +5,43 @@ import { createRoot } from "react-dom/client";
 import PlanningClient from "@/app/office/planning/PlanningClient";
 import type { PlanningDataResult } from "@/lib/office/planning/types";
 
+it.each([false, true])("trennt temporäre Wochentage von der OWNER-Standardansicht (OWNER: %s)", async (owner) => {
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const originalFetch = globalThis.fetch;
+  const fetchMock = jest.fn(async (_url: string, _options: RequestInit) => ({ ok: true, json: async () => ({ ok: true, weekdays: [0, 6] }) }));
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const button = (text: string) => [...container.querySelectorAll("button")].find((item) => item.textContent === text);
+  const dayCount = () => container.querySelectorAll(".planning-week-heading:not(.planning-week-person-label)").length;
+  try {
+    await act(async () => root.render(<PlanningClient initialDate="2026-12-28" initialWeekdays={[0]} canSetWeekdays={owner} />));
+    await act(async () => button("Woche")!.click());
+    expect(dayCount()).toBe(1);
+    await act(async () => button("Ausgeblendete Tage einblenden")!.click());
+    expect(dayCount()).toBe(7);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await act(async () => button("Standardtage anzeigen")!.click());
+    expect(dayCount()).toBe(1);
+    if (owner) {
+      const inputs = [...container.querySelectorAll<HTMLInputElement>('.planning-week-options input[type="checkbox"]')];
+      expect(inputs).toHaveLength(7);
+      await act(async () => inputs[6].click());
+      await act(async () => button("Standardtage speichern")!.click());
+      expect(fetchMock).toHaveBeenCalledWith("/api/office/planning", expect.objectContaining({ method: "PATCH", body: '{"weekdays":[0,6]}' }));
+      expect(dayCount()).toBe(2);
+    } else {
+      expect(button("Standardtage speichern")).toBeUndefined();
+    }
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    globalThis.fetch = originalFetch;
+    delete environment.IS_REACT_ACT_ENVIRONMENT;
+  }
+});
+
 it("behält einen ungespeicherten Organisationsentwurf beim internen Tabwechsel", async () => {
   const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   environment.IS_REACT_ACT_ENVIRONMENT = true;

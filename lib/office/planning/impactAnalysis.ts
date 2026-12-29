@@ -237,7 +237,7 @@ type Assessment = {
   untimed?: boolean; groupId?: string; packageId?: string; point?: boolean;
 };
 type ContractViolation = { key: string; title: string; context: string; window: Interval; reason: string; cause: ImpactCause };
-export type ImpactFinding = Assessment & { key: string; interval?: Interval; change: "existing" | "new" | "continuing" | "closed" | "uncertain" | "changed" | "movable"; previousPlanned?: number; previousPeople?: string[] };
+export type ImpactFinding = Assessment & { key: string; date?: string; interval?: Interval; change: "existing" | "new" | "continuing" | "closed" | "uncertain" | "changed" | "movable"; previousPlanned?: number; previousPeople?: string[] };
 
 function peopleDuring(entry: Entry, interval: Interval) {
   return entry.staffing ? [...new Set(entry.staffing.flatMap((segment) => segment.window && covers(segment.window, interval) ? segment.people : []))] : entry.people;
@@ -594,8 +594,8 @@ export function analyzeOrganizationImpact(input: ImpactInput): { findings: Impac
   if (!afterRange) return { findings: [], manualChecks: [], missing: ["Der Planungszeitraum ist nicht eindeutig bestimmbar."] };
   const after = prepare(input.after, input);
   const before = beforeRange && input.before && prepare(input.before, { ...input, ...input.beforePeriod });
-  if (input.after.rules === undefined || (input.before && input.before.rules === undefined)) missing.push("Kein eingefrorener Regelstand für mindestens einen Planungsstand.");
-  if (input.after.taskProfiles === undefined || (input.before && input.before.taskProfiles === undefined)) missing.push("Kein eingefrorener Aufgabenprofilstand für mindestens einen Planungsstand.");
+  if (input.after.rules === undefined || (input.before && input.before.rules === undefined)) missing.push("Für mindestens einen Planungsstand sind keine Organisationsregeln gespeichert.");
+  if (input.after.taskProfiles === undefined || (input.before && input.before.taskProfiles === undefined)) missing.push("Für mindestens einen Planungsstand sind keine Aufgabenprofile gespeichert.");
   const incomplete = (work: ImpactState["work"], range?: Interval) => !work || !range ||
     ![...(work.personCoverage ?? []), ...(work.completeFor ? [work.completeFor] : [])].some(({ startAt, endAt }) => covers({ start: instant(startAt), end: instant(endAt) }, range)) ||
     work.intervals.some((entry) => !(instant(entry.startAt) < instant(entry.endAt)));
@@ -606,7 +606,7 @@ export function analyzeOrganizationImpact(input: ImpactInput): { findings: Impac
   })) missing.push("Für einzelne Planpersonen ist keine vollständige Arbeitszeitabdeckung belegt.");
   const assignedPeople = new Set([...after.entries, ...(before?.entries ?? [])].flatMap(({ people }) => people));
   if ([...new Set([input.after, ...(input.before ? [input.before] : [])])].some(({ people }) => people.some(({ id, workTimeFrame }) => assignedPeople.has(id) && !workTimeFrame))) {
-    missing.push("Vertragliche Arbeitszeitrahmen fehlen für einzelne Planpersonen; Überschreitungen sind dort nicht beurteilbar.");
+    missing.push("Für einzelne Planpersonen ist kein optionaler Arbeitszeitrahmen hinterlegt. Vertragsgrenzen werden dort nicht geprüft.");
   }
   const manualChecks = (input.after.rules ?? []).flatMap(({ id, definition, referenceLabels }) => {
     if (definition.type !== "prerequisite_check") return [];
@@ -620,7 +620,8 @@ export function analyzeOrganizationImpact(input: ImpactInput): { findings: Impac
   const lastByKey = new Map<string, ImpactFinding>();
   const untimedKeys = new Set<string>();
   function record(key: string, assessment: Assessment, change: ImpactFinding["change"], interval?: Interval, previousPlanned?: number, previousPeople?: string[]) {
-    const next = { ...assessment, key, change, interval: interval && { ...interval }, previousPlanned, previousPeople };
+    const next = { ...assessment, key, change, date: (currentEntries.get(key) ?? priorEntries.get(key))?.date,
+      interval: interval && { ...interval }, previousPlanned, previousPeople };
     if (!interval && assessment.untimed) {
       if (untimedKeys.has(key)) return;
       untimedKeys.add(key);

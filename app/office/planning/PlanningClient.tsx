@@ -22,6 +22,8 @@ type PlanningClientProps = {
   initialDate: string;
   initialData?: PlanningDataResult;
   organizationPlanningEnabled?: boolean;
+  initialWeekdays?: number[];
+  canSetWeekdays?: boolean;
 };
 
 type PlanningView = "day" | "week" | "plans";
@@ -31,6 +33,7 @@ const DAY_END_MINUTE = 24 * 60;
 const HOUR_HEIGHT = 48;
 const HOUR_LABELS = Array.from({ length: 18 }, (_, index) => index + 6);
 const HALF_HOUR_SLOTS = Array.from({ length: 36 }, (_, index) => index);
+const WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
 
 function timeFromMinute(minute: number): string {
   const normalized = minute % 1440;
@@ -183,7 +186,7 @@ function WeekView({
   return (
     <div className="planning-week-content">
       <div className="planning-week-scroll">
-        <div className="planning-week-matrix" style={{ gridTemplateColumns: `minmax(145px, 0.9fr) repeat(7, minmax(145px, 1fr))` }}>
+        <div className="planning-week-matrix" style={{ "--visible-days": weekDates.length } as CSSProperties}>
           <div className="planning-week-heading planning-week-person-label">Person</div>
           {weekDates.map((date) => {
             const summary = getDayStaffingSummary(confirmed, date);
@@ -207,6 +210,7 @@ function WeekView({
                 const personShifts = getPersonShifts(shifts, person.id, date);
                 return (
                   <div className="planning-week-cell" key={`${person.id}-${date}`}>
+                    <strong className="planning-week-cell-date">{formatPlanningDate(date, { weekday: "short", day: "numeric", month: "short" })}</strong>
                     {personShifts.length === 0 ? (
                       <span className="planning-no-shift">{coverageUnproven ? "Planung unklar" : "Keine Schicht"}</span>
                     ) : personShifts.map((segment) => (
@@ -271,7 +275,7 @@ function ColumnOrderControls({
   const position = people.findIndex((person) => person.id === selectedPersonId);
   return (
     <details className="planning-order-controls">
-      <summary>Spaltenreihenfolge testen</summary>
+      <summary>Personenreihenfolge ändern</summary>
       <div className="planning-order-actions">
         <label htmlFor="planning-person-order">Person</label>
         <select id="planning-person-order" value={selectedPersonId} onChange={(event) => onSelect(event.target.value)}>
@@ -284,7 +288,12 @@ function ColumnOrderControls({
   );
 }
 
-export default function PlanningClient({ initialDate, initialData, organizationPlanningEnabled = false }: PlanningClientProps) {
+export default function PlanningClient({ initialDate, initialData, organizationPlanningEnabled = false, initialWeekdays, canSetWeekdays = false }: PlanningClientProps) {
+  const [weekdays, setWeekdays] = useState(initialWeekdays?.length ? initialWeekdays : [0, 1, 2, 3, 4, 5, 6]);
+  const [weekdayDraft, setWeekdayDraft] = useState(weekdays);
+  const [showAllDays, setShowAllDays] = useState(false);
+  const [savingWeekdays, setSavingWeekdays] = useState(false);
+  const [weekdaysMessage, setWeekdaysMessage] = useState("");
   const [selectedDate, setSelectedDate] = useState(initialDate);
   const [view, setView] = useState<PlanningView>("day");
   const [lastScheduleView, setLastScheduleView] = useState<"day" | "week">("day");
@@ -315,6 +324,25 @@ export default function PlanningClient({ initialDate, initialData, organizationP
     ? selectedPersonId
     : people[0]?.id ?? "";
   const weekDates = getWeekDateKeys(selectedDate);
+  const visibleWeekDates = weekDates.filter((_, index) => showAllDays || weekdays.includes(index));
+
+  async function saveWeekdays() {
+    setSavingWeekdays(true);
+    setWeekdaysMessage("");
+    try {
+      const response = await fetch("/api/office/planning", { method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ weekdays: weekdayDraft }) });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error);
+      setWeekdays(result.weekdays);
+      setShowAllDays(false);
+      setWeekdaysMessage("Praxisweite Standardansicht gespeichert.");
+    } catch (error) {
+      setWeekdaysMessage(error instanceof Error && error.message ? error.message : "Standardansicht konnte nicht gespeichert werden.");
+    } finally {
+      setSavingWeekdays(false);
+    }
+  }
   const weekStartDate = weekDates[0];
   const weekEndDate = weekDates[6];
   const organizationStartDate = lastScheduleView === "week" ? weekDates[0] : selectedDate;
@@ -421,6 +449,21 @@ export default function PlanningClient({ initialDate, initialData, organizationP
             {view === "week" && <span className="text-muted">Kalenderwoche {getIsoWeekNumber(weekDates[0])}</span>}
           </div>
 
+          {view === "week" && <div className="planning-week-options">
+            {weekdays.length < 7 && <button type="button" aria-pressed={showAllDays} onClick={() => setShowAllDays(!showAllDays)}>
+              {showAllDays ? "Standardtage anzeigen" : "Ausgeblendete Tage einblenden"}
+            </button>}
+            {canSetWeekdays && <details><summary>Praxisweite Standardtage</summary>
+              <fieldset className="organization-plan-checks" disabled={savingWeekdays}><legend>Wochentage in der Standardansicht</legend>
+                {WEEKDAYS.map((day, index) => <label key={day}><input type="checkbox" checked={weekdayDraft.includes(index)}
+                  onChange={(event) => { setWeekdaysMessage(""); setWeekdayDraft(event.target.checked ? [...weekdayDraft, index].sort() : weekdayDraft.filter((value) => value !== index)); }} />{day}</label>)}
+              </fieldset>
+              <button type="button" disabled={savingWeekdays || !weekdayDraft.length || weekdayDraft.join() === weekdays.join()} onClick={() => void saveWeekdays()}>Standardtage speichern</button>
+              {!weekdayDraft.length && <p>Mindestens einen Wochentag auswählen.</p>}
+              {weekdaysMessage && <p role="status">{weekdaysMessage}</p>}
+            </details>}
+          </div>}
+
           {!isLoading && planningData.coverageUnproven && <p role="status">{planningData.error}</p>}
           {isLoading ? (
             <p role="status">Planungsdaten werden geladen …</p>
@@ -447,7 +490,7 @@ export default function PlanningClient({ initialDate, initialData, organizationP
           ) : view === "day" ? (
             <DayView date={selectedDate} people={people} shifts={shifts} coverageUnproven={planningData.coverageUnproven} />
           ) : (
-            <WeekView weekDates={weekDates} people={people} shifts={shifts} coverageUnproven={planningData.coverageUnproven} />
+            <WeekView weekDates={visibleWeekDates} people={people} shifts={shifts} coverageUnproven={planningData.coverageUnproven} />
           )}
         </section>
       )}

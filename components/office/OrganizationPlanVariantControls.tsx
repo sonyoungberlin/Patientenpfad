@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { addDays, dateTimeInTimeZone } from "@/lib/office/planning/dates";
+import { addDays, dateTimeInTimeZone, formatPlanningDate } from "@/lib/office/planning/dates";
 import type { ImpactWorkInterval } from "@/lib/office/planning/impactAnalysis";
 import type { OrganizationPlanTaskProfile } from "@/lib/office/planning/organizationPlanSnapshot";
 import { removePersonFromPeriod, variantLocalChoices } from "@/lib/office/planning/organizationPlanVariant";
@@ -34,6 +34,30 @@ export default function OrganizationPlanVariantControls({ title, origin, source,
   const sameInterval = (left: ImpactWorkInterval, right: ImpactWorkInterval) => left.personId === right.personId && left.startAt === right.startAt && left.endAt === right.endAt;
   const local = (instant: string) => { const value = dateTimeInTimeZone(instant, timeZone); return `${value.date}T${value.time}`; };
   const updatePerson = (next: VariantPerson) => onPeople(temporaryPeople.map((person) => person.id === next.id ? next : person));
+
+  function groupedIntervals(entries: readonly ImpactWorkInterval[], editable: boolean) {
+    const groups = new Map<string, Map<string, { interval: ImpactWorkInterval; index: number }[]>>();
+    entries.forEach((interval, index) => {
+      const date = dateTimeInTimeZone(interval.startAt, timeZone).date;
+      const days = groups.get(interval.personId) ?? new Map();
+      days.set(date, [...(days.get(date) ?? []), { interval, index }]);
+      groups.set(interval.personId, days);
+    });
+    return [...groups].sort(([left], [right]) => personLabel(left).localeCompare(personLabel(right), "de")).map(([id, days]) =>
+      <details key={id} open={editable || undefined}>
+        <summary>{personLabel(id)}</summary>
+        {[...days].sort(([left], [right]) => left.localeCompare(right)).map(([date, items]) => <section key={date}>
+          <h5>{formatPlanningDate(date, { weekday: "long", day: "numeric", month: "long" })}</h5>
+          <ul>{items.sort((left, right) => Date.parse(left.interval.startAt) - Date.parse(right.interval.startAt)).map(({ interval, index }) => <li key={index}>
+            {offsetFormatter.format(new Date(interval.startAt))} – {local(interval.endAt).slice(0, 10) !== date ? `${formatPlanningDate(local(interval.endAt).slice(0, 10), { day: "numeric", month: "short" })}, ` : ""}{offsetFormatter.format(new Date(interval.endAt))}
+            {editable && <> · {sourceIntervals.some((item) => sameInterval(item, interval)) ? "Ausgangsplanung" : "Planungsannahme"}{" "}
+              <button type="button" aria-label={`Intervall bearbeiten: ${text(interval)}`} onClick={() => { setMessage(""); setEdit({ ...interval, index, start: local(interval.startAt), end: local(interval.endAt) }); }}>Bearbeiten</button>{" "}
+              <button type="button" aria-label={`Intervall entfernen: ${text(interval)}`} onClick={() => { setEdit(null); setMessage(""); onIntervals(intervals.filter((_, position) => position !== index)); }}>Entfernen</button>
+            </>}
+          </li>)}</ul>
+        </section>)}
+      </details>);
+  }
 
   function addPerson() {
     const name = personName.trim();
@@ -78,15 +102,11 @@ export default function OrganizationPlanVariantControls({ title, origin, source,
     <p role="status">{savedMessage || "Noch nicht separat gespeichert."}</p>
     {error && <p className="organization-plan-warning" role="alert">{error}</p>}
     <details><summary>Arbeitsintervalle der Ausgangsplanung ({sourceIntervals.length})</summary>
-      {sourceIntervals.length > 0 ? <ul>{sourceIntervals.map((interval, index) => <li key={index}>{text(interval)}</li>)}</ul> : <p>Keine belegten Intervalle.</p>}
+      {sourceIntervals.length > 0 ? groupedIntervals(sourceIntervals, false) : <p>Keine belegten Intervalle.</p>}
     </details>
 
     <h4>Geplante Arbeitszeit verändern</h4>
-    <ul>{intervals.map((interval, index) => <li key={`${interval.personId}-${interval.startAt}-${index}`}>
-      {text(interval)} · {sourceIntervals.some((item) => sameInterval(item, interval)) ? "Ausgangsplanung" : "Planungsannahme"}{" "}
-      <button type="button" aria-label={`Intervall bearbeiten: ${text(interval)}`} onClick={() => { setMessage(""); setEdit({ ...interval, index, start: local(interval.startAt), end: local(interval.endAt) }); }}>Bearbeiten</button>{" "}
-      <button type="button" aria-label={`Intervall entfernen: ${text(interval)}`} onClick={() => { setEdit(null); setMessage(""); onIntervals(intervals.filter((_, position) => position !== index)); }}>Entfernen</button>
-    </li>)}</ul>
+    {intervals.length ? groupedIntervals(intervals, true) : <p>Keine Arbeitsintervalle eingeplant.</p>}
     <button type="button" disabled={!people.length} onClick={() => { setMessage(""); setEdit({ index: null, personId: people[0]?.id ?? "", start: `${startDate}T08:00`, end: `${startDate}T12:00`, startAt: "", endAt: "" }); }}>Arbeitsintervall hinzufügen</button>
     <fieldset className="organization-plan-group">
       <legend>Abwesenheit als Planungsannahme</legend>

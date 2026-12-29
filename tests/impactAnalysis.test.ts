@@ -1,6 +1,6 @@
 import { analyzeOrganizationImpact, impactIntervals, impactWorkFromBaseline, type ImpactState } from "@/lib/office/planning/impactAnalysis";
 import type { OrganizationPlanDraft, OrganizationPlanRuleSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
-import { variantWork, variantWorkFromSchedule } from "@/lib/office/planning/organizationPlanVariant";
+import { assumePersonAbsent, variantWork, variantWorkFromSchedule } from "@/lib/office/planning/organizationPlanVariant";
 
 const empty: ImpactState = { plan: { snapshotVersion: 2, groups: [], ungroupedFunctions: [] }, people: [] };
 
@@ -35,6 +35,16 @@ const state = (groups: OrganizationPlanDraft["groups"], rules: ImpactState["rule
     intervals: ["arzt", "alex", "bea", "chris"].map((personId) => ({ personId, startAt: at("08:00"), endAt: at("10:00") })) },
 });
 const analyze = (after: ImpactState, before?: ImpactState, date = day) => analyzeOrganizationImpact({ startDate: date, endDate: date, timeZone: "Europe/Berlin", after, before });
+
+it("bestätigt eine bisher unklare Besetzungslücke auch ohne zu entfernendes Arbeitsintervall", () => {
+  const before = state([group("Arzt", ["arzt"]), group("Labor", ["alex"])], [rule("Labor")]);
+  before.work = { intervals: [{ personId: "arzt", startAt: at("08:00"), endAt: at("10:00") }] };
+  const after = { ...before, work: assumePersonAbsent(before.work, "alex", day, day, "Europe/Berlin") };
+  const laborFindings = (result: ReturnType<typeof analyze>) => result.findings.filter(({ key }) => key === "rule:Labor");
+  expect(laborFindings(analyze(before))).toEqual([expect.objectContaining({ status: "unknown", possible: 1 })]);
+  expect(laborFindings(analyze(after, before))).toEqual([expect.objectContaining({ status: "gap", change: "uncertain", possible: 0 })]);
+  expect(after.work.intervals).toEqual([{ personId: "arzt", startAt: new Date(at("08:00")).toISOString(), endAt: new Date(at("10:00")).toISOString() }]);
+});
 
 it("zählt gelieferte TimeMonkey-Zeiten positiv, ohne die restliche Besetzung als fehlend zu werten", () => {
   const period = { startDate: day, endDate: day, timeZone: "Europe/Berlin" };
@@ -133,7 +143,7 @@ it("unterscheidet Vertragsrahmenüberschreitungen von fehlenden Arbeitszeitrahme
 
   const unknown = analyze({ ...planned, people: [{ id: "alex", name: "Alex", workTimeFrame: null }] });
   expect(unknown.findings.filter(({ key }) => key.startsWith("contract-"))).toEqual([]);
-  expect(unknown.missing).toContain("Vertragliche Arbeitszeitrahmen fehlen für einzelne Planpersonen; Überschreitungen sind dort nicht beurteilbar.");
+  expect(unknown.missing).toContain("Für einzelne Planpersonen ist kein optionaler Arbeitszeitrahmen hinterlegt. Vertragsgrenzen werden dort nicht geprüft.");
 });
 
 it("trennt neue, geschlossene und unveränderte Lücken beim Wechsel vom Labor zur Anmeldung", () => {
@@ -346,9 +356,9 @@ it("teilt die Rezeption innerhalb derselben Funktion manuell zwischen Diogo und 
 it("unterscheidet leere historische Wissensstände von fehlenden und meldet unvollständige Intervalle", () => {
   expect(analyze(empty).missing).toHaveLength(3);
   expect(analyze(state([], [])).missing).toEqual([]);
-  expect(analyze({ ...state([], []), rules: undefined }).missing).toContain("Kein eingefrorener Regelstand für mindestens einen Planungsstand.");
-  expect(analyze({ ...state([], []), taskProfiles: undefined }).missing).toContain("Kein eingefrorener Aufgabenprofilstand für mindestens einen Planungsstand.");
-  expect(analyze({ ...state([], []), rules: [] }).missing).not.toContain("Kein eingefrorener Regelstand für mindestens einen Planungsstand.");
+  expect(analyze({ ...state([], []), rules: undefined }).missing).toContain("Für mindestens einen Planungsstand sind keine Organisationsregeln gespeichert.");
+  expect(analyze({ ...state([], []), taskProfiles: undefined }).missing).toContain("Für mindestens einen Planungsstand sind keine Aufgabenprofile gespeichert.");
+  expect(analyze({ ...state([], []), rules: [] }).missing).toEqual([]);
   const planned = state([group("Arzt", ["arzt"]), group("Labor", ["alex"])], [rule("Labor")]);
   const incomplete = { ...planned, work: { intervals: planned.work!.intervals.filter(({ personId }) => personId === "arzt") } };
   expect(analyze(incomplete).findings.find(({ key }) => key === "rule:Labor")).toMatchObject({ status: "unknown", planned: 0, possible: 1 });

@@ -183,11 +183,12 @@ it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum s
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
   try {
-    await act(async () => root.render(<OrganizationPlansPanel initialStartDate={day} initialEndDate={day} />));
+    await act(async () => root.render(<OrganizationPlansPanel initialStartDate="2026-01-01" initialEndDate="2026-01-01" />));
     expect(container.textContent).toContain("Auf Änderungen reagieren");
     expect(container.textContent).not.toContain("Arbeitszeit-Baseline");
     const selector = container.querySelector<HTMLSelectElement>(".organization-user-plan-select select")!;
     await choose(selector, plan.id);
+    expect([...container.querySelectorAll<HTMLInputElement>('.organization-user-absence input[type="date"]')].map((input) => [input.value, input.min, input.max])).toEqual([[day, day, day], [day, day, day]]);
     expect(container.textContent).toContain("Telefonische Rückmeldung");
     expect(container.querySelector<HTMLAnchorElement>('a[href="/practice/catalog/process-1"]')?.textContent).toContain("Arbeitsprozess öffnen");
     const planningCalls = fetchMock.mock.calls.filter(([path]) => path.startsWith("/api/office/planning?")).length;
@@ -200,7 +201,9 @@ it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum s
     await clickButton(container, "Tag");
     await clickButton(container, "Ausfall prüfen");
     expect(container.textContent).toContain("fällt vom");
-    const impact = detailsByTitle(container, "Betroffene Aufgaben und organisatorische Probleme");
+    const impact = detailsByTitle(container, "Ersatzpersonen und verbleibende Probleme");
+    expect(container.querySelector('[aria-label="Betroffene Aufgaben"]')?.textContent).toContain("Telefonische Rückmeldung");
+    expect(detailsByTitle(container, "Vollständige Aufgabenliste").open).toBe(false);
     await openDetails(impact);
     expect(impact.textContent).toContain("Telefonische Rückmeldung");
     expect(impact.textContent).toContain("Eignung und mögliche Ersatzpersonen");
@@ -717,8 +720,9 @@ it("füllt fehlende Wissensstände eines historischen Plans nicht aus dem aktuel
     await clickButton(container, "3 · Soll–Ist-Abgleich");
     const analysis = [...container.querySelectorAll("details")].find((element) => element.firstChild?.textContent === "Soll–Ist-Abgleich")!;
     await act(async () => { analysis.open = true; analysis.dispatchEvent(new Event("toggle")); });
-    expect(analysis.textContent).toContain("Kein eingefrorener Regelstand");
-    expect(analysis.textContent).toContain("Kein eingefrorener Aufgabenprofilstand");
+    expect(analysis.textContent).toContain("keine Organisationsregeln gespeichert");
+    expect(analysis.textContent).toContain("keine Aufgabenprofile gespeichert");
+    expect(analysis.querySelector('a[href="/practice/organization#organization-rules-heading"]')).not.toBeNull();
     expect(analysis.textContent).not.toContain("Nur heute bekannte Voraussetzung");
     expect(analysis.textContent).not.toContain("Vorläufige Analyse");
     const external = detailsByTitle(container, "Externe Dienstplanabweichungen");
@@ -729,8 +733,8 @@ it("füllt fehlende Wissensstände eines historischen Plans nicht aus dem aktuel
     await clickButton(container, "Variante beginnen");
     const variantAnalysis = detailsByTitle(container, "Auswirkungen der strategischen Variante");
     await openDetails(variantAnalysis);
-    expect(variantAnalysis.textContent).toContain("Kein eingefrorener Regelstand");
-    expect(variantAnalysis.textContent).toContain("Kein eingefrorener Aufgabenprofilstand");
+    expect(variantAnalysis.textContent).toContain("keine Organisationsregeln gespeichert");
+    expect(variantAnalysis.textContent).toContain("keine Aufgabenprofile gespeichert");
     expect(variantAnalysis.textContent).not.toContain("Nur heute bekannte Voraussetzung");
     expect(JSON.stringify({ plan, catalog })).toBe(saved);
     expect(fetchMock.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);

@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation";
 import AppShell from "@/components/AppShell";
 import { toAppShellAccount } from "@/lib/appShellAccount";
-import { requireOfficePlanningAccessFromCookies } from "@/lib/authz";
+import { getCurrentPracticeRole, requireOfficePlanningAccessFromCookies } from "@/lib/authz";
+import { prisma } from "@/lib/prisma";
 import { getTodayDateInTimeZone, getWeekDateKeys } from "@/lib/office/planning/dates";
 import { getPlanningDataForRange } from "@/lib/office/planning/data";
 import PlanningClient from "./PlanningClient";
@@ -12,15 +13,16 @@ export default async function OfficePlanningPage() {
 
   const today = getTodayDateInTimeZone();
   const weekDates = getWeekDateKeys(today);
-  const initialData = await getPlanningDataForRange(
-    account.current_practice!.id,
-    weekDates[0],
-    weekDates[6],
-  );
+  const practice = account.current_practice!;
+  const [initialData, preferences] = await Promise.all([
+    getPlanningDataForRange(practice.id, weekDates[0], weekDates[6]),
+    prisma.practice.findUnique({ where: { id: practice.id }, select: { planning_weekdays: true } }),
+  ]);
   return (
     <>
       <AppShell account={toAppShellAccount(account)} />
-      <PlanningClient initialDate={today} initialData={initialData} organizationPlanningEnabled={account.current_practice!.organization_planning_enabled === true} />
+      <PlanningClient initialDate={today} initialData={initialData} organizationPlanningEnabled={practice.organization_planning_enabled === true}
+        initialWeekdays={preferences?.planning_weekdays} canSetWeekdays={getCurrentPracticeRole(account) === "OWNER"} />
     </>
   );
 }

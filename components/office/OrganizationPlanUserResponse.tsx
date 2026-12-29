@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { formatPlanningDate } from "@/lib/office/planning/dates";
 import type { PlanningDataResult } from "@/lib/office/planning/types";
 import { contentKey, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
 
@@ -28,14 +29,15 @@ type Absence = { personId: string; startDate: string; endDate: string } | null;
 type View = "day" | "person" | "area";
 
 export default function OrganizationPlanUserResponse({
-  startDate, endDate, plans, selectedId, tasks, people, schedule, scheduleLoading, absence,
-  dirty, saving, error, savedMessage, onRangeChange, onPlanSelect, onAssign, onAdoptReplacement, onAbsence, onClearAbsence, onRefresh, onSave,
+  startDate, endDate, plans, selectedId, tasks, people, schedule, scheduleLoading, absence, impact,
+  dirty, saving, opening, error, savedMessage, onPlanSelect, onAssign, onAdoptReplacement, onAbsence, onClearAbsence, onRefresh, onSave,
   shareHref, savedVersion,
 }: {
   startDate: string; endDate: string; plans: Plan[]; selectedId: string | null; tasks: OperationalTask[]; people: Person[];
   schedule: PlanningDataResult | null; scheduleLoading: boolean; absence: Absence;
-  dirty: boolean; saving: boolean; error: string; savedMessage: string;
-  onRangeChange: (start: string, end: string) => void; onPlanSelect: (id: string) => void;
+  impact: ReactNode;
+  dirty: boolean; saving: boolean; opening: boolean; error: string; savedMessage: string;
+  onPlanSelect: (id: string) => void;
   onAssign: (task: OperationalTask, personId: string | null) => void;
   onAdoptReplacement: (task: OperationalTask, replacementId: string) => void;
   shareHref: string | null; savedVersion: number | null;
@@ -47,7 +49,7 @@ export default function OrganizationPlanUserResponse({
   const [absencePersonId, setAbsencePersonId] = useState(people[0]?.id ?? "");
   const [absenceStart, setAbsenceStart] = useState(startDate);
   const [absenceEnd, setAbsenceEnd] = useState(endDate);
-  const filteredPlans = plans.filter((plan) => plan.end_date.slice(0, 10) >= startDate && plan.start_date.slice(0, 10) <= endDate);
+  const affected = absence ? tasks.filter((task) => task.date >= absence.startDate && task.date <= absence.endDate && task.personIds.includes(absence.personId)) : [];
   const buckets = useMemo(() => {
     const grouped = new Map<string, OperationalTask[]>();
     for (const task of tasks) {
@@ -59,6 +61,27 @@ export default function OrganizationPlanUserResponse({
     return [...grouped].sort(([left], [right]) => left.localeCompare(right, "de"));
   }, [people, tasks, view]);
   const schedulePeople = new Map((schedule?.people ?? []).map((person) => [person.id, person.name]));
+  const taskRow = (task: OperationalTask) => <li key={task.key}>
+    <div><strong>{task.title}</strong>{task.context && <span>{task.context}</span>}
+      <small>{formatDate(task.date)} · {task.time} · {task.areaNames.join(", ") || "Ohne Bereich"} · {task.groupName}</small>
+      {task.ref.kind === "process" && <a href={`/practice/catalog/${encodeURIComponent(task.ref.id)}`}>Arbeitsprozess öffnen</a>}
+      {task.replacements.filter((rule) => !rule.task || contentKey(rule.task) === contentKey(task.ref)).map((rule) => <div key={rule.id}>
+        <small>Vorbereitete Ersatzlösung{rule.actionTitle ? `: ${rule.actionTitle}` : ""}
+          {rule.groupName ? ` · Alternative Gruppe: ${rule.groupName}` : ""}
+          {rule.areaName ? ` · Alternativer Bereich: ${rule.areaName}` : ""}
+          {rule.closure ? ` · ${rule.closureAreaName ?? "Bereich"} geschlossen ${formatClock(rule.closure.startMinuteOfDay)}–${formatClock(rule.closure.endMinuteOfDay)}` : ""}</small>
+        {rule.action && <button type="button" onClick={() => onAdoptReplacement(task, rule.id)}>Ersatzhandlung übernehmen</button>}
+      </div>)}
+    </div>
+    <label>Zuständigkeit <select aria-label={`Zuständigkeit für ${task.title}`} value={task.assignedPersonId ?? "__default__"}
+      onChange={(event) => onAssign(task, event.target.value === "__default__" ? null : event.target.value)}>
+      <option value="__default__">Vorgesehene Teamzuordnung</option>
+      {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+    </select></label>
+  </li>;
+  const allTasks = <>{buckets.length ? <div className="organization-user-task-groups">{buckets.map(([label, entries]) => <section key={label}>
+    <h4>{view === "day" ? formatDate(label) : label}</h4><ul>{entries.map(taskRow)}</ul>
+  </section>)}</div> : <p>Für diesen Zeitraum sind keine Aufgaben hinterlegt.</p>}</>;
 
   return <section className="organization-user-response" aria-labelledby="organization-user-response-heading">
     <header className="organization-user-response-header">
@@ -67,18 +90,16 @@ export default function OrganizationPlanUserResponse({
     </header>
 
     <div className="organization-user-period">
-      <label>Von <input type="date" value={startDate} max={endDate} onChange={(event) => onRangeChange(event.target.value, endDate)} /></label>
-      <label>Bis <input type="date" value={endDate} min={startDate} max={startDate ? addDays(startDate, 6) : undefined}
-        onChange={(event) => onRangeChange(startDate, event.target.value)} /></label>
       <label className="organization-user-plan-select">Vorgesehene Organisation
-        <select value={selectedId ?? ""} disabled={saving} onChange={(event) => onPlanSelect(event.target.value)}>
-          <option value="">Organisation für diesen Zeitraum auswählen</option>
-          {filteredPlans.map((plan) => <option key={plan.id} value={plan.id}>{plan.title}</option>)}
+        <select value={selectedId ?? ""} disabled={saving || opening} onChange={(event) => onPlanSelect(event.target.value)}>
+          <option value="">{plans.length ? "Plan auswählen" : "Keine gespeicherten Pläne"}</option>
+          {plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.title} · {formatPlanningDate(plan.start_date.slice(0, 10))} – {formatPlanningDate(plan.end_date.slice(0, 10))}</option>)}
         </select>
       </label>
     </div>
+    {opening && <p role="status">Plan wird geöffnet …</p>}
 
-    {!selectedId ? <p className="organization-user-empty">Für diesen Zeitraum ist noch keine Organisation geöffnet.</p> : <>
+    {!selectedId ? <p className="organization-user-empty">Noch kein Plan geöffnet.</p> : <div inert={opening}>
       <section className="organization-user-source" aria-label="Externer Dienstplan">
         <div><strong>Externer Dienstplan</strong>
           <span>{scheduleLoading ? "Wird abgeglichen …" : schedule?.status === "demo" ? "Nur Beispieldaten verfügbar"
@@ -99,12 +120,17 @@ export default function OrganizationPlanUserResponse({
         </select></label>
         <label>Von <input type="date" min={startDate} max={endDate} value={absenceStart} onChange={(event) => setAbsenceStart(event.target.value)} /></label>
         <label>Bis <input type="date" min={absenceStart} max={endDate} value={absenceEnd} onChange={(event) => setAbsenceEnd(event.target.value)} /></label>
-        <button type="button" disabled={!absencePersonId || absenceStart < startDate || absenceEnd > endDate || absenceEnd < absenceStart}
+        <button type="button" disabled={!absencePersonId || !absenceStart || !absenceEnd || absenceStart < startDate || absenceEnd > endDate || absenceEnd < absenceStart}
           onClick={() => onAbsence(absencePersonId, absenceStart, absenceEnd)}>Ausfall prüfen</button>
         {absence && <><p role="status">{people.find((person) => person.id === absence.personId)?.name ?? "Person"} fällt vom {absence.startDate} bis {absence.endDate} aus. Die Annahme verändert keinen gespeicherten Plan.</p>
           <button type="button" className="button-subtle" onClick={onClearAbsence}>Annahme entfernen</button></>}
       </section>
 
+      {absence && <section className="organization-user-tasks" aria-label="Betroffene Aufgaben">
+        <h3>Betroffene Aufgaben ({affected.length})</h3>
+        {affected.length ? <div className="organization-user-task-groups"><ul>{affected.map(taskRow)}</ul></div> : <p>Der ausgefallenen Person sind in diesem Zeitraum keine Aufgaben mehr zugeordnet.</p>}
+      </section>}
+      {impact}
       <section className="organization-user-tasks" aria-labelledby="organization-user-tasks-heading">
         <header><h3 id="organization-user-tasks-heading">Aufgaben der Organisation</h3>
           <div className="organization-user-views" role="group" aria-label="Aufgaben gruppieren">
@@ -112,27 +138,7 @@ export default function OrganizationPlanUserResponse({
               <button key={key} type="button" aria-pressed={view === key} onClick={() => setView(key)}>{label}</button>)}
           </div>
         </header>
-        {buckets.length ? <div className="organization-user-task-groups">{buckets.map(([label, entries]) => <section key={label}>
-          <h4>{view === "day" ? formatDate(label) : label}</h4>
-          <ul>{entries.map((task) => <li key={task.key}>
-            <div><strong>{task.title}</strong>{task.context && <span>{task.context}</span>}
-              <small>{task.date} · {task.time} · {task.groupName}{task.areaNames.length ? ` · ${task.areaNames.join(", ")}` : ""}</small>
-              {task.ref.kind === "process" && <a href={`/practice/catalog/${encodeURIComponent(task.ref.id)}`}>Arbeitsprozess öffnen</a>}
-              {task.replacements.filter((rule) => !rule.task || contentKey(rule.task) === contentKey(task.ref)).map((rule) => <div key={rule.id}>
-                <small>Vorbereitete Ersatzlösung{rule.actionTitle ? `: ${rule.actionTitle}` : ""}
-                  {rule.groupName ? ` · Alternative Gruppe: ${rule.groupName}` : ""}
-                  {rule.areaName ? ` · Alternativer Bereich: ${rule.areaName}` : ""}
-                  {rule.closure ? ` · ${rule.closureAreaName ?? "Bereich"} geschlossen ${formatClock(rule.closure.startMinuteOfDay)}–${formatClock(rule.closure.endMinuteOfDay)}` : ""}</small>
-                {rule.action && <button type="button" onClick={() => onAdoptReplacement(task, rule.id)}>Ersatzhandlung übernehmen</button>}
-              </div>)}
-            </div>
-            <label>Zuständigkeit <select aria-label={`Zuständigkeit für ${task.title}`} value={task.assignedPersonId ?? "__default__"}
-              onChange={(event) => onAssign(task, event.target.value === "__default__" ? null : event.target.value)}>
-              <option value="__default__">Vorgesehene Teamzuordnung</option>
-              {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
-            </select></label>
-          </li>)}</ul>
-        </section>)}</div> : <p>Für diesen Zeitraum sind keine Aufgaben hinterlegt.</p>}
+        {absence ? <details><summary>Vollständige Aufgabenliste</summary>{allTasks}</details> : allTasks}
       </section>
 
       {error && <p className="organization-plan-warning" role="alert">{error}</p>}
@@ -152,14 +158,8 @@ export default function OrganizationPlanUserResponse({
       <footer className="organization-user-savebar"><span>{dirty ? "Operative Änderungen noch nicht gespeichert" : "Ausgangsorganisation unverändert"}</span>
         <button type="button" onClick={onSave} disabled={!dirty || saving}>{saving ? "Wird gespeichert …" : "Operativen Plan separat speichern"}</button>
       </footer>
-    </>}
+    </div>}
   </section>;
-}
-
-function addDays(date: string, count: number): string {
-  const result = new Date(`${date}T12:00:00Z`);
-  result.setUTCDate(result.getUTCDate() + count);
-  return result.toISOString().slice(0, 10);
 }
 
 function formatDate(date: string): string {

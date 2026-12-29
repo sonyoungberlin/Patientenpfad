@@ -1,4 +1,9 @@
-import { buildOrganizationPlanTeamView } from "@/lib/office/planning/organizationPlanTeamView";
+/** @jest-environment jsdom */
+
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import OrganizationPlanTeamShare from "@/components/office/OrganizationPlanTeamShare";
+import { buildOrganizationPlanTeamView, type OrganizationPlanTeamView } from "@/lib/office/planning/organizationPlanTeamView";
 import type { OrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
 
 it("zeigt operative Änderungen, Ersatzhandlungen, Schließungen und offene Fragen ohne interne Notizen", () => {
@@ -51,4 +56,33 @@ it("zeigt operative Änderungen, Ersatzhandlungen, Schließungen und offene Frag
   });
   expect(unavailableSource.members[0].tasks[0].change).toBe("unknown");
   expect(unavailableSource.openQuestions).toContain("Der vorgesehene Ausgangsplan ist nicht verfügbar; Änderungen lassen sich nicht mit ihm vergleichen.");
+});
+
+it("druckt den gespeicherten Teamstand und kopiert nur den praxisinternen Link", async () => {
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const print = jest.spyOn(window, "print").mockImplementation(() => {});
+  const writeText = jest.fn().mockResolvedValue(undefined);
+  const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const view: OrganizationPlanTeamView = { id: "operativ+1", title: "Operativer Montag", version: 4, startDate: "2026-12-28", endDate: "2026-12-28",
+    savedDate: "2026-12-27", sourceAvailable: true, members: [], unassigned: [], alternatives: [], openQuestions: [] };
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const button = (text: string) => [...container.querySelectorAll("button")].find((item) => item.textContent === text)!;
+  try {
+    await act(async () => root.render(createElement(OrganizationPlanTeamShare, { view })));
+    expect(container.querySelector(".organization-team-print-page")?.textContent).toContain("Version 4");
+    await act(async () => button("Drucken / PDF").click());
+    expect(print).toHaveBeenCalledTimes(1);
+    await act(async () => button("Link kopieren").click());
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/office/organization-plans/operativ%2B1/team`);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    print.mockRestore();
+    if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+    delete environment.IS_REACT_ACT_ENVIRONMENT;
+  }
 });

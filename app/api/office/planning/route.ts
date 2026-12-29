@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireOfficePlanningAccess } from "@/lib/authz";
+import { getCurrentPracticeRole, requireOfficePlanningAccess } from "@/lib/authz";
+import { prisma } from "@/lib/prisma";
 import { getPlanningDataForRange } from "@/lib/office/planning/data";
 import { addDays } from "@/lib/office/planning/dates";
 
@@ -26,6 +27,24 @@ export async function GET(req: NextRequest) {
 
   const data = await getPlanningDataForRange(practiceId, startDate, endDate);
   return NextResponse.json({ ok: true, data });
+}
+
+export async function PATCH(req: NextRequest) {
+  const auth = await requireOfficePlanningAccess(req);
+  if (auth.error) return auth.error;
+  const practiceId = auth.account.current_practice?.id;
+  if (!practiceId || getCurrentPracticeRole(auth.account) !== "OWNER") {
+    return NextResponse.json({ ok: false, error: "Nur die Praxisleitung kann die Standardansicht ändern." }, { status: 403 });
+  }
+  const body = await req.json().catch(() => null);
+  const weekdays: unknown = body?.weekdays;
+  if (!Array.isArray(weekdays) || weekdays.length < 1 || weekdays.length > 7 || new Set(weekdays).size !== weekdays.length ||
+    weekdays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) {
+    return NextResponse.json({ ok: false, error: "Bitte mindestens einen gültigen Wochentag auswählen." }, { status: 400 });
+  }
+  const { planning_weekdays } = await prisma.practice.update({ where: { id: practiceId },
+    data: { planning_weekdays: weekdays }, select: { planning_weekdays: true } });
+  return NextResponse.json({ ok: true, weekdays: planning_weekdays });
 }
 
 function isDateKey(value: string): boolean {
