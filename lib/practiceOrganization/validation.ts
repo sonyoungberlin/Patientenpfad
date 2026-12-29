@@ -137,6 +137,7 @@ export type OrganizationReplacement = {
   groupId: string | null;
   areaId: string | null;
   closure?: { areaId: string; startMinuteOfDay: number; endMinuteOfDay: number };
+  absenceResponse?: { outcome: "omit" | "restrict" | "alternative"; note?: string };
 };
 
 export function parseReplacements(value: unknown): OrganizationReplacement[] | null {
@@ -150,13 +151,27 @@ export function parseReplacements(value: unknown): OrganizationReplacement[] | n
     const groupId = entry.groupId;
     const areaId = entry.areaId;
     const closure = entry.closure === undefined ? undefined : parseAreaClosure(entry.closure);
-    if (action === undefined || (entry.closure !== undefined && !closure) || (!action && !groupId && !areaId && !closure) || task === undefined ||
+    const absenceResponse = entry.absenceResponse === undefined ? undefined : parseAbsenceResponse(entry.absenceResponse);
+    if (action === undefined || (entry.closure !== undefined && !closure) || task === undefined ||
+      (entry.absenceResponse !== undefined && !absenceResponse) ||
       (groupId !== null && (typeof groupId !== "string" || !parseIdList([groupId]))) ||
       (areaId !== null && (typeof areaId !== "string" || !parseIdList([areaId])))) return null;
+    if (absenceResponse?.outcome === "alternative" && !action ||
+      (absenceResponse?.outcome === "omit" || absenceResponse?.outcome === "restrict") && (action || groupId || areaId || closure)) return null;
+    if ((!action && !groupId && !areaId && !closure) && !absenceResponse) return null;
     ids.add(entry.id);
-    result.push({ id: entry.id, action, task, groupId, areaId, ...(closure ? { closure } : {}) });
+    result.push({ id: entry.id, action, task, groupId, areaId, ...(closure ? { closure } : {}), ...(absenceResponse ? { absenceResponse } : {}) });
   }
   return result;
+}
+
+function parseAbsenceResponse(value: unknown): OrganizationReplacement["absenceResponse"] | null {
+  if (!isRecord(value) || !["omit", "restrict", "alternative"].includes(value.outcome as string)) return null;
+  if (value.outcome === "restrict") {
+    const note = parseLabel(value.note, 500);
+    return note ? { outcome: "restrict", note } : null;
+  }
+  return value.note === undefined ? { outcome: value.outcome as "omit" | "alternative" } : null;
 }
 
 function parseAreaClosure(value: unknown): OrganizationReplacement["closure"] | null {

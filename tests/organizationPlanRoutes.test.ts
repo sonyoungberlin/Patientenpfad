@@ -33,6 +33,7 @@ jest.mock("@/lib/authz", () => ({ getCurrentPracticeRole: jest.fn(() => mockStat
 
 import { NextRequest } from "next/server";
 import { canAccessOrganizationPlans } from "@/lib/office/planning/organizationPlanAccess";
+import { isOperationalPlanChange } from "@/lib/office/planning/organizationPlanApi";
 import { GET as listPlans, POST as createPlan } from "@/app/api/office/organization-plans/route";
 import { DELETE as deletePlan, GET as getPlan, PATCH as updatePlan } from "@/app/api/office/organization-plans/[id]/route";
 
@@ -59,6 +60,36 @@ describe("Organisationsplan-Routen", () => {
     mockBlocksFindMany.mockReset().mockResolvedValue([]);
     mockRulesFindMany.mockReset().mockResolvedValue([]);
     mockReadLibrary.mockReset().mockResolvedValue([]);
+  });
+
+  it("erlaubt nur exakt vorbereitete USER-Ausfallantworten im operativen Aufgabenentwurf", () => {
+    const ref = { kind: "block" as const, id: "opening" };
+    const task = { id: "task-1", content: { ...ref, title: "Praxis öffnen", description: null, version: null, notices: [] },
+      context: "", startMinuteOfDay: null, endMinuteOfDay: null, flexible: true, fromPackage: true as const, assignedPerson: null };
+    const rule = { id: "omit-opening", action: null, task: ref, groupId: null, areaId: null,
+      absenceResponse: { outcome: "omit" as const }, content: null, groupName: null, areaName: null };
+    const saved = { snapshotVersion: 2 as const, workloadBaseline: null, groups: [], ungroupedFunctions: [{
+      id: "function-1", title: "Empfang", sortOrder: 0, assignedPerson: null, suggestedPerson: null,
+      note: "", content: [task.content], tasks: [task], replacements: [rule],
+    }] };
+    const baseTask = { id: task.id, ref, context: "", startMinuteOfDay: null, endMinuteOfDay: null, flexible: true, fromPackage: true as const, assignedPersonId: null };
+    const draft = (appliedAbsenceResponse?: { ruleId: string; outcome: "omit" | "restrict" | "alternative" }) => ({
+      snapshotVersion: 2 as const, groups: [], ungroupedFunctions: [{
+        id: "function-1", title: "Empfang", sortOrder: 0, assignedPersonId: null, suggestedPersonId: null,
+        note: "", content: [ref], tasks: [{ ...baseTask, ...(appliedAbsenceResponse ? { appliedAbsenceResponse } : {}) }],
+      }],
+    });
+    expect(isOperationalPlanChange(draft({ ruleId: rule.id, outcome: "omit" }), saved)).toBe(true);
+    expect(isOperationalPlanChange(draft({ ruleId: "forged", outcome: "omit" }), saved)).toBe(false);
+    expect(isOperationalPlanChange(draft({ ruleId: rule.id, outcome: "restrict" }), saved)).toBe(false);
+
+    const implicitSaved = { ...saved, ungroupedFunctions: [{ ...saved.ungroupedFunctions[0], tasks: undefined }] };
+    const implicitDraft = (ruleId: string) => ({ ...draft(), ungroupedFunctions: [{
+      ...draft().ungroupedFunctions[0], tasks: [{ ...baseTask, id: "materialized-task",
+        appliedAbsenceResponse: { ruleId, outcome: "omit" as const } }],
+    }] });
+    expect(isOperationalPlanChange(implicitDraft(rule.id), implicitSaved)).toBe(true);
+    expect(isOperationalPlanChange(implicitDraft("forged"), implicitSaved)).toBe(false);
   });
 
   it("erlaubt die interne Teamansicht nur für OWNER und USER einer aktiven Praxis mit Organisationsplanung", () => {
@@ -237,8 +268,8 @@ describe("Organisationsplan-Routen", () => {
     const person = { id: "person-1", name: "Alex", initials: "A", color: "#246b8e", task_profile: null };
     const ref = { kind: "block", id: "block-1" };
     const content = { ...ref, title: "Telefonannahme", description: null, version: null, notices: [] };
-    const task = { id: "task-1", content, context: "", startMinuteOfDay: null, endMinuteOfDay: null,
-      flexible: true, fromPackage: true, assignedPerson: null };
+    const task = { id: "task-1", content, context: "", startMinuteOfDay: 480, endMinuteOfDay: 540,
+      flexible: true, fromPackage: true, assignedPerson: person };
     const source = { id: "plan-1", practice_id: "practice-1", title: "Wunschorganisation",
       start_date: new Date("2026-12-28T00:00:00.000Z"), end_date: new Date("2026-12-28T00:00:00.000Z"),
       time_zone: "Europe/Berlin", note: null, source_template_id: null, source_template_title: null, version: 1,
@@ -259,11 +290,13 @@ describe("Organisationsplan-Routen", () => {
     expect(created.status).toBe(201);
     expect(mockPlanCreate).toHaveBeenCalledTimes(1);
     expect(mockPlanCreate.mock.calls[0][0].data).toMatchObject({ title: body.title, snapshot: {
-      operationalPlan: { sourcePlanId: source.id },
+      operationalPlan: { sourcePlanId: source.id, assignmentBaseline: { version: 1, assignments: [
+        { taskKey: "function-1:package:block:block-1", personId: person.id, personName: person.name, startMinuteOfDay: 480, endMinuteOfDay: 540 },
+      ] } },
       ungroupedFunctions: [{ tasks: [{ assignedPerson: { id: person.id, name: person.name, initials: person.initials, color: person.color } }] }],
     } });
     expect(mockPlanUpdateMany).not.toHaveBeenCalled();
-    expect(source.snapshot.ungroupedFunctions[0].tasks[0].assignedPerson).toBeNull();
+    expect(source.snapshot.ungroupedFunctions[0].tasks[0].assignedPerson).toEqual(person);
 
     const changedStructure = structuredClone(draft);
     changedStructure.ungroupedFunctions[0].title = "Andere Funktion";
@@ -333,7 +366,7 @@ describe("Organisationsplan-Routen", () => {
       ungroupedFunctions: [{ ...operational.snapshot.ungroupedFunctions[0], tasks: [{ ...task, assignedPerson: person }] }] } };
     const url = `https://patientenpfad.teamwork.contact/api/office/organization-plans/${operational.id}`;
     const args = { params: Promise.resolve({ id: operational.id }) };
-    mockPlanFindFirst.mockResolvedValueOnce(operational).mockResolvedValueOnce(source).mockResolvedValue(saved);
+    mockPlanFindFirst.mockResolvedValueOnce(operational).mockResolvedValue(saved);
     mockPeopleFindMany.mockResolvedValue([person]);
     mockPlanUpdateMany.mockResolvedValue({ count: 1 });
     const response = await updatePlan(request(url, "PATCH", {
@@ -346,7 +379,7 @@ describe("Organisationsplan-Routen", () => {
       data: expect.objectContaining({ snapshot: expect.objectContaining({ operationalPlan: { sourcePlanId: source.id } }) }),
     }));
 
-    mockPlanFindFirst.mockReset().mockResolvedValueOnce(operational);
+    mockPlanFindFirst.mockReset().mockResolvedValue(operational);
     mockPlanUpdateMany.mockClear();
     const changedStructure = structuredClone(draft);
     changedStructure.ungroupedFunctions[0].title = "Andere Funktion";

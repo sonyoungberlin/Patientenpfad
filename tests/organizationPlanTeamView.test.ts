@@ -80,6 +80,43 @@ it("erhält bei Ausfall die verbleibende Zeitzuordnung und weist nur das fehlend
   expect(view.openQuestions.join(" ")).not.toContain(absent.name);
 });
 
+it("klassifiziert Aufgaben pro Person aus der eingefrorenen Baseline, wenn der Quellplan fehlt", () => {
+  const alex = { id: "alex", name: "Alex", initials: "A", color: "#456" };
+  const sam = { id: "sam", name: "Sam", initials: "S", color: "#654" };
+  const regular = { kind: "block" as const, id: "regular", title: "Telefonannahme", description: null, version: 1, notices: [] };
+  const moved = { kind: "block" as const, id: "moved", title: "Rückruf", description: null, version: 1, notices: [] };
+  const alternative = { kind: "block" as const, id: "alternative", title: "Rückrufdelegation", description: null, version: 1, notices: [] };
+  const snapshot: OrganizationPlanSnapshot = { snapshotVersion: 2, workloadBaseline: null,
+    operationalPlan: { sourcePlanId: "deleted-source", assignmentBaseline: { version: 1, assignments: [
+      { taskKey: "phone:package:block:regular", personId: sam.id, personName: sam.name, startMinuteOfDay: 480, endMinuteOfDay: 540 },
+      { taskKey: "phone:package:block:moved", personId: alex.id, personName: alex.name, startMinuteOfDay: 540, endMinuteOfDay: 600 },
+    ] } }, taskProfiles: [{ personId: sam.id, included: [], additional: [moved], excluded: [] }], groups: [],
+    ungroupedFunctions: [{ id: "phone", title: "Telefon", sortOrder: 0, assignedPerson: null, suggestedPerson: null, note: "",
+      content: [regular, moved], replacements: [{ id: "absence-rule", action: alternative, task: moved, groupId: null, areaId: null,
+        absenceResponse: { outcome: "alternative" }, content: alternative, groupName: null, areaName: null }],
+      tasks: [
+        { id: "regular-task", content: regular, context: "", startMinuteOfDay: 480, endMinuteOfDay: 540, assignedPerson: sam, fromPackage: true },
+        { id: "moved-task", content: moved, context: "", startMinuteOfDay: 540, endMinuteOfDay: 600, assignedPerson: sam, fromPackage: true,
+          appliedAbsenceResponse: { ruleId: "absence-rule", outcome: "alternative" } },
+        { id: "alternative-task", content: alternative, context: "", startMinuteOfDay: null, endMinuteOfDay: null, assignedPerson: null,
+          replacementId: "absence-rule", replacesTaskId: "moved-task" },
+      ],
+    }],
+  };
+  const view = buildOrganizationPlanTeamView({
+    plan: { id: "operational", title: "Vertretung Montag", version: 2, start_date: "2026-12-28", end_date: "2026-12-28", updated_at: "2026-12-28" },
+    snapshot, sourceSnapshot: null, sourceAvailable: false,
+  });
+  const member = view.members.find(({ id }) => id === sam.id)!;
+  expect(member.regularTasks.map(({ title }) => title)).toEqual(["Telefonannahme"]);
+  expect(member.additionalTasks.map(({ title }) => title)).toEqual(["Rückruf"]);
+  expect(member.additionalTasks[0]).toMatchObject({ appliedAbsenceResponse: { outcome: "alternative" } });
+  expect(view.sourceAvailable).toBe(false);
+  expect(view.openQuestions).not.toContain("Der vorgesehene Ausgangsplan ist nicht verfügbar; Änderungen lassen sich nicht mit ihm vergleichen.");
+  expect(view.alternatives).toEqual([expect.objectContaining({ title: "Rückrufdelegation", status: "Aktiviert" })]);
+  expect(view.unassigned).toEqual([expect.objectContaining({ title: "Rückrufdelegation", replacement: true })]);
+});
+
 it("behält die ärztliche Aufsicht als Prüffrage, nennt die ausgefallene Person aber nicht als Ausführende", async () => {
   const absent = { id: "narin", name: "Narin", initials: "N", color: "#456" };
   const content = { kind: "block" as const, id: "vaccination", title: "Impfung", description: null, version: 1, notices: [] };
@@ -128,8 +165,9 @@ it("druckt den gespeicherten Teamstand und kopiert nur den praxisinternen Link",
     savedDate: "2026-12-27", sourceAvailable: true, members: [], unassigned: [], alternatives: [], openQuestions: [] };
   const task = { id: "first", title: "Rückruf", displayGroup: 1, packageName: "Telefon", date: view.startDate, time: "08:00", areas: [],
     assignedTo: ["Sam"], sourceAssignees: [], change: "unchanged" as const, replacement: false };
-  view.members.push({ id: "sam", name: "Sam", tasks: [task, { ...task, id: "second", time: "09:00" },
-    { ...task, id: "independent", displayGroup: 2, time: "10:00", change: "changed" }] });
+  const second = { ...task, id: "second", time: "09:00" };
+  const independent = { ...task, id: "independent", displayGroup: 2, time: "10:00", change: "changed" as const };
+  view.members.push({ id: "sam", name: "Sam", tasks: [task, second, independent], regularTasks: [task, second], additionalTasks: [independent] });
   view.unassigned.push({ ...task, id: "open", displayGroup: 3, title: "Offene Aufgabe", assignedTo: [] });
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
@@ -137,13 +175,15 @@ it("druckt den gespeicherten Teamstand und kopiert nur den praxisinternen Link",
   try {
     await act(async () => root.render(createElement(OrganizationPlanTeamShare, { view })));
     expect(container.querySelector(".organization-team-print-page")?.textContent).toContain("Version 4");
+    expect(container.querySelector(".organization-team-print-page")?.textContent).toContain("Reguläre Aufgaben");
+    expect(container.querySelector(".organization-team-print-page")?.textContent).toContain("Zusätzliche Aufgaben – Operativer Montag");
     expect(container.querySelector("table thead")?.textContent).toContain("Noch ohne Zuständigkeit");
     const rows = [...container.querySelectorAll(".organization-team-member tbody tr")];
     expect(rows).toHaveLength(2);
-    expect(rows[0].textContent).toContain("10:00");
-    expect(rows[1].querySelectorAll(".organization-team-occurrence")).toHaveLength(2);
-    expect(rows[1].textContent).toContain("08:00");
-    expect(rows[1].textContent).toContain("09:00");
+    expect(rows[0].querySelectorAll(".organization-team-occurrence")).toHaveLength(2);
+    expect(rows[0].textContent).toContain("08:00");
+    expect(rows[0].textContent).toContain("09:00");
+    expect(rows[1].textContent).toContain("10:00");
     await act(async () => button("Drucken / PDF").click());
     expect(print).toHaveBeenCalledTimes(1);
     await act(async () => button("Link kopieren").click());

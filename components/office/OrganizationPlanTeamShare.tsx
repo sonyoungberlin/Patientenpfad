@@ -44,16 +44,19 @@ export default function OrganizationPlanTeamShare({ view }: { view: Organization
       </section>}
       {view.members.length ? [...view.members].sort((left, right) => Math.min(...left.tasks.map(priority)) - Math.min(...right.tasks.map(priority)))
         .map((member) => <section className="organization-team-member" key={member.id}>
-          <TaskList heading={member.name} tasks={member.tasks} />
+          <h3>{member.name}</h3>
+          <TaskList heading="Reguläre Aufgaben" tasks={member.regularTasks} />
+          <TaskList heading={`Zusätzliche Aufgaben – ${view.title}`} tasks={member.additionalTasks} />
         </section>) : <p>Für diesen Zeitraum sind keine Teamzuständigkeiten eingetragen.</p>}
     </section>
 
     <section className={`organization-team-section${view.alternatives.length ? "" : " organization-team-empty-print"}`} aria-labelledby="organization-team-alternatives-heading">
-      <h2 id="organization-team-alternatives-heading">Alternativlösungen und Bereichsschließungen</h2>
+      <h2 id="organization-team-alternatives-heading">Aktivierte Ausfallantworten, Alternativlösungen und Bereichsschließungen</h2>
       {view.alternatives.length ? <ul className="organization-team-alternatives">{view.alternatives.map((alternative) => <li key={alternative.id}>
         <div><strong>{alternative.title}</strong><span>{alternative.status}</span></div>
         <p>Für: {alternative.target}{alternative.groupName ? ` · Alternative Gruppe: ${alternative.groupName}` : ""}{alternative.areaName ? ` · Alternativer Bereich: ${alternative.areaName}` : ""}</p>
         {alternative.closure && <p>Bereichsschließung: {alternative.closure}</p>}
+        {alternative.note && <p>{alternative.note}</p>}
       </li>)}</ul> : <p>Keine übernommene Alternativlösung oder Bereichsschließung gespeichert.</p>}
     </section>
 
@@ -74,8 +77,8 @@ function TaskList({ heading, tasks }: { heading: string; tasks: OrganizationPlan
     entries.push(task);
     groups.set(key, entries);
   }
-  return <table className="organization-team-tasks"><thead><tr><th scope="col"><h3>{heading}</h3></th></tr></thead>
-    <tbody>{[...groups].map(([key, entries]) => <tr key={key}><td>
+  return <table className="organization-team-tasks"><thead><tr><th scope="col"><h4>{heading}</h4></th></tr></thead>
+    <tbody>{groups.size ? [...groups].map(([key, entries]) => <tr key={key}><td>
     <div className="organization-team-task-title">
       <strong>{entries[0].title}</strong>
       {entries.length > 1 && <span>{entries.length} Aufgaben</span>}
@@ -84,13 +87,19 @@ function TaskList({ heading, tasks }: { heading: string; tasks: OrganizationPlan
     {entries.map((task) => <div className="organization-team-task-title organization-team-occurrence" key={task.id}>
       <span>{task.time}</span>
       {!task.assignedTo.length && <span className="organization-team-change organization-team-change-open">Offen · neu zu verteilen</span>}
+      {task.appliedAbsenceResponse && <span className="organization-team-change organization-team-change-changed">
+        {task.appliedAbsenceResponse.outcome === "omit" ? "Ausfallantwort aktiviert · Aufgabe entfällt"
+          : task.appliedAbsenceResponse.outcome === "restrict" ? "Ausfallantwort aktiviert · Versorgung eingeschränkt"
+            : "Ausfallantwort aktiviert · Alternative Aufgabe angelegt"}
+      </span>}
+      {task.appliedAbsenceResponse?.note && <small>{task.appliedAbsenceResponse.note}</small>}
       {task.coverageNote && <span className="organization-team-change organization-team-change-open">{task.coverageNote}</span>}
       {task.change !== "unchanged" && <span className={`organization-team-change organization-team-change-${task.change}`}>
         {task.replacement ? "Ersatzlösung" : task.change === "additional" ? "Zusätzlich übernommen" : task.change === "changed" ? "Geändert" : "Vergleich nicht möglich"}
       </span>}
       {task.sourceAssignees.length > 0 && task.change === "changed" && <small>Vorher: {task.sourceAssignees.join(", ")}</small>}
     </div>)}
-  </td></tr>)}</tbody></table>;
+  </td></tr>) : <tr><td>Keine Aufgaben in diesem Abschnitt.</td></tr>}</tbody></table>;
 }
 
 function priority(task: OrganizationPlanTeamTask): number {

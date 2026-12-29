@@ -183,6 +183,17 @@ describe("Organisationsplan-Snapshotbuilder", () => {
     expect(db.practiceOrganizationRule.findMany).toHaveBeenCalledTimes(1);
   });
 
+  it("bewahrt aktivierte Ausfallantworten beim Snapshot-Roundtrip", async () => {
+    const taskInput = { ...task("absence-task", "Empfang", alex.id), fromPackage: true as const,
+      appliedAbsenceResponse: { ruleId: "absence-rule", outcome: "omit" as const } };
+    const withTask = { ...draft, ungroupedFunctions: [{ id: "absence-function", title: "Empfang", sortOrder: 0,
+      assignedPersonId: null, suggestedPersonId: null, note: "", content: [ref], tasks: [taskInput] }] };
+    const result = await build(withTask);
+    expect(result?.ungroupedFunctions[0].tasks?.[0]).toMatchObject({
+      id: taskInput.id, assignedPerson: { id: alex.id }, appliedAbsenceResponse: { ruleId: "absence-rule", outcome: "omit" },
+    });
+  });
+
   it("bewahrt archivierte Regelreferenzen in einem bestehenden Plansnapshot unverändert", async () => {
     const snapshot = await build(draft);
     const frozenRules = [{
@@ -234,7 +245,8 @@ describe("Organisationsplan-Snapshotbuilder", () => {
     expect(first?.groups[0]).toMatchObject({ packagePerson: alex, tasks: [
       { id: "standard", context: "Anmeldung", assignedPerson: robin }, { id: "labor", context: "Labor", assignedPerson: null },
     ] });
-    expect(planTaskSuitability(first?.taskProfiles, alex.id, ref)).toBe("included");
+    expect(planTaskSuitability(first?.taskProfiles, alex.id, ref)).toBe("unknown");
+    expect(planTaskSuitability(first?.taskProfiles, alex.id, ref, "additional")).toBe("included");
     expect(planTaskSuitability(first?.taskProfiles, robin.id, ref)).toBe("excluded");
     expect(planTaskSuitability(first?.taskProfiles, robin.id, action)).toBe("unknown");
 

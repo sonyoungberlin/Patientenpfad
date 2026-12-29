@@ -218,10 +218,12 @@ type Availability = "planned" | "not_planned" | "unknown";
 type Candidate = { id: string; name: string; suitability: ReturnType<typeof planTaskSuitability>; availability: Availability; otherAssignments: string[] };
 type Status = "gap" | "unknown" | "ok";
 export type ImpactCause = "missing_task_profile" | "pending_task_profile" | "work_coverage_unknown" | "overlapping_assignment" |
-  "ambiguous_area" | "unresolved_rule_reference" | "unclear_rule_time" | "trigger_coverage_unknown" | "work_time_frame_exceeded" | "weekly_work_limit_exceeded" | "other_uncertainty";
+  "ambiguous_area" | "unresolved_rule_reference" | "unclear_rule_time" | "trigger_coverage_unknown" | "work_time_frame_exceeded" | "weekly_work_limit_exceeded" |
+  "care_restricted" | "other_uncertainty";
 type Entry = {
   key: string; title: string; context?: string; date?: string; window: Interval | null; people: string[];
   refs: string[]; groupId?: string; ref?: OrganizationContentRef; packageId: string; task?: boolean;
+  profileCategory?: "regular" | "additional";
   excludedAssigneeIds?: string[];
   flexible?: boolean;
   minimum?: number;
@@ -229,6 +231,7 @@ type Entry = {
   requiredWindow?: boolean;
   staffing?: { people: string[]; window: Interval | null }[];
   staffingRequirement?: boolean;
+  appliedAbsenceResponse?: { outcome: "omit" | "restrict" | "alternative"; note?: string };
   replacements: readonly ImpactReplacement[];
 };
 type Assessment = {
@@ -242,6 +245,10 @@ export type ImpactFinding = Assessment & { key: string; date?: string; interval?
 
 function peopleDuring(entry: Entry, interval: Interval) {
   return entry.staffing ? [...new Set(entry.staffing.flatMap((segment) => segment.window && covers(segment.window, interval) ? segment.people : []))] : entry.people;
+}
+
+function taskSuitability(state: ImpactState, entry: Entry, personId: string) {
+  return entry.ref ? planTaskSuitability(state.taskProfiles, personId, entry.ref, entry.profileCategory) : "included";
 }
 
 function refKey(ref: OrganizationRuleRef): string { return `${ref.kind}:${ref.id}`; }
@@ -351,14 +358,18 @@ function prepare(state: ImpactState, input: ImpactInput) {
     }));
     const packageEntries = segments?.length ? segments : [{ key: "", people, window }];
     const standard = new Set(pkg.content.map(contentKey));
-    const tasks = (pkg.tasks ?? []).filter((task) => !task.fromPackage || standard.has(contentKey(task.ref)));
+    const resolvedTasks = (pkg.tasks ?? []).filter((task) => !task.fromPackage || standard.has(contentKey(task.ref)));
+    const skipped = new Set(resolvedTasks.filter((task) => task.appliedAbsenceResponse?.outcome === "omit" ||
+      task.appliedAbsenceResponse?.outcome === "alternative").map((task) => contentKey(task.ref)));
+    const tasks = resolvedTasks.filter((task) => !skipped.has(contentKey(task.ref)));
     for (const ref of pkg.content) {
-      if (!tasks.some((task) => task.fromPackage && contentKey(task.ref) === contentKey(ref))) {
+      if (!skipped.has(contentKey(ref)) && !tasks.some((task) => task.fromPackage && contentKey(task.ref) === contentKey(ref))) {
         tasks.push({ id: "", ref, context: "", fromPackage: true, assignedPersonId: null, startMinuteOfDay: null, endMinuteOfDay: null });
       }
     }
     const rosterOnly = group?.id === pkg.id && group.functions.length > 0 && group.packagePersonId === undefined;
-    if (segments?.length || (!tasks.length && !rosterOnly) || tasks.some((task) => !task.timing && !isFlexible(task) && task.startMinuteOfDay === null)) {
+    const omissionOnly = skipped.size > 0 && !tasks.length && pkg.content.every((ref) => skipped.has(contentKey(ref)));
+    if (!omissionOnly && (segments?.length || (!tasks.length && !rosterOnly) || tasks.some((task) => !task.timing && !isFlexible(task) && task.startMinuteOfDay === null))) {
       for (const segment of packageEntries) entries.push({ key: `package:${pkg.id}${segment.key ? `:${segment.key}` : ""}`, title: context,
         date, window: segment.window, people: segment.people, refs, packageId: pkg.id, groupId, replacements: replacements.filter((rule) => !rule.task) });
     }
@@ -379,6 +390,8 @@ function prepare(state: ImpactState, input: ImpactInput) {
         entries.push({ key: `task:${pkg.id}:${task.fromPackage ? key : task.id}`, task: true, ref: task.ref, refs: [...refs, key],
           title: state.contentTitles?.get(key) ?? "Bibliotheksaufgabe", context: task.context ? `${context}: ${task.context}` : context,
           date: day, window: requiredWindow ? explicitWindow : task.timing ? null : window,
+          profileCategory: task.fromPackage ? "regular" : "additional",
+          appliedAbsenceResponse: task.appliedAbsenceResponse,
           excludedAssigneeIds: task.excludedAssigneeIds,
           staffing: !task.assignedPersonId && !task.replacementId && !task.needsReassignment && currentSegments?.length ? currentSegments : undefined,
           people: [...new Set(taskSegments.flatMap((segment) => segment.people))], groupId, packageId: pkg.id, flexible, requiredWindow,
@@ -392,6 +405,8 @@ function prepare(state: ImpactState, input: ImpactInput) {
         task: true, ref: task.ref, refs: [...refs, key],
         title: state.contentTitles?.get(key) ?? "Bibliotheksaufgabe", context: task.context ? `${context}: ${task.context}` : context,
         date: day, window: taskWindow(segment),
+        profileCategory: task.fromPackage ? "regular" : "additional",
+        appliedAbsenceResponse: task.appliedAbsenceResponse,
         excludedAssigneeIds: task.excludedAssigneeIds,
         groupId, packageId: pkg.id, flexible: task.flexible ?? false,
         people: segment.people, replacements: replacements.filter((rule) => !rule.task || contentKey(rule.task) === key),
@@ -477,7 +492,7 @@ function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interv
       if (!groupsByPerson.has(id)) groupsByPerson.set(id, new Set());
       groupsByPerson.get(id)!.add(entry.groupId);
       if (availability(id, interval) === "planned" &&
-        (!entry.ref || planTaskSuitability(state.taskProfiles, id, entry.ref) === "included")) {
+        taskSuitability(state, entry, id) === "included") {
         if (!confirmedGroupsByPerson.has(id)) confirmedGroupsByPerson.set(id, new Set());
         confirmedGroupsByPerson.get(id)!.add(entry.groupId);
       }
@@ -488,7 +503,7 @@ function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interv
   const staffingConflict = (id: string) => (staffingSlotsByPerson.get(id)?.size ?? 0) > 1;
   const candidates = (entry: Entry): Candidate[] => !entry.ref ? [] : state.people.filter(({ id }) => !entry.people.includes(id) &&
     !entry.excludedAssigneeIds?.includes(id)).map(({ id, name }) => ({
-    id, name, suitability: planTaskSuitability(state.taskProfiles, id, entry.ref!), availability: availability(id, entry.window ? interval : undefined),
+    id, name, suitability: taskSuitability(state, entry, id), availability: availability(id, entry.window ? interval : undefined),
     otherAssignments: [...new Set((byPerson.get(id) ?? []).filter((other) => other.key !== entry.key &&
       (other.window ? covers(other.window, interval) : other.date === undefined || other.date === date) &&
       (other.task || other.packageId !== entry.packageId)).map((other) => other.context ? `${other.title} (${other.context})` : other.title))],
@@ -503,7 +518,11 @@ function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interv
       if (!timed && (entry.window || (entry.date !== undefined && entry.date !== date))) continue;
       if (!timed) causes.add("work_coverage_unknown");
       for (const id of peopleDuring(entry, interval)) {
-        const suitability = entry.ref ? planTaskSuitability(state.taskProfiles, id, entry.ref) : "included";
+        if (entry.appliedAbsenceResponse?.outcome === "restrict") {
+          causes.add("care_restricted");
+          continue;
+        }
+        const suitability = taskSuitability(state, entry, id);
         if (suitability === "excluded") continue;
         const available = availability(id, interval);
         if (suitability === "pending") causes.add("pending_task_profile");
@@ -551,15 +570,16 @@ function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interv
     } else result.set(key, { ...details, status: "ok", reason: "Mindestbesetzung erreicht." });
   }
   for (const entry of active) {
+    const restricted = entry.appliedAbsenceResponse?.outcome === "restrict";
     const people = peopleDuring(entry, interval);
     const risks = people.map((id) => ({ id, time: availability(id, interval), overlap: conflict(id) || (!!entry.staffingRequirement && staffingConflict(id)),
-      suitability: entry.ref ? planTaskSuitability(state.taskProfiles, id, entry.ref) : "included" as const }));
+      suitability: taskSuitability(state, entry, id) }));
     const capable = risks.filter(({ suitability }) => suitability !== "excluded");
     const planned = capable.filter(({ suitability, overlap, time }) => suitability === "included" && !overlap && time === "planned").length;
     const possible = capable.filter(({ id, time }) => time !== "not_planned" && (!entry.minimum || (!confirmedConflict(id) && !staffingConflict(id)))).length;
     const required = entry.minimum ?? 1;
-    const confirmed = planned >= required;
-    const uncertain = !confirmed && (possible >= required || !entry.minimum && entry.task &&
+    const confirmed = planned >= required && !restricted;
+    const uncertain = restricted || !confirmed && (possible >= required || !entry.minimum && entry.task &&
       capable.some(({ suitability, overlap }) => suitability === "pending" || suitability === "unknown" || overlap));
     const allExcluded = entry.task && risks.length > 0 && capable.length === 0;
     const causes: ImpactCause[] = [...new Set([
@@ -569,10 +589,12 @@ function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interv
       ...(risks.some(({ time }) => time === "unknown") ? ["work_coverage_unknown" as const] : []),
       ] : []),
       ...(risks.some(({ overlap }) => overlap) ? ["overlapping_assignment" as const] : []),
-      ...(uncertain && !risks.some(({ suitability, time, overlap }) => suitability === "pending" || suitability === "unknown" || time === "unknown" || overlap)
+      ...(restricted ? ["care_restricted" as const] : []),
+      ...(uncertain && !restricted && !risks.some(({ suitability, time, overlap }) => suitability === "pending" || suitability === "unknown" || time === "unknown" || overlap)
         ? ["other_uncertainty" as const] : []),
     ])].sort();
-    const reason = confirmed
+    const reason = restricted ? `Versorgungseinschränkung aktiviert${entry.appliedAbsenceResponse?.note ? `: ${entry.appliedAbsenceResponse.note}` : "."}`
+      : confirmed
       ? "Zuständigkeit zeitlich abgedeckt."
       : allExcluded ? "Die zugewiesene Person hat diese Aufgabe ausdrücklich ausgeschlossen; sie bleibt offen."
         : uncertain ? entry.task && capable.some(({ suitability }) => suitability === "pending") ? "Fähigkeit zu prüfen; eine bestätigte Abdeckung liegt nicht vor."
@@ -674,7 +696,7 @@ export function analyzeOrganizationImpact(input: ImpactInput): { findings: Impac
       const busy = new Set(fixedDuring(prepared.entries, interval).flatMap((entry) => peopleDuring(entry, interval)));
       for (const entry of flexible) {
         if (room.has(entry.key) || (entry.window ? !covers(entry.window, interval) : entry.requiredWindow || (entry.date ? entry.date !== date : date < period.startDate || date > period.endDate))) continue;
-        if (peopleDuring(entry, interval).some((id) => !busy.has(id) && prepared.availability(id, interval) === "planned" && planTaskSuitability(state.taskProfiles, id, entry.ref!) === "included")) room.add(entry.key);
+        if (peopleDuring(entry, interval).some((id) => !busy.has(id) && prepared.availability(id, interval) === "planned" && taskSuitability(state, entry, id) === "included")) room.add(entry.key);
       }
     }
     return room;
@@ -682,7 +704,7 @@ export function analyzeOrganizationImpact(input: ImpactInput): { findings: Impac
   const room = flexibleRoom(input.after, after, input, afterRange);
   const oldRoom = before && input.before ? flexibleRoom(input.before, before, input.beforePeriod ?? input, beforeRange) : new Set<string>();
   const flexibleAssessment = (entry: Entry, state: ImpactState, prepared: typeof after, hasRoom: boolean): Assessment => {
-    const suitable = entry.people.map((id) => planTaskSuitability(state.taskProfiles, id, entry.ref!));
+    const suitable = entry.people.map((id) => taskSuitability(state, entry, id));
     const gap = !suitable.length || suitable.every((value) => value === "excluded");
     const causes: ImpactCause[] = [
       ...(suitable.includes("pending") ? ["pending_task_profile" as const] : []),
@@ -692,7 +714,7 @@ export function analyzeOrganizationImpact(input: ImpactInput): { findings: Impac
     return { title: entry.title, context: entry.context, groupId: entry.groupId, packageId: entry.packageId,
       people: prepared.display(entry.people), replacements: entry.replacements, prerequisites: prepared.prerequisites(entry.refs),
       candidates: gap ? state.people.filter(({ id }) => !entry.people.includes(id) && !entry.excludedAssigneeIds?.includes(id)).map(({ id, name }) => ({
-        id, name, suitability: planTaskSuitability(state.taskProfiles, id, entry.ref!),
+        id, name, suitability: taskSuitability(state, entry, id),
         availability: prepared.availability(id, entry.window ?? undefined),
         otherAssignments: [...new Set((prepared.byPerson.get(id) ?? []).filter((other) => other.key !== entry.key &&
           (other.task || other.packageId !== entry.packageId) &&
@@ -732,7 +754,7 @@ export function analyzeOrganizationImpact(input: ImpactInput): { findings: Impac
       groupId: entry.groupId, packageId: entry.packageId,
       people: removed ? [] : prepared.display(entry.people), replacements: entry.replacements, prerequisites: prepared.prerequisites(entry.refs),
       candidates: entry.ref && !entry.window && !removed ? state.people.filter(({ id }) => !entry.people.includes(id)).map(({ id, name }) => ({
-        id, name, suitability: planTaskSuitability(state.taskProfiles, id, entry.ref!), availability: "unknown",
+        id, name, suitability: taskSuitability(state, entry, id), availability: "unknown",
         otherAssignments: [...new Set(prepared.entries.filter((other) => other.key !== entry.key && other.packageId !== entry.packageId && other.people.includes(id)).map((other) => other.title))],
       })) : undefined,
     }, changed ? "changed" : "uncertain", entry.window ?? undefined, undefined, changed && prior ? before?.display(prior.people) : undefined);

@@ -6,7 +6,7 @@ import type { PlanningDataResult } from "@/lib/office/planning/types";
 import { contentKey, contentReference, contentVersionKey, formatClockTime, parseReplacements, resolveGroupContent, type OrganizationContentRef, type OrganizationTemplateStructure, type OrganizationWorkTimeFrame } from "@/lib/practiceOrganization/validation";
 import { organizationContentLabel, OrganizationStandardSelect } from "@/components/practice/OrganizationContentPicker";
 import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
-import { ORGANIZATION_PLAN_SNAPSHOT_VERSION, planTaskSuitability, validDateKey, type OrganizationPlanBaselineAction, type OrganizationPlanDraft, type OrganizationPlanDraftFunctionInput, type OrganizationPlanSnapshot, type OrganizationPlanStrategicVariant, type OrganizationPlanTask, type OrganizationPlanTaskInput, type OrganizationPlanTaskProfile, type OrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanSnapshot";
+import { createOrganizationPlanAssignmentBaseline, ORGANIZATION_PLAN_SNAPSHOT_VERSION, planTaskSuitability, validDateKey, type OrganizationPlanBaselineAction, type OrganizationPlanDraft, type OrganizationPlanDraftFunctionInput, type OrganizationPlanSnapshot, type OrganizationPlanStrategicVariant, type OrganizationPlanTask, type OrganizationPlanTaskInput, type OrganizationPlanTaskProfile, type OrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanSnapshot";
 import OrganizationPlanTasks, { type PlanReplacementOption } from "./OrganizationPlanTasks";
 import OrganizationPlanImpact from "./OrganizationPlanImpact";
 import OrganizationPlanWorkloadComparison from "./OrganizationPlanWorkloadComparison";
@@ -374,6 +374,14 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
   const operationalTasks = useMemo<OperationalTask[]>(() => {
     const areas = new Map((catalog?.areas ?? []).map((area) => [area.id, area.name]));
     const result: OperationalTask[] = [];
+    const assignmentBaseline = draft.baseSnapshot?.operationalPlan?.assignmentBaseline ??
+      (draft.baseSnapshot ? createOrganizationPlanAssignmentBaseline(draft.baseSnapshot) : undefined);
+    const originalPeopleByTask = new Map<string, string[]>();
+    for (const assignment of assignmentBaseline?.assignments ?? []) {
+      const ids = originalPeopleByTask.get(assignment.taskKey) ?? [];
+      if (!ids.includes(assignment.personId)) ids.push(assignment.personId);
+      originalPeopleByTask.set(assignment.taskKey, ids);
+    }
     const appendPackage = (pkg: { id: string; content: OrganizationContentRef[]; tasks?: OrganizationPlanTaskInput[] }, groupName: string,
       date: string, areaIds: string[], inheritedIds: string[], sourceGroupId: string | null, assignments?: FunctionDraft["assignments"], groupStart?: number | null, groupEnd?: number | null) => {
       const explicit = (pkg.tasks ?? []).filter((task) => !task.fromPackage || pkg.content.some((ref) => contentKey(ref) === contentKey(task.ref)));
@@ -382,6 +390,9 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
         id: "", ref, context: "", flexible: true, assignedPersonId: null, startMinuteOfDay: null, endMinuteOfDay: null, fromPackage: true,
       }))];
       for (const task of tasks) {
+        const taskIdentity = task.replacementId
+          ? `${pkg.id}:replacement:${task.replacementId}:${task.replacesTaskId ?? task.id}`
+          : task.fromPackage ? `${pkg.id}:package:${contentKey(task.ref)}` : `${pkg.id}:task:${task.id}`;
         const personIds = task.assignedPersonId ? [task.assignedPersonId] : task.replacementId || task.needsReassignment ? [] : assignments?.length
           ? assignments.map(({ personId }) => personId).filter((id) => !task.excludedAssigneeIds?.includes(id))
           : inheritedIds.filter((id) => !task.excludedAssigneeIds?.includes(id));
@@ -392,11 +403,13 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
           time: formatOrganizationTaskTime(task, groupStart, groupEnd, assignments),
           groupName, areaNames: areaIds.map((id) => areas.get(id) ?? "Bereich nicht auflösbar"), personIds,
           assignedPersonId: task.assignedPersonId,
+          originalPersonIds: originalPeopleByTask.get(taskIdentity) ?? [],
           needsReassignment: task.needsReassignment,
+          appliedAbsenceResponse: task.appliedAbsenceResponse,
           excludedAssigneeIds: task.excludedAssigneeIds,
           coverageNote: task.assignedPersonId ? undefined : organizationTaskCoverageNote(task, assignments),
           replacements: packageReplacements(pkg as GroupDraft | FunctionDraft, sourceGroupId).map((rule) => ({
-            id: rule.id, task: rule.task, action: rule.action, actionTitle: rule.action
+            id: rule.id, task: rule.task, action: rule.action, absenceResponse: rule.absenceResponse, actionTitle: rule.action
               ? catalog?.library.find((entry) => contentVersionKey(entry) === contentVersionKey(rule.action!))?.title ?? null : null,
             groupName: rule.groupName, areaName: rule.areaName,
             closureAreaName: rule.closure ? areas.get(rule.closure.areaId) ?? null : null, closure: rule.closure,
@@ -436,6 +449,8 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
   function adoptOperationalReplacement(task: OperationalTask, replacementId: string) {
     const replacement = task.replacements.find((entry) => entry.id === replacementId);
     if (!replacement?.action) return;
+    const appliedAbsenceResponse = replacement.absenceResponse ? { ruleId: replacement.id,
+      outcome: replacement.absenceResponse.outcome, ...(replacement.absenceResponse.note ? { note: replacement.absenceResponse.note } : {}) } : undefined;
     const adopt = <Package extends GroupDraft | FunctionDraft,>(pkg: Package): Package => {
       const tasks = pkg.tasks ?? [];
       const target = tasks.find((entry) => entry.id === task.taskId && task.taskId.length > 0) ??
@@ -443,9 +458,9 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
       if (tasks.some((entry) => entry.replacementId === replacementId && entry.replacesTaskId === target?.id)) return pkg;
       const targetId = target ? target.id || newId() : undefined;
       const sourceTask = target
-        ? { ...target, id: targetId! }
+        ? { ...target, id: targetId!, ...(appliedAbsenceResponse ? { appliedAbsenceResponse } : {}) }
         : { id: newId(), ref: task.ref, context: "", flexible: true, assignedPersonId: null,
-          startMinuteOfDay: null, endMinuteOfDay: null, fromPackage: true as const };
+          startMinuteOfDay: null, endMinuteOfDay: null, fromPackage: true as const, ...(appliedAbsenceResponse ? { appliedAbsenceResponse } : {}) };
       return { ...pkg, tasks: [
         ...(target ? tasks.map((entry) => entry === target ? sourceTask : entry) : [...tasks, sourceTask]),
         { id: newId(), ref: replacement.action!, context: target?.context ?? task.context, flexible: true,
@@ -459,6 +474,33 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
         ...group, functions: group.functions.map((fn) => fn.id === task.packageId ? adopt(fn) : fn),
       }),
       ungroupedFunctions: current.snapshot.ungroupedFunctions.map((fn) => fn.id === task.packageId ? adopt(fn) : fn),
+    } }));
+    setUserSavedMessage("");
+  }
+  function activateOperationalAbsence(task: OperationalTask, replacementId: string) {
+    const rule = task.replacements.find((entry) => entry.id === replacementId);
+    if (!rule?.absenceResponse || task.appliedAbsenceResponse) return;
+    if (rule.absenceResponse.outcome === "alternative") {
+      adoptOperationalReplacement(task, replacementId);
+      return;
+    }
+    const appliedAbsenceResponse = { ruleId: rule.id, outcome: rule.absenceResponse.outcome,
+      ...(rule.absenceResponse.note ? { note: rule.absenceResponse.note } : {}) };
+    const apply = <Package extends GroupDraft | FunctionDraft,>(pkg: Package): Package => {
+      const tasks = pkg.tasks ?? [];
+      const index = tasks.findIndex((entry) => entry.id === task.taskId && task.taskId.length > 0 ||
+        entry.fromPackage && contentKey(entry.ref) === contentKey(task.ref));
+      return { ...pkg, tasks: index >= 0
+        ? tasks.map((entry, position) => position === index ? { ...entry, appliedAbsenceResponse } : entry)
+        : [...tasks, { id: newId(), ref: task.ref, context: task.context, startMinuteOfDay: null, endMinuteOfDay: null,
+          flexible: true, fromPackage: true as const, assignedPersonId: task.assignedPersonId, appliedAbsenceResponse }] } as Package;
+    };
+    updateDraft((current) => ({ ...current, snapshot: {
+      ...current.snapshot,
+      groups: current.snapshot.groups.map((group) => group.id === task.packageId ? apply(group) : {
+        ...group, functions: group.functions.map((fn) => fn.id === task.packageId ? apply(fn) : fn),
+      }),
+      ungroupedFunctions: current.snapshot.ungroupedFunctions.map((fn) => fn.id === task.packageId ? apply(fn) : fn),
     } }));
     setUserSavedMessage("");
   }
@@ -925,6 +967,8 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
       key={`${selectedId ?? ""}:${draft.startDate}:${draft.endDate}`}
       startDate={draft.startDate}
       endDate={draft.endDate}
+      operationalPlanTitle={draft.baseSnapshot?.operationalPlan ? draft.title
+        : `Operativ · ${plans.find((plan) => plan.id === selectedId)?.title ?? draft.title}`.slice(0, 100)}
       plans={plans}
       selectedId={selectedId}
       tasks={operationalTasks}
@@ -943,6 +987,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
       opening={!!openingId}
       onAssign={assignOperationalTask}
       onAdoptReplacement={adoptOperationalReplacement}
+      onActivateAbsenceResponse={activateOperationalAbsence}
       onAbsence={(personId, startDate, endDate) => setUserAbsence({ personId, startDate, endDate })}
       onClearAbsence={() => setUserAbsence(null)}
       onRefresh={() => setScheduleRefresh((count) => count + 1)}

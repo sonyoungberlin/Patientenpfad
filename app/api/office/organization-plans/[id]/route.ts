@@ -51,10 +51,8 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       if (!sourcePlanId || baselineAction !== "preserve") {
         return NextResponse.json({ ok: false, error: "Nur operative Pläne können vom Praxisteam weiterbearbeitet werden." }, { status: 403 });
       }
-      const source = await prisma.practiceOrganizationPlan.findFirst({ where: { id: sourcePlanId, practice_id: practiceId } });
-      if (!source || source.id === current.id || !isOrganizationPlanSnapshot(source.snapshot) ||
-        dates.start.getTime() !== source.start_date.getTime() || dates.end.getTime() !== source.end_date.getTime() ||
-        sourceTemplateId !== source.source_template_id || !isOperationalPlanChange(draft, source.snapshot)) {
+      if (sourcePlanId === current.id || dates.start.getTime() !== current.start_date.getTime() || dates.end.getTime() !== current.end_date.getTime() ||
+        sourceTemplateId !== current.source_template_id || !isOperationalPlanChange(draft, current.snapshot)) {
         return NextResponse.json({ ok: false, error: "Die operative Änderung darf Zeitraum und vorgesehene Struktur nicht verändern." }, { status: 403 });
       }
     }

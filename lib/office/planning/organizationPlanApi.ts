@@ -27,12 +27,16 @@ function samePackage(next: DraftPackage, prior: PlanPackage): boolean {
     !sameJson(next.content.map(contentReference), prior.content.map(contentReference))) return false;
   const tasks = next.tasks ?? [];
   const oldTasks = new Map((prior.tasks ?? []).map(({ content, assignedPerson, ...task }) => [task.id, { ...task, ref: contentReference(content) }]));
-  const sameTask = (task: OrganizationPlanTaskInput, original: Omit<OrganizationPlanTaskInput, "assignedPersonId">) =>
-    sameJson(taskShape(task), taskShape(original));
+  const sameTask = (task: OrganizationPlanTaskInput, original: Omit<OrganizationPlanTaskInput, "assignedPersonId">) => {
+    if (sameJson(taskShape(task), taskShape(original))) return true;
+    return !original.appliedAbsenceResponse && !!task.appliedAbsenceResponse && sameJson(taskShape(task, false), taskShape(original, false)) &&
+      matchesPreparedAbsenceResponse(task, prior);
+  };
   if ([...oldTasks.values()].some((task) => !task.replacementId && !tasks.some((nextTask) => nextTask.id === task.id))) return false;
   const packageTasks = new Set([...oldTasks.values()].filter((task) => task.fromPackage).map((task) => JSON.stringify(task.ref)));
   const packageContent = new Set(prior.content.map((ref) => JSON.stringify(contentReference(ref))));
   return tasks.every((task) => {
+    if (task.appliedAbsenceResponse && !matchesPreparedAbsenceResponse(task, prior)) return false;
     const original = oldTasks.get(task.id);
     if (original) return sameTask(task, original);
     if (task.replacementId) return !task.fromPackage && (prior.replacements ?? []).some((rule) => rule.id === task.replacementId);
@@ -44,9 +48,18 @@ function samePackage(next: DraftPackage, prior: PlanPackage): boolean {
   });
 }
 
-function taskShape(task: Omit<OrganizationPlanTaskInput, "assignedPersonId">) {
+function matchesPreparedAbsenceResponse(task: OrganizationPlanTaskInput, prior: PlanPackage): boolean {
+  const applied = task.appliedAbsenceResponse;
+  if (!applied) return false;
+  const rule = prior.replacements?.find(({ id }) => id === applied.ruleId);
+  return !!rule?.absenceResponse && rule.absenceResponse.outcome === applied.outcome && rule.absenceResponse.note === applied.note &&
+    (!rule.task || sameJson(contentReference(rule.task), contentReference(task.ref)));
+}
+
+function taskShape(task: Omit<OrganizationPlanTaskInput, "assignedPersonId">, includeAppliedAbsenceResponse = true) {
   return [contentReference(task.ref), task.context, task.startMinuteOfDay, task.endMinuteOfDay, task.flexible,
-    task.timing, task.replacementId, task.replacesTaskId, task.fromPackage];
+    task.timing, task.replacementId, task.replacesTaskId, task.fromPackage,
+    includeAppliedAbsenceResponse ? task.appliedAbsenceResponse : undefined];
 }
 
 function sameJson(left: unknown, right: unknown): boolean {

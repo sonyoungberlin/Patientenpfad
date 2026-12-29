@@ -1,6 +1,6 @@
 import { contentKey, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
 import { formatPlanningDate, PLANNING_TIME_ZONE } from "./dates";
-import { planTaskSuitability, type OrganizationPlanFunction, type OrganizationPlanGroupSnapshot, type OrganizationPlanPersonSnapshot, type OrganizationPlanSnapshot, type OrganizationPlanTask } from "./organizationPlanSnapshot";
+import { organizationPlanTaskKey, planTaskSuitability, type OrganizationPlanFunction, type OrganizationPlanGroupSnapshot, type OrganizationPlanPersonSnapshot, type OrganizationPlanSnapshot, type OrganizationPlanTask } from "./organizationPlanSnapshot";
 
 export type OrganizationPlanTeamTask = {
   id: string;
@@ -13,6 +13,7 @@ export type OrganizationPlanTeamTask = {
   sourceAssignees: string[];
   change: "unchanged" | "changed" | "additional" | "unknown";
   replacement: boolean;
+  appliedAbsenceResponse?: { outcome: "omit" | "restrict" | "alternative"; note?: string };
   displayGroup?: number;
   coverageNote?: string;
 };
@@ -21,10 +22,11 @@ export type OrganizationPlanTeamAlternative = {
   id: string;
   title: string;
   target: string;
-  status: "Übernommen" | "Vorgesehen";
+  status: "Aktiviert" | "Übernommen" | "Vorgesehen";
   groupName: string | null;
   areaName: string | null;
   closure: string | null;
+  note?: string;
 };
 
 export type OrganizationPlanTeamView = {
@@ -35,7 +37,7 @@ export type OrganizationPlanTeamView = {
   endDate: string;
   savedDate: string;
   sourceAvailable: boolean;
-  members: { id: string; name: string; tasks: OrganizationPlanTeamTask[] }[];
+  members: { id: string; name: string; tasks: OrganizationPlanTeamTask[]; regularTasks: OrganizationPlanTeamTask[]; additionalTasks: OrganizationPlanTeamTask[] }[];
   unassigned: OrganizationPlanTeamTask[];
   alternatives: OrganizationPlanTeamAlternative[];
   openQuestions: string[];
@@ -61,7 +63,7 @@ type PackageLike = {
   assignments?: OrganizationPlanFunction["assignments"];
 };
 type FlatTask = OrganizationPlanTeamTask & { packageId: string; ref: OrganizationContentRef; taskId: string; replacementId?: string;
-  context: string; assignedToIds?: OrganizationPlanPersonSnapshot[] };
+  context: string; profileCategory: "regular" | "additional"; assignedToIds?: OrganizationPlanPersonSnapshot[] };
 
 export function buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot, sourceAvailable }: {
   plan: PlanMeta; snapshot: OrganizationPlanSnapshot; sourceSnapshot: OrganizationPlanSnapshot | null; sourceAvailable: boolean;
@@ -71,33 +73,48 @@ export function buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot, 
   const currentTasks = flattenTasks(snapshot, startDate);
   const sourceTasks = sourceSnapshot ? flattenTasks(sourceSnapshot, startDate) : [];
   const original = new Map(sourceTasks.map((task) => [task.id, task]));
+  const baseline = snapshot.operationalPlan?.assignmentBaseline;
+  const baselineByTask = new Map<string, Map<string, string>>();
+  for (const assignment of baseline?.assignments ?? []) {
+    const people = baselineByTask.get(assignment.taskKey) ?? new Map<string, string>();
+    people.set(assignment.personId, assignment.personName);
+    baselineByTask.set(assignment.taskKey, people);
+  }
+  const comparisonAvailable = baseline !== undefined || sourceAvailable;
   const tasks = currentTasks.map((task) => {
     const prior = task.replacement ? undefined : original.get(task.id);
     const assignedTo = task.assignedTo;
-    const sourceAssignees = prior?.assignedTo ?? [];
-    return { ...task, sourceAssignees, change: task.replacement ? "additional" as const : !sourceAvailable ? "unknown" as const
-      : !prior ? "additional" as const : samePeople(assignedTo, sourceAssignees) && prior.time === task.time ? "unchanged" as const : "changed" as const };
+    const originalPeople = baselineByTask.get(task.id);
+    const sourceAssignees = originalPeople ? [...originalPeople.values()] : prior?.assignedTo ?? [];
+    return { ...task, sourceAssignees, change: task.replacement ? "additional" as const : !comparisonAvailable ? "unknown" as const
+      : !prior && !originalPeople?.size ? "additional" as const : samePeople(assignedTo, sourceAssignees) &&
+        (baseline !== undefined || !prior || prior.time === task.time) ? "unchanged" as const : "changed" as const };
   });
   const displayGroups = new Map<string, number>();
-  const publicTasks: OrganizationPlanTeamTask[] = tasks.map(({ id, title, packageId, packageName, context, date, time, areas, assignedTo, sourceAssignees, change, replacement, coverageNote }) => {
+  const publicTasks: OrganizationPlanTeamTask[] = tasks.map(({ id, title, packageId, packageName, context, date, time, areas, assignedTo, sourceAssignees, change, replacement, appliedAbsenceResponse, coverageNote }) => {
     const key = JSON.stringify([title, packageId, context, date, areas]);
     const displayGroup = displayGroups.get(key) ?? displayGroups.size;
     displayGroups.set(key, displayGroup);
-    return { id, title, displayGroup, packageName, date, time, areas, assignedTo, sourceAssignees, change, replacement, coverageNote };
+    return { id, title, displayGroup, packageName, date, time, areas, assignedTo, sourceAssignees, change, replacement,
+      ...(appliedAbsenceResponse ? { appliedAbsenceResponse } : {}), coverageNote };
   });
-  const people = new Map<string, { id: string; name: string; tasks: OrganizationPlanTeamTask[] }>();
+  const people = new Map<string, { id: string; name: string; tasks: OrganizationPlanTeamTask[]; regularTasks: OrganizationPlanTeamTask[]; additionalTasks: OrganizationPlanTeamTask[] }>();
   const unassigned: OrganizationPlanTeamTask[] = [];
   for (const [index, task] of tasks.entries()) {
     const publicTask = publicTasks[index];
     if (!task.assignedTo.length) unassigned.push(publicTask);
     for (const person of task.assignedToIds ?? []) {
-      const member = people.get(person.id) ?? { id: person.id, name: person.name, tasks: [] };
+      const member = people.get(person.id) ?? { id: person.id, name: person.name, tasks: [], regularTasks: [], additionalTasks: [] };
       member.tasks.push(publicTask);
+      const originalPeople = baselineByTask.get(task.id);
+      const sourceTask = original.get(task.id);
+      const isRegular = originalPeople ? originalPeople.has(person.id) : sourceTask ? sourceTask.assignedToIds?.some(({ id }) => id === person.id) ?? false : !comparisonAvailable;
+      (isRegular ? member.regularTasks : member.additionalTasks).push(publicTask);
       people.set(person.id, member);
     }
   }
   const alternatives = collectAlternatives(snapshot);
-  const openQuestions = collectOpenQuestions(snapshot, tasks, sourceAvailable);
+  const openQuestions = collectOpenQuestions(snapshot, tasks, comparisonAvailable);
   return {
     id: plan.id, title: plan.title, version: plan.version, startDate, endDate,
     savedDate: dateKey(plan.updated_at), sourceAvailable,
@@ -119,13 +136,14 @@ function flattenTasks(snapshot: OrganizationPlanSnapshot, fallbackDate: string):
       const people = task.assignedPerson ? [task.assignedPerson] : task.replacementId || task.needsReassignment ? []
         : inherited.filter(({ id }) => !task.excludedAssigneeIds?.includes(id));
       const ref = { kind: task.content.kind, id: task.content.id, ...(task.content.standardEntryId ? { standardEntryId: task.content.standardEntryId } : {}) } as OrganizationContentRef;
-      const identity = task.replacementId
-        ? `${pkg.id}:replacement:${task.replacementId}:${task.replacesTaskId ?? task.id}`
-        : task.fromPackage ? `${pkg.id}:package:${contentKey(ref)}` : `${pkg.id}:task:${task.id}`;
+      const identity = organizationPlanTaskKey(pkg.id, { ...task, ref });
       tasks.push({ id: identity, packageId: pkg.id, taskId: task.id, title: task.content.title, packageName, date, context: task.context,
+        profileCategory: task.fromPackage ? "regular" : "additional",
         coverageNote: task.assignedPerson ? undefined : organizationTaskCoverageNote(task, pkg.assignments?.map(({ person, ...entry }) => ({ ...entry, personId: person.id }))),
         time: formatOrganizationTaskTime(task, groupStart, groupEnd, pkg.assignments), areas, assignedTo: people.map(({ name }) => name), assignedToIds: people, sourceAssignees: [],
-        change: "unchanged", replacement: Boolean(task.replacementId), ...(task.replacementId ? { replacementId: task.replacementId } : {}), ref });
+        change: "unchanged", replacement: Boolean(task.replacementId),
+        ...(task.appliedAbsenceResponse ? { appliedAbsenceResponse: { outcome: task.appliedAbsenceResponse.outcome, ...(task.appliedAbsenceResponse.note ? { note: task.appliedAbsenceResponse.note } : {}) } } : {}),
+        ...(task.replacementId ? { replacementId: task.replacementId } : {}), ref });
     }
   };
 
@@ -169,12 +187,16 @@ function collectAlternatives(snapshot: OrganizationPlanSnapshot): OrganizationPl
   const packages: PackageLike[] = [...snapshot.groups, ...snapshot.groups.flatMap((group) => group.functions), ...snapshot.ungroupedFunctions];
   for (const pkg of packages) for (const rule of pkg.replacements ?? []) {
     const adopted = (pkg.tasks ?? []).some((task) => task.replacementId === rule.id);
-    if (!adopted && !rule.closure) continue;
+    const activated = (pkg.tasks ?? []).some((task) => task.appliedAbsenceResponse?.ruleId === rule.id);
+    if (!adopted && !activated && !rule.closure) continue;
     const target = rule.task ? pkg.content.find((item) => contentKey(item) === contentKey(rule.task!))?.title ?? "Aufgabe" : "Aufgabenpaket";
     const closure = rule.closure
       ? `${rule.closureAreaName ?? rule.areaName ?? "Bereich"} · ${clock(rule.closure.startMinuteOfDay)}–${clock(rule.closure.endMinuteOfDay)}` : null;
-    alternatives.push({ id: `${pkg.id}:${rule.id}`, title: rule.content?.title ?? (adopted ? "Ersatzhandlung" : "Bereichsschließung"),
-      target, status: adopted ? "Übernommen" : "Vorgesehen", groupName: rule.groupName, areaName: rule.areaName, closure });
+    const title = rule.content?.title ?? (rule.absenceResponse?.outcome === "omit" ? "Aufgabenentfall"
+      : rule.absenceResponse?.outcome === "restrict" ? "Versorgungseinschränkung" : adopted ? "Ersatzhandlung" : "Bereichsschließung");
+    alternatives.push({ id: `${pkg.id}:${rule.id}`, title,
+      target, status: activated ? "Aktiviert" : adopted ? "Übernommen" : "Vorgesehen", groupName: rule.groupName, areaName: rule.areaName, closure,
+      ...(rule.absenceResponse?.note ? { note: rule.absenceResponse.note } : {}) });
   }
   return alternatives;
 }
@@ -184,8 +206,11 @@ function collectOpenQuestions(snapshot: OrganizationPlanSnapshot, tasks: FlatTas
   if (!sourceAvailable) questions.add("Der vorgesehene Ausgangsplan ist nicht verfügbar; Änderungen lassen sich nicht mit ihm vergleichen.");
   if (!snapshot.workloadBaseline) questions.add("Für diesen Zeitraum ist kein bestätigter Dienstplanstand gespeichert.");
   for (const task of tasks) {
+    if (task.appliedAbsenceResponse?.outcome === "restrict") {
+      questions.add(`Versorgung eingeschränkt${task.appliedAbsenceResponse.note ? `: ${task.appliedAbsenceResponse.note}` : "."}`);
+    }
     for (const person of task.assignedToIds ?? []) {
-      const suitability = planTaskSuitability(snapshot.taskProfiles, person.id, task.ref);
+      const suitability = planTaskSuitability(snapshot.taskProfiles, person.id, task.ref, task.profileCategory);
       if (suitability === "pending" || suitability === "unknown") questions.add(`Eignung noch zu prüfen: ${person.name} · ${task.title}.`);
       if (suitability === "excluded") questions.add(`Aufgabenprofil prüfen: ${person.name} ist für ${task.title} als ausgeschlossen hinterlegt.`);
     }

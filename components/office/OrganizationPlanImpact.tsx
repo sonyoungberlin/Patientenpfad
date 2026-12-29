@@ -28,6 +28,7 @@ const causeLabels: Record<ImpactCause, string> = {
   unresolved_rule_reference: "Regelbezug nicht auflösbar",
   unclear_rule_time: "Regelzeit nicht bestimmbar",
   trigger_coverage_unknown: "Auslöseschwelle nicht sicher belegt",
+  care_restricted: "Versorgung eingeschränkt",
   other_uncertainty: "Weitere offene Grundlage",
 };
 

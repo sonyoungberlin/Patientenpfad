@@ -49,10 +49,11 @@ it("unterscheidet in der Ausfallmeldung offene Aufgaben und verbleibende Zustän
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
   try {
-    await act(async () => root.render(<OrganizationPlanUserResponse startDate={day} endDate={day} plans={[]} selectedId="plan" tasks={tasks}
+    await act(async () => root.render(<OrganizationPlanUserResponse startDate={day} endDate={day} operationalPlanTitle="Operativ · Plan" plans={[]} selectedId="plan" tasks={tasks}
       people={[{ id: "narin", name: "Narin" }, { id: "sam", name: "Sam" }]} schedule={null} scheduleLoading={false}
       absence={{ personId: "narin", startDate: day, endDate: day }} impact={null} dirty={false} saving={false} opening={false} error="" savedMessage=""
-      onPlanSelect={jest.fn()} onAssign={jest.fn()} onAdoptReplacement={jest.fn()} onAbsence={jest.fn()} onClearAbsence={jest.fn()}
+      onPlanSelect={jest.fn()} onAssign={jest.fn()} onAdoptReplacement={jest.fn()} onActivateAbsenceResponse={jest.fn()}
+      onAbsence={jest.fn()} onClearAbsence={jest.fn()}
       onRefresh={jest.fn()} onSave={jest.fn()} shareHref={null} savedVersion={null} />));
     expect(container.querySelector('[role="status"]')?.textContent).toContain(
       "Offen zur Neuverteilung: 1; mit weiterhin bestehender Zuständigkeit: 1.");

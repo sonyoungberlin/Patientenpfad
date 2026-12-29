@@ -1,9 +1,12 @@
 import {
   ORGANIZATION_PLAN_SNAPSHOT_VERSION,
+  createOrganizationPlanAssignmentBaseline,
   isOrganizationPlanSnapshot,
+  organizationPlanTaskKey,
   parseOrganizationPlanDraft,
   planTaskSuitability,
   validDateKey,
+  type OrganizationPlanSnapshot,
 } from "@/lib/office/planning/organizationPlanSnapshot";
 import { parseReplacements } from "@/lib/practiceOrganization/validation";
 
@@ -52,14 +55,37 @@ describe("Organisationsplan-Snapshots", () => {
   it("unterscheidet bestätigte, ausgeschlossene, zu prüfende und unbekannte Aufgabenprofile", () => {
     const ref = { kind: "block", id: "labor" } as const;
     const profiles = [
-      { personId: "confirmed", included: [ref], excluded: [] },
+      { personId: "confirmed", included: [ref], excluded: [], additional: [] },
       { personId: "excluded", included: [], excluded: [ref] },
       { personId: "pending", included: [], excluded: [], pending: [ref] },
+      { personId: "additional", included: [], excluded: [], additional: [ref] },
     ];
     expect(planTaskSuitability(profiles, "confirmed", ref)).toBe("included");
     expect(planTaskSuitability(profiles, "excluded", ref)).toBe("excluded");
     expect(planTaskSuitability(profiles, "pending", ref)).toBe("pending");
     expect(planTaskSuitability(profiles, "missing", ref)).toBe("unknown");
+    expect(planTaskSuitability(profiles, "additional", ref)).toBe("unknown");
+    expect(planTaskSuitability(profiles, "additional", ref, "additional")).toBe("included");
+    expect(planTaskSuitability(profiles, "confirmed", ref, "additional")).toBe("included");
+  });
+
+  it("friert ursprüngliche Personen je konkreter Aufgabe ein, ohne Zeiten zu ergänzen", () => {
+    const person = { id: "person-1", name: "Alex Team", initials: "AT", color: "#246b8e" };
+    const ref = snapshot.groups[0].content[0];
+    const source = {
+      ...snapshot,
+      groups: [{ ...snapshot.groups[0], people: [person], packagePerson: person, tasks: [{
+        id: "task-1", content: ref, context: "Empfang", startMinuteOfDay: 480, endMinuteOfDay: 540,
+        assignedPerson: null, fromPackage: true as const,
+      }] }],
+    } as unknown as OrganizationPlanSnapshot;
+    const baseline = createOrganizationPlanAssignmentBaseline(source);
+    expect(baseline).toEqual({ version: 1, assignments: [{
+      taskKey: organizationPlanTaskKey("group-draft-1", source.groups[0].tasks![0]), personId: person.id, personName: person.name,
+      startMinuteOfDay: 480, endMinuteOfDay: 540,
+    }] });
+    const unknownTime = createOrganizationPlanAssignmentBaseline({ ...source, groups: [{ ...source.groups[0], tasks: undefined }] });
+    expect(unknownTime.assignments[0]).toMatchObject({ personId: person.id, startMinuteOfDay: null, endMinuteOfDay: null });
   });
 
   it("akzeptiert einen vollständigen editierbaren Entwurf mit unbesetzten Funktionen", () => {

@@ -206,7 +206,8 @@ it("bewertet Eignung je Aufgabe und zeigt Arbeitszeit, konkurrierende Zuordnung 
     { id: "flex", ref: otherRef, context: "", assignedPersonId: "alex", startMinuteOfDay: null, endMinuteOfDay: null },
   ];
   const after = state([labor, group("Anmeldung", ["bea"])], [{ id: "manual", definition: { type: "prerequisite_check", instruction: "Schlüssel prüfen", scope: { kind: "area", id: "Labor" } }, referenceLabels: { scope: "Labor" } }]);
-  after.taskProfiles = [{ personId: "bea", included: [taskRef], excluded: [otherRef] }, { personId: "chris", included: [otherRef], excluded: [] }, { personId: "deniz", included: [taskRef], excluded: [] }];
+  after.taskProfiles = [{ personId: "bea", included: [], additional: [taskRef], excluded: [otherRef] },
+    { personId: "chris", included: [otherRef], excluded: [] }, { personId: "deniz", included: [taskRef], excluded: [] }];
   after.replacements = new Map([[labor.id, [
     { id: "action", task: taskRef, action: otherRef, groupId: null, areaId: null, groupName: null, areaName: null },
     { id: "alternative", task: taskRef, action: null, groupId: "other", areaId: null, groupName: "Andere Gruppe", areaName: null },
@@ -223,6 +224,34 @@ it("bewertet Eignung je Aufgabe und zeigt Arbeitszeit, konkurrierende Zuordnung 
   });
   expect(result.findings.find(({ key }) => key === "task:Labor:flex")).toMatchObject({
     status: "unknown", candidates: expect.arrayContaining([expect.objectContaining({ id: "bea", suitability: "excluded" }), expect.objectContaining({ id: "chris", suitability: "included", availability: "planned" })]),
+  });
+});
+
+it("wertet Entfall und aktivierte Alternativen nicht als offene Originalaufgabe, Einschränkung nicht als volle Abdeckung", () => {
+  const labor = group("Labor", ["alex"]);
+  labor.content = [taskRef];
+  labor.tasks = [{ id: "omitted", ref: taskRef, context: "", assignedPersonId: "alex", startMinuteOfDay: 480, endMinuteOfDay: 540,
+    appliedAbsenceResponse: { ruleId: "omit-rule", outcome: "omit" } }];
+  const input = state([labor], []);
+  input.taskProfiles = [{ personId: "alex", included: [taskRef], excluded: [] }];
+  const omitted = analyze(input);
+  expect(omitted.findings.some(({ key }) => key === "task:Labor:block:material")).toBe(false);
+
+  labor.tasks = [{ ...labor.tasks[0], id: "alternative-source", fromPackage: true, appliedAbsenceResponse: { ruleId: "alternative-rule", outcome: "alternative" } },
+    { id: "alternative", ref: otherRef, context: "", assignedPersonId: "alex", startMinuteOfDay: 480, endMinuteOfDay: 540 }];
+  input.taskProfiles = [{ personId: "alex", included: [taskRef], additional: [otherRef], excluded: [] }];
+  input.work = { ...input.work!, intervals: input.work!.intervals.filter(({ personId }) => personId !== "alex") };
+  const alternative = analyze(input);
+  expect(alternative.findings.some(({ key }) => key === "task:Labor:block:material")).toBe(false);
+  expect(alternative.findings.find(({ key }) => key === "task:Labor:alternative")).toMatchObject({
+    status: "gap",
+  });
+
+  labor.tasks = [{ ...labor.tasks![0], id: "restricted", fromPackage: true,
+    appliedAbsenceResponse: { ruleId: "restrict-rule", outcome: "restrict", note: "Nur Notfälle." } }];
+  const restricted = analyze(input);
+  expect(restricted.findings.find(({ key }) => key === "task:Labor:block:material")).toMatchObject({
+    status: "unknown", reason: "Versorgungseinschränkung aktiviert: Nur Notfälle.", causes: ["care_restricted"],
   });
 });
 

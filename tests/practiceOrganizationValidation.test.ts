@@ -1,5 +1,6 @@
 import {
   parseOrganizationRuleDefinition,
+  parseReplacements,
   parseTimeWindow,
   parseTaskTimingAssignments,
   parseWorkTimeFrame,
@@ -8,6 +9,23 @@ import {
 } from "@/lib/practiceOrganization/validation";
 
 describe("Organisationsgrundlagen-Validierung", () => {
+  it("akzeptiert ausdrücklich vorbereitete Ausfallantworten ohne Ersatzaktion", () => {
+    expect(parseReplacements([
+      { id: "omit", action: null, task: { kind: "block", id: "opening" }, groupId: null, areaId: null, absenceResponse: { outcome: "omit" } },
+      { id: "restrict", action: null, task: { kind: "block", id: "opening" }, groupId: null, areaId: null,
+        absenceResponse: { outcome: "restrict", note: "Nur Notfälle bearbeiten." } },
+      { id: "alternative", action: { kind: "block", id: "callback" }, task: { kind: "block", id: "opening" },
+        groupId: null, areaId: null, absenceResponse: { outcome: "alternative" } },
+    ])).toMatchObject([
+      { id: "omit", absenceResponse: { outcome: "omit" } },
+      { id: "restrict", absenceResponse: { outcome: "restrict", note: "Nur Notfälle bearbeiten." } },
+      { id: "alternative", absenceResponse: { outcome: "alternative" } },
+    ]);
+    expect(parseReplacements([{ id: "invalid", action: null, task: null, groupId: null, areaId: null }])).toBeNull();
+    expect(parseReplacements([{ id: "invalid", action: null, task: null, groupId: null, areaId: null,
+      absenceResponse: { outcome: "restrict", note: " " } }])).toBeNull();
+  });
+
   it("speichert die Sollbesetzung unabhängig von Personen und ergänzt keinen Bestand", () => {
     const slot = { id: "labor", title: "Labor", sortOrder: 0, blockIds: [], suggestedPersonId: null };
     const template = { version: 3, groups: [], ungroupedFunctions: [slot] };

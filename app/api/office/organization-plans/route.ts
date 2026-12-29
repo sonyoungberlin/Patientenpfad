@@ -9,7 +9,7 @@ import { captureOrganizationPlanWorkloadBaseline } from "@/lib/office/planning/o
 import { buildOrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanBuilder";
 import { readPlanTaskProfiles } from "@/lib/office/planning/organizationPlanProfiles";
 import { readOrganizationPlanRuleSnapshots } from "@/lib/office/planning/organizationPlanRuleResolution";
-import { isOrganizationPlanSnapshot, parseOrganizationPlanDraft, parseOrganizationPlanStrategicVariant, validDateKey, type OrganizationPlanDraft } from "@/lib/office/planning/organizationPlanSnapshot";
+import { createOrganizationPlanAssignmentBaseline, isOrganizationPlanSnapshot, parseOrganizationPlanDraft, parseOrganizationPlanStrategicVariant, validDateKey, type OrganizationPlanDraft } from "@/lib/office/planning/organizationPlanSnapshot";
 import { readOrganizationLibrary } from "@/lib/practiceOrganization/library";
 import { templateReplacements } from "@/lib/practiceOrganization/replacements";
 import { contentKey, parseContentRefs, parseReplacements, parseWorkTimeFrame, replacementActions, resolveGroupContent, validateTemplateStructure, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
@@ -143,6 +143,15 @@ export async function POST(request: NextRequest) {
       }
       const template = source.source_template_id ? await readTemplate(practiceId, source.source_template_id) : null;
       if (source.source_template_id && !template) return invalidReferences();
+      let assignmentBaseline = source.snapshot.operationalPlan?.assignmentBaseline;
+      if (!assignmentBaseline && source.snapshot.operationalPlan?.sourcePlanId) {
+        const origin = await prisma.practiceOrganizationPlan.findFirst({
+          where: { id: source.snapshot.operationalPlan.sourcePlanId, practice_id: practiceId },
+        });
+        if (origin && isOrganizationPlanSnapshot(origin.snapshot)) assignmentBaseline = origin.snapshot.operationalPlan?.assignmentBaseline
+          ?? createOrganizationPlanAssignmentBaseline(origin.snapshot);
+      }
+      assignmentBaseline ??= createOrganizationPlanAssignmentBaseline(source.snapshot);
       const snapshot = await buildOrganizationPlanSnapshot({
         practiceId,
         startDate: source.start_date.toISOString().slice(0, 10),
@@ -151,7 +160,7 @@ export async function POST(request: NextRequest) {
         workloadBaseline: source.snapshot.workloadBaseline,
         previous: source.snapshot,
         sourceTemplateId: template?.id,
-        operationalPlan: { sourcePlanId: source.snapshot.operationalPlan?.sourcePlanId ?? source.id },
+        operationalPlan: { sourcePlanId: source.snapshot.operationalPlan?.sourcePlanId ?? source.id, assignmentBaseline },
       });
       if (!snapshot) return invalidReferences();
       const plan = await prisma.practiceOrganizationPlan.create({ data: {

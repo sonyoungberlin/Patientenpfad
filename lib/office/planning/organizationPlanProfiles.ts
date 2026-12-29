@@ -19,13 +19,14 @@ export async function readPlanTaskProfiles(practiceId: string, people: { id: str
     select: { id: true, name: true, archived_at: true, content_refs: true },
   }) : [];
   return profiles.map(({ personId, data }) => {
-    const included = new Map(data.added.map((ref) => [contentKey(ref), ref]));
+    const included = new Map<string, OrganizationContentRef>();
+    const additional = new Map(data.added.map((ref) => [contentKey(ref), ref]));
     const pending = new Map<string, OrganizationContentRef>();
     for (const standard of collectTaskStandards(data, groups, templates).values()) {
       const status = taskProfileStatus(data, standard);
       if (status === "confirmed") included.set(contentKey(standard.ref), standard.ref);
-      else if (status === "unknown") pending.set(contentKey(standard.ref), standard.ref);
+      else if (status === "unknown" || status === "added") pending.set(contentKey(standard.ref), standard.ref);
     }
-    return { personId, included: [...included.values()], excluded: data.excluded, pending: [...pending.values()] };
+    return { personId, included: [...included.values()], additional: [...additional.values()], excluded: data.excluded, pending: [...pending.values()] };
   });
 }

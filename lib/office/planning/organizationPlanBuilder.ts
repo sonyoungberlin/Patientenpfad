@@ -239,7 +239,8 @@ export async function buildOrganizationPlanSnapshot(input: {
     const tasks: OrganizationPlanTask[] = [];
     const adopted = new Set<string>();
     const delegated = new Set<string>();
-    for (const { ref, assignedPersonId, id, context, startMinuteOfDay, endMinuteOfDay, flexible, timing, replacementId, replacesTaskId, fromPackage, needsReassignment, excludedAssigneeIds } of entries) {
+    for (const { ref, assignedPersonId, id, context, startMinuteOfDay, endMinuteOfDay, flexible, timing, replacementId, replacesTaskId,
+      fromPackage, needsReassignment, excludedAssigneeIds, appliedAbsenceResponse } of entries) {
       const original = old?.tasks?.find((task) => task.id === id);
       if (original && (contentKey(original.content) !== contentKey(ref) || original.replacementId !== replacementId ||
         original.replacesTaskId !== replacesTaskId || original.fromPackage !== fromPackage)) return null;
@@ -266,6 +267,7 @@ export async function buildOrganizationPlanSnapshot(input: {
         ...(fromPackage ? { fromPackage } : {}),
         ...(needsReassignment ? { needsReassignment } : {}),
         ...(excludedAssigneeIds?.length ? { excludedAssigneeIds } : {}),
+        ...(appliedAbsenceResponse ? { appliedAbsenceResponse } : {}),
       });
     }
     return tasks;

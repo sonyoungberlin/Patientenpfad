@@ -18,10 +18,13 @@ export type OperationalTask = {
   areaNames: string[];
   personIds: string[];
   assignedPersonId: string | null;
+  originalPersonIds?: string[];
   needsReassignment?: true;
+  appliedAbsenceResponse?: { ruleId: string; outcome: "omit" | "restrict" | "alternative"; note?: string };
   excludedAssigneeIds?: string[];
   coverageNote?: string;
   replacements: { id: string; task: OrganizationContentRef | null; action: OrganizationContentRef | null; actionTitle: string | null;
+    absenceResponse?: { outcome: "omit" | "restrict" | "alternative"; note?: string };
     groupName: string | null; areaName: string | null; closureAreaName: string | null;
     closure?: { startMinuteOfDay: number; endMinuteOfDay: number } }[];
 };
@@ -32,17 +35,19 @@ type Absence = { personId: string; startDate: string; endDate: string } | null;
 type View = "day" | "person" | "area";
 
 export default function OrganizationPlanUserResponse({
-  startDate, endDate, plans, selectedId, tasks, people, schedule, scheduleLoading, absence, impact,
-  dirty, saving, opening, error, savedMessage, onPlanSelect, onAssign, onAdoptReplacement, onAbsence, onClearAbsence, onRefresh, onSave,
+  startDate, endDate, operationalPlanTitle, plans, selectedId, tasks, people, schedule, scheduleLoading, absence, impact,
+  dirty, saving, opening, error, savedMessage, onPlanSelect, onAssign, onAdoptReplacement, onActivateAbsenceResponse,
+  onAbsence, onClearAbsence, onRefresh, onSave,
   shareHref, savedVersion,
 }: {
-  startDate: string; endDate: string; plans: Plan[]; selectedId: string | null; tasks: OperationalTask[]; people: Person[];
+  startDate: string; endDate: string; operationalPlanTitle: string; plans: Plan[]; selectedId: string | null; tasks: OperationalTask[]; people: Person[];
   schedule: PlanningDataResult | null; scheduleLoading: boolean; absence: Absence;
   impact: ReactNode;
   dirty: boolean; saving: boolean; opening: boolean; error: string; savedMessage: string;
   onPlanSelect: (id: string) => void;
   onAssign: (task: OperationalTask, personId: string | null, needsReassignment?: true) => void;
   onAdoptReplacement: (task: OperationalTask, replacementId: string) => void;
+  onActivateAbsenceResponse: (task: OperationalTask, replacementId: string) => void;
   shareHref: string | null; savedVersion: number | null;
   onAbsence: (personId: string, start: string, end: string) => void; onClearAbsence: () => void;
   onRefresh: () => void; onSave: () => void;
@@ -53,7 +58,7 @@ export default function OrganizationPlanUserResponse({
   const [absenceStart, setAbsenceStart] = useState(startDate);
   const [absenceEnd, setAbsenceEnd] = useState(endDate);
   const affected = absence ? tasks.filter((task) => task.date >= absence.startDate && task.date <= absence.endDate &&
-    (task.needsReassignment || task.excludedAssigneeIds?.includes(absence.personId))) : [];
+    (task.needsReassignment || task.excludedAssigneeIds?.includes(absence.personId) || task.originalPersonIds?.includes(absence.personId))) : [];
   const openAffected = affected.filter((task) => task.needsReassignment);
   const retainedAffected = affected.filter((task) => !task.needsReassignment && task.personIds.length > 0);
   const buckets = useMemo(() => {
@@ -66,20 +71,45 @@ export default function OrganizationPlanUserResponse({
     }
     return [...grouped].sort(([left], [right]) => left.localeCompare(right, "de"));
   }, [people, tasks, view]);
+  const personBuckets = useMemo(() => {
+    const grouped = new Map<string, { id: string; name: string; regular: OperationalTask[]; additional: OperationalTask[] }>();
+    for (const task of tasks) for (const personId of task.personIds) {
+      const person = people.find(({ id }) => id === personId);
+      const entry = grouped.get(personId) ?? { id: personId, name: person?.name ?? "Unbekannte Person", regular: [], additional: [] };
+      (task.originalPersonIds?.includes(personId) ? entry.regular : entry.additional).push(task);
+      grouped.set(personId, entry);
+    }
+    return [...grouped.values()].sort((left, right) => left.name.localeCompare(right.name, "de"));
+  }, [people, tasks]);
   const schedulePeople = new Map((schedule?.people ?? []).map((person) => [person.id, person.name]));
   const taskRow = (task: OperationalTask) => <li key={task.key}>
     <div><strong>{task.title}</strong>{task.context && <span>{task.context}</span>}
       {task.needsReassignment && <strong>Offen · neu zu verteilen</strong>}
+      {task.appliedAbsenceResponse && <strong>{task.appliedAbsenceResponse.outcome === "omit" ? "Ausfallantwort aktiviert · Aufgabe entfällt"
+        : task.appliedAbsenceResponse.outcome === "restrict" ? "Ausfallantwort aktiviert · Versorgung eingeschränkt"
+          : "Ausfallantwort aktiviert · Alternative Aufgabe angelegt"}</strong>}
+      {task.appliedAbsenceResponse?.note && <small>{task.appliedAbsenceResponse.note}</small>}
       {task.coverageNote && <strong>{task.coverageNote}</strong>}
       {task.coverageNote && task.personIds.length > 0 && <small>Weiter zuständig: {task.personIds.map((id) => people.find((person) => person.id === id)?.name ?? id).join(", ")}</small>}
       <small>{formatDate(task.date)} · {task.time} · {task.areaNames.join(", ") || "Ohne Bereich"} · {task.groupName}</small>
       {task.ref.kind === "process" && <a href={`/practice/catalog/${encodeURIComponent(task.ref.id)}`}>Arbeitsprozess öffnen</a>}
       {task.replacements.filter((rule) => !rule.task || contentKey(rule.task) === contentKey(task.ref)).map((rule) => <div key={rule.id}>
-        <small>Vorbereitete Ersatzlösung{rule.actionTitle ? `: ${rule.actionTitle}` : ""}
+        <small>{rule.absenceResponse ? `Vorbereitete Ausfallantwort · ${rule.absenceResponse.outcome === "omit" ? "Entfall"
+          : rule.absenceResponse.outcome === "restrict" ? "Versorgungseinschränkung" : "Alternative Aufgabe"}`
+          : "Vorbereitete Ersatzlösung"}{rule.actionTitle ? `: ${rule.actionTitle}` : ""}
           {rule.groupName ? ` · Alternative Gruppe: ${rule.groupName}` : ""}
           {rule.areaName ? ` · Alternativer Bereich: ${rule.areaName}` : ""}
           {rule.closure ? ` · ${rule.closureAreaName ?? "Bereich"} geschlossen ${formatClock(rule.closure.startMinuteOfDay)}–${formatClock(rule.closure.endMinuteOfDay)}` : ""}</small>
-        {rule.action && <button type="button" onClick={() => onAdoptReplacement(task, rule.id)}>Ersatzhandlung übernehmen</button>}
+        {rule.absenceResponse?.note && <small>{rule.absenceResponse.note}</small>}
+        {rule.absenceResponse ? absence && task.date >= absence.startDate && task.date <= absence.endDate &&
+          (task.needsReassignment || task.excludedAssigneeIds?.includes(absence.personId) || task.originalPersonIds?.includes(absence.personId))
+          ? <button type="button" disabled={!!task.appliedAbsenceResponse}
+            onClick={() => onActivateAbsenceResponse(task, rule.id)}>{task.appliedAbsenceResponse ? task.appliedAbsenceResponse.ruleId === rule.id
+              ? "Ausfallantwort aktiviert" : "Andere Ausfallantwort bereits aktiviert"
+              : rule.absenceResponse.outcome === "omit" ? "Aufgabenentfall ausdrücklich aktivieren"
+                : rule.absenceResponse.outcome === "restrict" ? "Versorgungseinschränkung ausdrücklich aktivieren"
+                  : "Alternative Aufgabe ausdrücklich aktivieren"}</button> : null
+          : rule.action && <button type="button" onClick={() => onAdoptReplacement(task, rule.id)}>Ersatzhandlung übernehmen</button>}
       </div>)}
     </div>
     <label>Zuständigkeit <select aria-label={`Zuständigkeit für ${task.title}`} value={task.assignedPersonId ?? (task.needsReassignment ? "__open__" : "__default__")}
@@ -93,7 +123,12 @@ export default function OrganizationPlanUserResponse({
         .map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
     </select></label>
   </li>;
-  const allTasks = <>{buckets.length ? <div className="organization-user-task-groups">{buckets.map(([label, entries]) => <section key={label}>
+  const allTasks = <>{view === "person" ? personBuckets.length ? <div className="organization-user-task-groups">{personBuckets.map((person) => <section key={person.id}>
+    <h4>{person.name}</h4>
+    <h5>Reguläre Aufgaben</h5>{person.regular.length ? <ul>{person.regular.map(taskRow)}</ul> : <p>Keine regulären Aufgaben.</p>}
+    <h5>Zusätzliche Aufgaben – {operationalPlanTitle}</h5>{person.additional.length ? <ul>{person.additional.map(taskRow)}</ul> : <p>Keine zusätzlichen Aufgaben.</p>}
+  </section>)}</div> : <p>Für diesen Zeitraum sind keine Aufgaben hinterlegt.</p>
+    : buckets.length ? <div className="organization-user-task-groups">{buckets.map(([label, entries]) => <section key={label}>
     <h4>{view === "day" ? formatDate(label) : label}</h4><ul>{entries.map(taskRow)}</ul>
   </section>)}</div> : <p>Für diesen Zeitraum sind keine Aufgaben hinterlegt.</p>}</>;
 
