@@ -19,6 +19,7 @@ export type OperationalTask = {
   personIds: string[];
   assignedPersonId: string | null;
   originalPersonIds?: string[];
+  replacementId?: string;
   needsReassignment?: true;
   appliedAbsenceResponse?: { ruleId: string; outcome: "omit" | "restrict" | "alternative"; note?: string };
   excludedAssigneeIds?: string[];
@@ -76,7 +77,7 @@ export default function OrganizationPlanUserResponse({
     for (const task of tasks) for (const personId of task.personIds) {
       const person = people.find(({ id }) => id === personId);
       const entry = grouped.get(personId) ?? { id: personId, name: person?.name ?? "Unbekannte Person", regular: [], additional: [] };
-      (task.originalPersonIds?.includes(personId) ? entry.regular : entry.additional).push(task);
+      (!task.replacementId && task.originalPersonIds?.includes(personId) ? entry.regular : entry.additional).push(task);
       grouped.set(personId, entry);
     }
     return [...grouped.values()].sort((left, right) => left.name.localeCompare(right.name, "de"));

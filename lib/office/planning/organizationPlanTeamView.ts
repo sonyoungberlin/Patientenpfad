@@ -108,7 +108,8 @@ export function buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot, 
       member.tasks.push(publicTask);
       const originalPeople = baselineByTask.get(task.id);
       const sourceTask = original.get(task.id);
-      const isRegular = originalPeople ? originalPeople.has(person.id) : sourceTask ? sourceTask.assignedToIds?.some(({ id }) => id === person.id) ?? false : !comparisonAvailable;
+      const isRegular = !task.replacement && (baseline ? originalPeople?.has(person.id) === true
+        : sourceTask ? sourceTask.assignedToIds?.some(({ id }) => id === person.id) === true : !comparisonAvailable);
       (isRegular ? member.regularTasks : member.additionalTasks).push(publicTask);
       people.set(person.id, member);
     }

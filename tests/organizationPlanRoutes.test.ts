@@ -32,8 +32,14 @@ jest.mock("@/lib/office/planning/organizationPlanAccess", () => ({
 jest.mock("@/lib/authz", () => ({ getCurrentPracticeRole: jest.fn(() => mockState.role) }));
 
 import { NextRequest } from "next/server";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import OrganizationPlanTeamShare from "@/components/office/OrganizationPlanTeamShare";
 import { canAccessOrganizationPlans } from "@/lib/office/planning/organizationPlanAccess";
 import { isOperationalPlanChange } from "@/lib/office/planning/organizationPlanApi";
+import { buildOrganizationPlanTeamView } from "@/lib/office/planning/organizationPlanTeamView";
+import { planTaskSuitability, type OrganizationPlanTask, type OrganizationPlanTaskInput } from "@/lib/office/planning/organizationPlanSnapshot";
+import { analyzeOrganizationImpact } from "@/lib/office/planning/impactAnalysis";
 import { GET as listPlans, POST as createPlan } from "@/app/api/office/organization-plans/route";
 import { DELETE as deletePlan, GET as getPlan, PATCH as updatePlan } from "@/app/api/office/organization-plans/[id]/route";
 
@@ -261,6 +267,80 @@ describe("Organisationsplan-Routen", () => {
     expect(mockPlanFindFirst).toHaveBeenLastCalledWith({ where: { id: source.id, practice_id: "practice-1" } });
     expect(mockReadLibrary).not.toHaveBeenCalled();
     expect(mockCaptureBaseline).not.toHaveBeenCalled();
+  });
+
+  it("behält Ersatzaufgabe, Aufgabenübernahme und Zusatzeignung nach Speicherung und erneutem Öffnen einer operativen Variante", async () => {
+    const url = "https://patientenpfad.teamwork.contact/api/office/organization-plans";
+    const day = "2026-12-28";
+    const regular = { kind: "block", id: "regular" } as const;
+    const moved = { kind: "block", id: "moved" } as const;
+    const original = { kind: "block", id: "original" } as const;
+    const replacement = { kind: "block", id: "replacement" } as const;
+    const unavailable = { kind: "block", id: "unconfirmed" } as const;
+    const makePerson = (id: string, name: string) => ({ id, name, initials: name[0], color: "#246b8e" });
+    const alex = makePerson("alex", "Alex");
+    const sam = makePerson("sam", "Sam");
+    const rule = { id: "response", task: original, action: replacement, groupId: null, areaId: null,
+      absenceResponse: { outcome: "alternative" } };
+    const sourceGroup = { id: "basis", name: "Empfang", archived_at: null, replacement_rules: [rule], content_refs: [regular, moved, original, replacement] };
+    const savedProfile = { version: 1, groupIds: [sourceGroup.id], templateIds: [], excluded: [], added: [replacement],
+      confirmed: [{ ref: regular, sourceIds: ['["group","basis"]'] }] };
+    mockGroupsFindMany.mockResolvedValue([sourceGroup]);
+    mockPeopleFindMany.mockResolvedValue([{ ...alex, task_profile: null }, { ...sam, task_profile: savedProfile }]);
+    mockReadLibrary.mockResolvedValue([regular, moved, original, replacement].map((ref) => ({ ...ref, title: ref.id,
+      description: null, version: null, notices: [], selectable: true, availableForPlan: true })));
+    const makeTask = (ref: typeof regular | typeof moved | typeof original | typeof replacement, personId: string): OrganizationPlanTaskInput => ({
+      id: `${ref.id}-task`, ref, context: "", assignedPersonId: personId, startMinuteOfDay: 480, endMinuteOfDay: 540,
+      ...(ref === replacement ? { replacementId: rule.id, replacesTaskId: "original-task" } : { fromPackage: true }),
+    });
+    const group = { id: "desk", name: "Empfang", sourceGroupId: sourceGroup.id, date: day, areaIds: [],
+      personIds: [], startMinuteOfDay: 480, endMinuteOfDay: 540, note: "", sortOrder: 0, functions: [],
+      content: [regular, moved, original], tasks: [makeTask(regular, sam.id), makeTask(moved, alex.id),
+        { ...makeTask(original, alex.id), appliedAbsenceResponse: { ruleId: rule.id, outcome: "alternative" } }, makeTask(replacement, sam.id)] };
+    const draft = { snapshotVersion: 2 as const, groups: [group], ungroupedFunctions: [] };
+    const body = { title: "Variante", startDate: day, endDate: day, note: "", snapshot: draft };
+    expect((await createPlan(request(url, "POST", { ...body, workloadBaselineAction: "clear",
+      strategicVariant: { source: "Manuell", sourceIntervals: [], intervals: [], people: [] } }))).status).toBe(201);
+    const strategic = { id: "strategic", version: 1, updated_at: new Date(), ...mockPlanCreate.mock.calls[0][0].data };
+    mockPlanFindFirst.mockResolvedValue(strategic);
+    const reopen = (id: string) => getPlan(request(`${url}/${id}`), { params: Promise.resolve({ id }) });
+    mockState.role = "USER";
+    expect((await (await reopen(strategic.id)).json()).plan.snapshot.strategicVariant).toBeDefined();
+    const operational = structuredClone(draft);
+    operational.groups[0].tasks[1].assignedPersonId = sam.id;
+    expect((await createPlan(request(url, "POST", { ...body, title: "Operativ", operationalFromId: strategic.id, snapshot: operational }))).status).toBe(201);
+    const stored = { id: "operational", version: 1, updated_at: new Date(), ...mockPlanCreate.mock.calls[1][0].data };
+    mockPlanFindFirst.mockResolvedValue(stored);
+    const { plan } = await (await reopen(stored.id)).json();
+    const { snapshot } = plan;
+    const view = buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot: strategic.snapshot, sourceAvailable: true });
+    expect(snapshot.operationalPlan.assignmentBaseline.assignments).toContainEqual(expect.objectContaining({
+      taskKey: "desk:replacement:response:original-task", personId: sam.id,
+    }));
+    const member = view.members.find(({ id }) => id === sam.id)!;
+    expect(member.regularTasks.map(({ title }) => title)).toEqual([regular.id]);
+    expect(member.additionalTasks.map(({ title }) => title)).toEqual([moved.id, replacement.id]);
+    const printed = renderToStaticMarkup(createElement(OrganizationPlanTeamShare, { view }));
+    const tables = printed.match(/<table\b.*?<\/table>/g) ?? [];
+    const regularTable = tables.find((table) => table.includes("Reguläre Aufgaben") && table.includes("<strong>regular</strong>"));
+    expect(regularTable).toBeDefined();
+    expect(regularTable).not.toContain("<strong>replacement</strong>");
+    expect(regularTable).not.toContain("<strong>moved</strong>");
+    const additionalTable = tables.find((table) => table.includes("Zusätzliche Aufgaben – Operativ") && table.includes("<strong>replacement</strong>"));
+    expect(additionalTable).toContain("<strong>moved</strong>");
+    expect(planTaskSuitability(snapshot.taskProfiles, sam.id, replacement)).toBe("pending");
+    expect(planTaskSuitability(snapshot.taskProfiles, sam.id, replacement, "additional")).toBe("included");
+    expect(planTaskSuitability(snapshot.taskProfiles, sam.id, unavailable, "additional")).toBe("unknown");
+    const reopenedTasks = snapshot.groups[0].tasks.map(({ assignedPerson, content, ...task }: OrganizationPlanTask) => ({
+      ...task, assignedPersonId: assignedPerson?.id ?? null, ref: content,
+    }));
+    const after = { plan: { ...operational, groups: [{ ...operational.groups[0], tasks: reopenedTasks }] },
+      people: [alex, sam], taskProfiles: snapshot.taskProfiles, rules: [],
+      work: { intervals: [{ personId: sam.id, startAt: `${day}T08:00:00+01:00`, endAt: `${day}T09:00:00+01:00` }] } };
+    const impact = (state: typeof after) => analyzeOrganizationImpact({ startDate: day, endDate: day,
+      timeZone: "Europe/Berlin", after: state }).findings.find(({ key }) => key === "task:desk:replacement-task");
+    expect(impact(after)).toBeUndefined();
+    expect(impact({ ...after, taskProfiles: [] })).toMatchObject({ status: "unknown", causes: ["missing_task_profile"] });
   });
 
   it("speichert operative USER-Änderungen als neuen Plan und lehnt Strukturänderungen ohne Schreibzugriff ab", async () => {

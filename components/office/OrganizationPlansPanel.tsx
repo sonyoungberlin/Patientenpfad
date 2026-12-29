@@ -404,6 +404,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
           groupName, areaNames: areaIds.map((id) => areas.get(id) ?? "Bereich nicht auflösbar"), personIds,
           assignedPersonId: task.assignedPersonId,
           originalPersonIds: originalPeopleByTask.get(taskIdentity) ?? [],
+          replacementId: task.replacementId,
           needsReassignment: task.needsReassignment,
           appliedAbsenceResponse: task.appliedAbsenceResponse,
           excludedAssigneeIds: task.excludedAssigneeIds,

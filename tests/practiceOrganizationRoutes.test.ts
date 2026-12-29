@@ -124,7 +124,7 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     db.practiceCaseChain.findMany.mockResolvedValue([]);
   });
 
-  it("liefert null für bestehende Planpersonen und speichert ein Profil ohne übrige Personendaten zu ändern", async () => {
+  it("liefert null für bestehende Planpersonen und speichert Zusatzeignung ohne Standardbestätigung oder Änderung übriger Personendaten", async () => {
     const person = { id: "person-1", area_memberships: [], group_memberships: [], task_profile: null };
     db.practicePlanningPerson.findMany.mockResolvedValue([person]);
     expect((await (await GET(request("GET"))).json()).people[0].taskProfile).toBeNull();
@@ -132,13 +132,14 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     const group = { id: "labor", name: "Labor", archived_at: null, content_refs: [processRef] };
     db.practiceOrganizationGroup.findMany.mockResolvedValue([{ ...group, area_memberships: [], person_memberships: [] }]);
     db.practiceCatalogEntry.findMany.mockResolvedValue([processEntry]);
-    const profile = { ...emptyTaskProfile(), groupIds: [group.id], confirmed: [{ ref: processRef, sourceIds: ['["group","labor"]'] }] };
+    const profile = { ...emptyTaskProfile(), groupIds: [group.id], added: [processRef] };
     const response = await PATCH(request("PATCH", profile), params("task-profile", person.id));
     expect(response.status).toBe(200);
     expect(db.practicePlanningPerson.updateMany).toHaveBeenCalledWith({
       where: { id: person.id, practice_id: "practice-1" }, data: { task_profile: profile },
     });
-    db.practicePlanningPerson.findMany.mockResolvedValue([{ ...person, task_profile: profile }]);
+    const stored = db.practicePlanningPerson.updateMany.mock.calls[0][0].data.task_profile;
+    db.practicePlanningPerson.findMany.mockResolvedValue([{ ...person, task_profile: stored }]);
     expect((await (await GET(request("GET"))).json()).people[0].taskProfile).toEqual(profile);
   });
 

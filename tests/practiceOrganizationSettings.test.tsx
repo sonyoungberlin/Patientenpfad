@@ -239,6 +239,27 @@ describe("Organisationsverwaltung im DOM", () => {
     expect(form.textContent).toContain("Bisherige Ausschlüsse zur Prüfung (1)");
   });
 
+  it("speichert Zusatzeignung für eine offene Standardaufgabe und zeigt sie nach erneutem Öffnen getrennt an", async () => {
+    const { form } = await openTaskProfile();
+    const template = [...form.querySelectorAll("label")].find((label) => label.textContent?.includes("MFA-Vorlage"))!;
+    await act(async () => template.querySelector("input")!.click());
+    const [, source] = form.querySelectorAll("select");
+    expect(source.querySelector<HTMLOptionElement>('option[value="block:block-1"]')?.disabled).toBe(false);
+    await act(async () => select(source, "block:block-1"));
+    await act(async () => [...form.querySelectorAll("button")].find((button) => button.textContent === "Inhalt hinzufügen")!.click());
+    await act(async () => form.requestSubmit());
+    expect(profileOverride["person-1"]).toMatchObject({ added: [{ kind: "block", id: "block-1" }], confirmed: [] });
+
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await act(async () => root.render(<OrganizationSettingsClient />));
+    const reopened = (await openTaskProfile()).form;
+    expect(reopened.textContent).toContain("Eignung für Zusatzaufgaben");
+    expect(reopened.textContent).toContain("Eignung als Zusatzaufgabe hinterlegt");
+    expect(reopened.textContent).toContain("Zu prüfen (3)");
+    expect(reopened.textContent).not.toContain("Übernommene Standardaufgaben");
+  });
+
   it("übernimmt geprüfte Vorlagenaufgaben gemeinsam, ohne einen Ausschluss aufzuheben", async () => {
     const { form } = await openTaskProfile();
     const template = Array.from(form.querySelectorAll("label")).find((label) => label.textContent?.includes("MFA-Vorlage"))!;

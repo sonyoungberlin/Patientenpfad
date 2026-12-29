@@ -31,7 +31,6 @@ export default function TaskProfileEditor({ saved, groups, templates, library, b
   function confirm(entries: TaskStandard[]) {
     const keys = new Set(entries.map(({ ref }) => contentKey(ref)));
     setDraft({ ...profile, excluded: profile.excluded.filter((ref) => !keys.has(contentKey(ref))),
-      added: profile.added.filter((ref) => !keys.has(contentKey(ref))),
       confirmed: [...profile.confirmed.filter((entry) => !keys.has(contentKey(entry.ref))), ...entries.map(confirmTaskStandard)] });
   }
 
@@ -64,7 +63,7 @@ export default function TaskProfileEditor({ saved, groups, templates, library, b
       {origins.length > 0 ? <p>Herkunft: {origins.map(({ label }) => label).join(" · ")}</p> : <p>Nicht mehr in den gewählten Grundlagen.</p>}
       {display === "pending" && <div className="practice-organization-actions">
         {wasConfirmed && <span>Herkunft geändert</span>}
-        {status(standard) === "added" && <span>Bereits persönlich ergänzt</span>}
+        {status(standard) === "added" && <span>Eignung als Zusatzaufgabe hinterlegt</span>}
         <button type="button" aria-label={`${name} aus Standard übernehmen`} disabled={!canConfirm} onClick={() => confirm([standard])}>Übernehmen</button>
         <button type="button" aria-label={`${name} ausschließen`} disabled={!canExclude} onClick={() => exclude(ref)}>Ausschließen</button>
       </div>}
@@ -113,8 +112,8 @@ export default function TaskProfileEditor({ saved, groups, templates, library, b
           onClick={() => confirm(pending)}>Alle Aufgaben dieser Liste übernehmen</button>}
         <ul>{entries.map((standard) => renderStandard(standard, display))}</ul>
       </fieldset>)}
-      <OrganizationContentPicker label="Persönliche Ergänzungen" library={library} selected={profile.added}
-        excluded={[...profile.excluded, ...current.map(({ ref }) => ref)]} disabled={busy}
+      <OrganizationContentPicker label="Eignung für Zusatzaufgaben" library={library} selected={profile.added}
+        excluded={profile.excluded} disabled={busy}
         onChange={(added) => setDraft({ ...profile, added })} />
       <div className="practice-organization-actions">
         <button type="submit" disabled={busy || !draft}>Aufgabenprofil speichern</button>
