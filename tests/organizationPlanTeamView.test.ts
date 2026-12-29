@@ -3,7 +3,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import OrganizationPlanTeamShare from "@/components/office/OrganizationPlanTeamShare";
-import { buildOrganizationPlanTeamView, type OrganizationPlanTeamView } from "@/lib/office/planning/organizationPlanTeamView";
+import { buildOrganizationPlanTeamView, formatOrganizationTaskTime, type OrganizationPlanTeamView } from "@/lib/office/planning/organizationPlanTeamView";
 import type { OrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
 
 it("zeigt operative Änderungen, Ersatzhandlungen, Schließungen und offene Fragen ohne interne Notizen", () => {
@@ -39,7 +39,7 @@ it("zeigt operative Änderungen, Ersatzhandlungen, Schließungen und offene Frag
 
   expect(view.version).toBe(4);
   expect(view.members.find(({ id }) => id === assignedPerson.id)?.tasks).toEqual(expect.arrayContaining([
-    expect.objectContaining({ title: "Rückruf", change: "changed", sourceAssignees: [originalPerson.name] }),
+    expect.objectContaining({ title: "Rückruf", change: "changed", sourceAssignees: [originalPerson.name], processHref: "/practice/catalog/process-1" }),
   ]));
   expect(view.members[0].tasks[0]).not.toHaveProperty("ref");
   expect(view.unassigned).toEqual(expect.arrayContaining([
@@ -58,6 +58,12 @@ it("zeigt operative Änderungen, Ersatzhandlungen, Schließungen und offene Frag
   });
   expect(unavailableSource.members[0].tasks[0].change).toBe("unknown");
   expect(unavailableSource.openQuestions).toContain("Der vorgesehene Ausgangsplan ist nicht verfügbar; Änderungen lassen sich nicht mit ihm vergleichen.");
+});
+
+it("zeigt bei flexiblen Aufgaben keine geerbten Gruppenzeiten", () => {
+  expect(formatOrganizationTaskTime({ flexible: true, startMinuteOfDay: null, endMinuteOfDay: null }, 480, 600)).toBe("");
+  expect(formatOrganizationTaskTime({ flexible: true, startMinuteOfDay: 500, endMinuteOfDay: 540 }, 480, 600)).toBe("08:20–09:00");
+  expect(formatOrganizationTaskTime({ flexible: false, startMinuteOfDay: null, endMinuteOfDay: null }, 480, 600)).toBe("08:00–10:00");
 });
 
 it("erhält bei Ausfall die verbleibende Zeitzuordnung und weist nur das fehlende Zeitfenster aus", () => {
@@ -163,7 +169,7 @@ it("druckt den gespeicherten Teamstand und kopiert nur den praxisinternen Link",
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   const view: OrganizationPlanTeamView = { id: "operativ+1", title: "Operativer Montag", version: 4, startDate: "2026-12-28", endDate: "2026-12-28",
     savedDate: "2026-12-27", sourceAvailable: true, members: [], unassigned: [], alternatives: [], openQuestions: [] };
-  const task = { id: "first", title: "Rückruf", displayGroup: 1, packageName: "Telefon", date: view.startDate, time: "08:00", areas: [],
+  const task = { id: "first", title: "Rückruf", processHref: "/practice/catalog/process-1", displayGroup: 1, packageName: "Paket nicht anzeigen", date: view.startDate, time: "08:00", areas: [],
     assignedTo: ["Sam"], sourceAssignees: [], change: "unchanged" as const, replacement: false };
   const second = { ...task, id: "second", time: "09:00" };
   const independent = { ...task, id: "independent", displayGroup: 2, time: "10:00", change: "changed" as const };
@@ -177,8 +183,12 @@ it("druckt den gespeicherten Teamstand und kopiert nur den praxisinternen Link",
     expect(container.querySelector(".organization-team-print-page")?.textContent).toContain("Version 4");
     expect(container.querySelector(".organization-team-print-page")?.textContent).toContain("Reguläre Aufgaben");
     expect(container.querySelector(".organization-team-print-page")?.textContent).toContain("Zusätzliche Aufgaben – Operativer Montag");
+    expect(container.querySelector(".organization-team-print-page")?.textContent).not.toContain("Paket nicht anzeigen");
     expect(container.querySelector("table thead")?.textContent).toContain("Noch ohne Zuständigkeit");
-    const rows = [...container.querySelectorAll(".organization-team-member tbody tr")];
+    expect(container.querySelectorAll(".organization-team-member tbody th[scope=row]")).toHaveLength(2);
+    expect(container.querySelector('.organization-team-member a[href="/practice/catalog/process-1"]')?.textContent).toBe("Rückruf");
+    const rows = [...container.querySelectorAll(".organization-team-member tbody tr")]
+      .filter((row) => row.querySelector(".organization-team-occurrence"));
     expect(rows).toHaveLength(2);
     expect(rows[0].querySelectorAll(".organization-team-occurrence")).toHaveLength(2);
     expect(rows[0].textContent).toContain("08:00");

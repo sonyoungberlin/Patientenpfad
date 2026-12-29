@@ -84,16 +84,15 @@ export default function OrganizationPlanUserResponse({
   }, [people, tasks]);
   const schedulePeople = new Map((schedule?.people ?? []).map((person) => [person.id, person.name]));
   const taskRow = (task: OperationalTask) => <li key={task.key}>
-    <div><strong>{task.title}</strong>{task.context && <span>{task.context}</span>}
-      {task.needsReassignment && <strong>Offen · neu zu verteilen</strong>}
-      {task.appliedAbsenceResponse && <strong>{task.appliedAbsenceResponse.outcome === "omit" ? "Ausfallantwort aktiviert · Aufgabe entfällt"
-        : task.appliedAbsenceResponse.outcome === "restrict" ? "Ausfallantwort aktiviert · Versorgung eingeschränkt"
-          : "Ausfallantwort aktiviert · Alternative Aufgabe angelegt"}</strong>}
+    <div>{task.ref.kind === "process" ? <a href={`/practice/catalog/${encodeURIComponent(task.ref.id)}`}>{task.title}</a> : <strong>{task.title}</strong>}
+      {task.time && <small>{task.time}</small>}
+      {task.needsReassignment && <small>Offen · neu zu verteilen</small>}
+      {task.appliedAbsenceResponse && <small>{task.appliedAbsenceResponse.outcome === "omit" ? "Entfall aktiviert"
+        : task.appliedAbsenceResponse.outcome === "restrict" ? "Versorgung eingeschränkt"
+          : "Alternative aktiviert"}</small>}
       {task.appliedAbsenceResponse?.note && <small>{task.appliedAbsenceResponse.note}</small>}
-      {task.coverageNote && <strong>{task.coverageNote}</strong>}
+      {task.coverageNote && <small>{task.coverageNote}</small>}
       {task.coverageNote && task.personIds.length > 0 && <small>Weiter zuständig: {task.personIds.map((id) => people.find((person) => person.id === id)?.name ?? id).join(", ")}</small>}
-      <small>{formatDate(task.date)} · {task.time} · {task.areaNames.join(", ") || "Ohne Bereich"} · {task.groupName}</small>
-      {task.ref.kind === "process" && <a href={`/practice/catalog/${encodeURIComponent(task.ref.id)}`}>Arbeitsprozess öffnen</a>}
       {task.replacements.filter((rule) => !rule.task || contentKey(rule.task) === contentKey(task.ref)).map((rule) => <div key={rule.id}>
         <small>{rule.absenceResponse ? `Vorbereitete Ausfallantwort · ${rule.absenceResponse.outcome === "omit" ? "Entfall"
           : rule.absenceResponse.outcome === "restrict" ? "Versorgungseinschränkung" : "Alternative Aufgabe"}`
@@ -124,13 +123,19 @@ export default function OrganizationPlanUserResponse({
         .map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
     </select></label>
   </li>;
+  const dailyLists = (entries: OperationalTask[]) => {
+    const dates = new Map<string, OperationalTask[]>();
+    for (const task of entries) dates.set(task.date, [...dates.get(task.date) ?? [], task]);
+    return [...dates].sort(([left], [right]) => left.localeCompare(right))
+      .map(([date, dailyTasks]) => <section key={date}><h6>{formatDate(date)}</h6><ul>{dailyTasks.map(taskRow)}</ul></section>);
+  };
   const allTasks = <>{view === "person" ? personBuckets.length ? <div className="organization-user-task-groups">{personBuckets.map((person) => <section key={person.id}>
     <h4>{person.name}</h4>
-    <h5>Reguläre Aufgaben</h5>{person.regular.length ? <ul>{person.regular.map(taskRow)}</ul> : <p>Keine regulären Aufgaben.</p>}
-    <h5>Zusätzliche Aufgaben – {operationalPlanTitle}</h5>{person.additional.length ? <ul>{person.additional.map(taskRow)}</ul> : <p>Keine zusätzlichen Aufgaben.</p>}
+    <h5>Reguläre Aufgaben</h5>{person.regular.length ? dailyLists(person.regular) : <p>Keine regulären Aufgaben.</p>}
+    <h5>Zusätzliche Aufgaben – {operationalPlanTitle}</h5>{person.additional.length ? dailyLists(person.additional) : <p>Keine zusätzlichen Aufgaben.</p>}
   </section>)}</div> : <p>Für diesen Zeitraum sind keine Aufgaben hinterlegt.</p>
     : buckets.length ? <div className="organization-user-task-groups">{buckets.map(([label, entries]) => <section key={label}>
-    <h4>{view === "day" ? formatDate(label) : label}</h4><ul>{entries.map(taskRow)}</ul>
+    {view === "day" ? <><h4>{formatDate(label)}</h4><ul>{entries.map(taskRow)}</ul></> : <><h4>{label}</h4>{dailyLists(entries)}</>}
   </section>)}</div> : <p>Für diesen Zeitraum sind keine Aufgaben hinterlegt.</p>}</>;
 
   return <section className="organization-user-response" aria-labelledby="organization-user-response-heading">
@@ -179,7 +184,7 @@ export default function OrganizationPlanUserResponse({
 
       {absence && <section className="organization-user-tasks" aria-label="Betroffene Aufgaben">
         <h3>Betroffene Aufgaben ({affected.length})</h3>
-        {affected.length ? <div className="organization-user-task-groups"><ul>{affected.map(taskRow)}</ul></div> : <p>Der ausgefallenen Person sind in diesem Zeitraum keine Aufgaben mehr zugeordnet.</p>}
+        {affected.length ? <div className="organization-user-task-groups">{dailyLists(affected)}</div> : <p>Der ausgefallenen Person sind in diesem Zeitraum keine Aufgaben mehr zugeordnet.</p>}
       </section>}
       {impact}
       <section className="organization-user-tasks" aria-labelledby="organization-user-tasks-heading">

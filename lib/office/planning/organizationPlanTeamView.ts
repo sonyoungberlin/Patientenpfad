@@ -5,6 +5,7 @@ import { organizationPlanTaskKey, planTaskSuitability, type OrganizationPlanFunc
 export type OrganizationPlanTeamTask = {
   id: string;
   title: string;
+  processHref?: string;
   packageName: string;
   date: string;
   time: string;
@@ -91,11 +92,12 @@ export function buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot, 
         (baseline !== undefined || !prior || prior.time === task.time) ? "unchanged" as const : "changed" as const };
   });
   const displayGroups = new Map<string, number>();
-  const publicTasks: OrganizationPlanTeamTask[] = tasks.map(({ id, title, packageId, packageName, context, date, time, areas, assignedTo, sourceAssignees, change, replacement, appliedAbsenceResponse, coverageNote }) => {
+  const publicTasks: OrganizationPlanTeamTask[] = tasks.map(({ id, ref, title, packageId, packageName, context, date, time, areas, assignedTo, sourceAssignees, change, replacement, appliedAbsenceResponse, coverageNote }) => {
     const key = JSON.stringify([title, packageId, context, date, areas]);
     const displayGroup = displayGroups.get(key) ?? displayGroups.size;
     displayGroups.set(key, displayGroup);
-    return { id, title, displayGroup, packageName, date, time, areas, assignedTo, sourceAssignees, change, replacement,
+    return { id, title, ...(ref.kind === "process" ? { processHref: `/practice/catalog/${encodeURIComponent(ref.id)}` } : {}),
+      displayGroup, packageName, date, time, areas, assignedTo, sourceAssignees, change, replacement,
       ...(appliedAbsenceResponse ? { appliedAbsenceResponse } : {}), coverageNote };
   });
   const people = new Map<string, { id: string; name: string; tasks: OrganizationPlanTeamTask[]; regularTasks: OrganizationPlanTeamTask[]; additionalTasks: OrganizationPlanTeamTask[] }>();
@@ -233,19 +235,21 @@ function collectOpenQuestions(snapshot: OrganizationPlanSnapshot, tasks: FlatTas
   return [...questions].sort((left, right) => left.localeCompare(right, "de"));
 }
 
-export function formatOrganizationTaskTime(task: Pick<TaskLike, "timing" | "startMinuteOfDay" | "endMinuteOfDay">,
+export function formatOrganizationTaskTime(task: Pick<TaskLike, "timing" | "flexible" | "startMinuteOfDay" | "endMinuteOfDay">,
   groupStart?: number | null, groupEnd?: number | null,
   assignments?: readonly { startMinuteOfDay: number; endMinuteOfDay: number }[]): string {
   const timing = task.timing;
   if (timing?.mode === "point") return clock(timing.minute);
   if (timing?.mode === "period") return `${clock(timing.start)}–${clock(timing.end)}`;
-  if (timing?.mode === "flexible") return task.startMinuteOfDay !== null && task.endMinuteOfDay !== null
-    ? `Flexibel · ${clock(task.startMinuteOfDay)}–${clock(task.endMinuteOfDay)}` : "Flexibel";
+  if (timing?.mode === "flexible" || task.flexible) {
+    if (task.startMinuteOfDay === null) return "";
+    return task.endMinuteOfDay === null ? clock(task.startMinuteOfDay) : `${clock(task.startMinuteOfDay)}–${clock(task.endMinuteOfDay)}`;
+  }
   if (task.startMinuteOfDay === null && assignments?.length) return [...new Set(assignments.map((entry) =>
     `${clock(entry.startMinuteOfDay)}–${clock(entry.endMinuteOfDay)}`))].sort().join(", ");
   const start = task.startMinuteOfDay ?? groupStart;
   const end = task.endMinuteOfDay ?? groupEnd;
-  if (start == null) return "Zeit offen";
+  if (start == null) return "";
   return end == null ? clock(start) : `${clock(start)}–${clock(end)}`;
 }
 

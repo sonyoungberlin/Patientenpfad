@@ -1344,6 +1344,7 @@ summary {
 .organization-user-task-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 0 1.25rem; }
 .organization-user-task-groups section { min-width: 0; border-top: 1px solid var(--border); }
 .organization-user-task-groups h4 { margin: 0; padding-block: 0.55rem; font-size: 0.95rem; }
+.organization-user-task-groups h6 { margin: 0.35rem 0 0; color: var(--muted-foreground); font-size: 0.78rem; }
 .organization-user-task-groups ul { margin: 0; padding: 0; list-style: none; }
 .organization-user-task-groups li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(10rem, 0.7fr); gap: 0.75rem; align-items: center; padding: 0.65rem 0; border-top: 1px solid #e8ebec; }
 .organization-user-task-groups li > div { display: grid; gap: 0.2rem; min-width: 0; }

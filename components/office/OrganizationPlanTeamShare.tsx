@@ -77,29 +77,34 @@ function TaskList({ heading, tasks }: { heading: string; tasks: OrganizationPlan
     entries.push(task);
     groups.set(key, entries);
   }
+  const days = new Map<string, [string, OrganizationPlanTeamTask[]][]>();
+  for (const entry of groups) {
+    const date = entry[1][0].date;
+    days.set(date, [...days.get(date) ?? [], entry]);
+  }
   return <table className="organization-team-tasks"><thead><tr><th scope="col"><h4>{heading}</h4></th></tr></thead>
-    <tbody>{groups.size ? [...groups].map(([key, entries]) => <tr key={key}><td>
+    <tbody>{groups.size ? [...days].sort(([left], [right]) => left.localeCompare(right)).flatMap(([date, dateGroups]) => [
+      <tr key={`${date}:heading`}><th scope="row">{formatDate(date)}</th></tr>,
+      ...dateGroups.map(([key, entries]) => <tr key={key}><td>
     <div className="organization-team-task-title">
-      <strong>{entries[0].title}</strong>
-      {entries.length > 1 && <span>{entries.length} Aufgaben</span>}
+      {entries[0].processHref ? <a href={entries[0].processHref}>{entries[0].title}</a> : <strong>{entries[0].title}</strong>}
     </div>
-    <span>{formatDate(entries[0].date)} · {entries[0].packageName}{entries[0].areas.length ? ` · ${entries[0].areas.join(", ")}` : ""}</span>
     {entries.map((task) => <div className="organization-team-task-title organization-team-occurrence" key={task.id}>
-      <span>{task.time}</span>
-      {!task.assignedTo.length && <span className="organization-team-change organization-team-change-open">Offen · neu zu verteilen</span>}
+      {task.time && <span>{task.time}</span>}
+      {!task.assignedTo.length && <span className="organization-team-change organization-team-change-open">Offen</span>}
       {task.appliedAbsenceResponse && <span className="organization-team-change organization-team-change-changed">
-        {task.appliedAbsenceResponse.outcome === "omit" ? "Ausfallantwort aktiviert · Aufgabe entfällt"
-          : task.appliedAbsenceResponse.outcome === "restrict" ? "Ausfallantwort aktiviert · Versorgung eingeschränkt"
-            : "Ausfallantwort aktiviert · Alternative Aufgabe angelegt"}
+        {task.appliedAbsenceResponse.outcome === "omit" ? "Entfall aktiviert"
+          : task.appliedAbsenceResponse.outcome === "restrict" ? "Versorgung eingeschränkt"
+            : "Alternative aktiviert"}
       </span>}
       {task.appliedAbsenceResponse?.note && <small>{task.appliedAbsenceResponse.note}</small>}
       {task.coverageNote && <span className="organization-team-change organization-team-change-open">{task.coverageNote}</span>}
       {task.change !== "unchanged" && <span className={`organization-team-change organization-team-change-${task.change}`}>
-        {task.replacement ? "Ersatzlösung" : task.change === "additional" ? "Zusätzlich übernommen" : task.change === "changed" ? "Geändert" : "Vergleich nicht möglich"}
+        {task.replacement ? "Ersatz" : task.change === "additional" ? "Zusätzlich" : task.change === "changed" ? "Geändert" : "Vergleich offen"}
       </span>}
       {task.sourceAssignees.length > 0 && task.change === "changed" && <small>Vorher: {task.sourceAssignees.join(", ")}</small>}
     </div>)}
-  </td></tr>) : <tr><td>Keine Aufgaben in diesem Abschnitt.</td></tr>}</tbody></table>;
+  </td></tr>)]) : <tr><td>Keine Aufgaben in diesem Abschnitt.</td></tr>}</tbody></table>;
 }
 
 function priority(task: OrganizationPlanTeamTask): number {
