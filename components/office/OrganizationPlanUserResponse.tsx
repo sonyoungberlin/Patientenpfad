@@ -54,6 +54,8 @@ export default function OrganizationPlanUserResponse({
   const [absenceEnd, setAbsenceEnd] = useState(endDate);
   const affected = absence ? tasks.filter((task) => task.date >= absence.startDate && task.date <= absence.endDate &&
     (task.needsReassignment || task.excludedAssigneeIds?.includes(absence.personId))) : [];
+  const openAffected = affected.filter((task) => task.needsReassignment);
+  const retainedAffected = affected.filter((task) => !task.needsReassignment && task.personIds.length > 0);
   const buckets = useMemo(() => {
     const grouped = new Map<string, OperationalTask[]>();
     for (const task of tasks) {
@@ -134,7 +136,8 @@ export default function OrganizationPlanUserResponse({
         <label>Bis <input type="date" min={absenceStart} max={endDate} value={absenceEnd} onChange={(event) => setAbsenceEnd(event.target.value)} /></label>
         <button type="button" disabled={!absencePersonId || !absenceStart || !absenceEnd || absenceStart < startDate || absenceEnd > endDate || absenceEnd < absenceStart}
           onClick={() => onAbsence(absencePersonId, absenceStart, absenceEnd)}>Ausfall prüfen</button>
-        {absence && <><p role="status">{people.find((person) => person.id === absence.personId)?.name ?? "Person"} fällt vom {absence.startDate} bis {absence.endDate} aus. Betroffene Aufgaben bleiben im operativen Plan offen, bis Ersatz festgelegt ist.</p>
+        {absence && <><p role="status">{people.find((person) => person.id === absence.personId)?.name ?? "Person"} fällt vom {absence.startDate} bis {absence.endDate} aus.
+          Offen zur Neuverteilung: {openAffected.length}; mit weiterhin bestehender Zuständigkeit: {retainedAffected.length}.</p>
           <button type="button" className="button-subtle" onClick={onClearAbsence}>Annahme entfernen</button></>}
       </section>
 

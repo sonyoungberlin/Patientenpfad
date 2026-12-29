@@ -226,6 +226,26 @@ it("bewertet Eignung je Aufgabe und zeigt Arbeitszeit, konkurrierende Zuordnung 
   });
 });
 
+it("führt eine ausgefallene ausführende Person bei offener Impfaufgabe nicht als Kandidatin auf", () => {
+  const vaccination = { kind: "block", id: "vaccination" } as const;
+  const functionPlan = { id: "vaccination-function", title: "Impfberatung", sortOrder: 0, assignedPersonId: null,
+    suggestedPersonId: null, note: "", content: [vaccination], tasks: [{ id: "vaccination-task", ref: vaccination,
+      context: "", assignedPersonId: null, startMinuteOfDay: 480, endMinuteOfDay: 540, flexible: false,
+      needsReassignment: true as const, excludedAssigneeIds: ["narin"] }] };
+  const supervision = { id: "supervision", definition: { type: "prerequisite_check" as const,
+    instruction: "Impfung nur unter ärztlicher Aufsicht durchführen.", scope: vaccination }, referenceLabels: { scope: "Impfung" } };
+  const after = state([{ ...group("Praxis", ["narin"]), functions: [functionPlan] }], [supervision]);
+  after.people = [{ id: "narin", name: "Narin" }, { id: "doctor", name: "Ärztin" }];
+  after.taskProfiles = after.people.map(({ id }) => ({ personId: id, included: [vaccination], excluded: [] }));
+  after.contentTitles = new Map([["block:vaccination", "Impfung"]]);
+
+  const finding = analyze(after).findings.find(({ key }) => key.startsWith("task:vaccination-function:"));
+
+  expect(finding).toMatchObject({ title: "Impfung", people: [], prerequisites: [supervision.definition.instruction] });
+  expect(finding?.candidates).toEqual(expect.arrayContaining([expect.objectContaining({ id: "doctor" })]));
+  expect(finding?.candidates).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: "narin" })]));
+});
+
 it("lässt eine ausdrücklich ausgeschlossene Aufgabe trotz vererbter Funktionszuweisung offen", () => {
   const video = { kind: "process", id: "video-consultation" } as const;
   const fn = { id: "doctor-function", title: "Ärztliche Funktion", sortOrder: 0, assignedPersonId: "alex", suggestedPersonId: null,

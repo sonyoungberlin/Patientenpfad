@@ -80,6 +80,43 @@ it("erhält bei Ausfall die verbleibende Zeitzuordnung und weist nur das fehlend
   expect(view.openQuestions.join(" ")).not.toContain(absent.name);
 });
 
+it("behält die ärztliche Aufsicht als Prüffrage, nennt die ausgefallene Person aber nicht als Ausführende", async () => {
+  const absent = { id: "narin", name: "Narin", initials: "N", color: "#456" };
+  const content = { kind: "block" as const, id: "vaccination", title: "Impfung", description: null, version: 1, notices: [] };
+  const original: OrganizationPlanSnapshot = { snapshotVersion: 2, workloadBaseline: null, groups: [], taskProfiles: [],
+    organizationRules: [{ id: "supervision", definition: { type: "prerequisite_check", instruction: "Impfung nur unter ärztlicher Aufsicht durchführen.",
+      scope: { kind: "block", id: content.id } }, referenceLabels: { scope: content.title } }], ungroupedFunctions: [{
+      id: "vaccination-function", title: "Impfberatung", sortOrder: 0, assignedPerson: absent, suggestedPerson: null, note: "", content: [content],
+      tasks: [{ id: "vaccination-task", content, context: "", startMinuteOfDay: 480, endMinuteOfDay: 540, assignedPerson: absent, fromPackage: true }],
+    }] };
+  const snapshot: OrganizationPlanSnapshot = { ...original, ungroupedFunctions: [{ ...original.ungroupedFunctions[0], tasks: [{
+    ...original.ungroupedFunctions[0].tasks![0], assignedPerson: null, needsReassignment: true, excludedAssigneeIds: [absent.id],
+  }] }] };
+  const view = buildOrganizationPlanTeamView({
+    plan: { id: "operational-vaccination", title: "Impfberatung", version: 2, start_date: "2026-12-28", end_date: "2026-12-28", updated_at: "2026-12-28" },
+    snapshot, sourceSnapshot: original, sourceAvailable: true,
+  });
+
+  expect(view.unassigned[0].assignedTo).toEqual([]);
+  expect(view.openQuestions).toContain("Impfung nur unter ärztlicher Aufsicht durchführen. (Impfung)");
+  expect(view.openQuestions.join(" ")).not.toContain("Eignung noch zu prüfen: Narin");
+
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(createElement(OrganizationPlanTeamShare, { view })));
+    const printed = container.querySelector(".organization-team-print-page")?.textContent ?? "";
+    expect(printed).toContain("Impfung nur unter ärztlicher Aufsicht durchführen. (Impfung)");
+    expect(printed).not.toContain("Eignung noch zu prüfen: Narin");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    delete environment.IS_REACT_ACT_ENVIRONMENT;
+  }
+});
+
 it("druckt den gespeicherten Teamstand und kopiert nur den praxisinternen Link", async () => {
   const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   environment.IS_REACT_ACT_ENVIRONMENT = true;

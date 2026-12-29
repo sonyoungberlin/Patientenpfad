@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import OrganizationPlansPanel from "@/components/office/OrganizationPlansPanel";
 import OrganizationPlanTeamShare from "@/components/office/OrganizationPlanTeamShare";
+import OrganizationPlanUserResponse, { type OperationalTask } from "@/components/office/OrganizationPlanUserResponse";
 import { buildOrganizationPlanTeamView } from "@/lib/office/planning/organizationPlanTeamView";
 import { getTodayDateInTimeZone, addDays, localDateTimeToInstant } from "@/lib/office/planning/dates";
 import { removePersonFromPeriod, variantLocalChoices, variantWorkFromSchedule } from "@/lib/office/planning/organizationPlanVariant";
@@ -31,6 +32,35 @@ const enter = (input: HTMLInputElement, value: string) => act(async () => {
 const choose = (select: HTMLSelectElement, value: string) => act(async () => {
   select.value = value;
   select.dispatchEvent(new Event("change", { bubbles: true }));
+});
+
+it("unterscheidet in der Ausfallmeldung offene Aufgaben und verbleibende Zuständigkeiten", async () => {
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const day = "2026-12-28";
+  const tasks: OperationalTask[] = [
+    { key: "open", packageId: "vaccination", taskId: "open", ref: { kind: "block", id: "vaccination" }, title: "Impfung",
+      context: "", date: day, time: "08:00–09:00", groupName: "Impfberatung", areaNames: [], personIds: [], assignedPersonId: null,
+      needsReassignment: true, excludedAssigneeIds: ["narin"], replacements: [] },
+    { key: "covered", packageId: "vaccination", taskId: "covered", ref: { kind: "block", id: "vaccination" }, title: "Impfvorbereitung",
+      context: "", date: day, time: "09:00–10:00", groupName: "Impfberatung", areaNames: [], personIds: ["sam"], assignedPersonId: null,
+      excludedAssigneeIds: ["narin"], replacements: [] },
+  ];
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<OrganizationPlanUserResponse startDate={day} endDate={day} plans={[]} selectedId="plan" tasks={tasks}
+      people={[{ id: "narin", name: "Narin" }, { id: "sam", name: "Sam" }]} schedule={null} scheduleLoading={false}
+      absence={{ personId: "narin", startDate: day, endDate: day }} impact={null} dirty={false} saving={false} opening={false} error="" savedMessage=""
+      onPlanSelect={jest.fn()} onAssign={jest.fn()} onAdoptReplacement={jest.fn()} onAbsence={jest.fn()} onClearAbsence={jest.fn()}
+      onRefresh={jest.fn()} onSave={jest.fn()} shareHref={null} savedVersion={null} />));
+    expect(container.querySelector('[role="status"]')?.textContent).toContain(
+      "Offen zur Neuverteilung: 1; mit weiterhin bestehender Zuständigkeit: 1.");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    delete environment.IS_REACT_ACT_ENVIRONMENT;
+  }
 });
 
 it("führt OWNER durch Wunschorganisation, Team und Ist-Abgleich ohne frühen Dienstplanabruf", async () => {
@@ -145,7 +175,8 @@ it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum s
   }, groups: [{ id: "group-1", sourceGroupId: null, date: day, name: "Empfang", sortOrder: 0,
     startMinuteOfDay: 480, endMinuteOfDay: 600, areaIds: ["area-1"], areaNames: ["Sprechzimmer"], people: [first], note: "", content: [],
     functions: [{ id: "function-1", title: "Telefon", sortOrder: 0, assignedPerson: first, suggestedPerson: null, note: "",
-      content: [taskContent], replacements: [replacement] }] }], ungroupedFunctions: [],
+      content: [taskContent], tasks: [{ id: "task-1", content: taskContent, context: "", startMinuteOfDay: null, endMinuteOfDay: null,
+        assignedPerson: first, flexible: true, fromPackage: true as const }], replacements: [replacement] }] }], ungroupedFunctions: [],
     taskProfiles: [{ personId: first.id, included: [content], excluded: [] }, { personId: second.id, included: [content], excluded: [] }], organizationRules: [] };
   const plan = { ...metadata, time_zone: "Europe/Berlin", note: "", source_template_id: null, snapshot, version: 1, updated_at: day };
   const catalog = { ok: true, people: [first, second], areas: [{ id: "area-1", name: "Sprechzimmer" }], groups: [], templates: [], library: [{ ...taskContent,
@@ -228,7 +259,7 @@ it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum s
     expect(createCall).toBeDefined();
     const body = JSON.parse(createCall![1]!.body as string);
     expect(body.operationalFromId).toBe(plan.id);
-    expect(body.snapshot.groups[0].functions[0].tasks[0]).toMatchObject({ assignedPersonId: null, needsReassignment: true });
+    expect(body.snapshot.groups[0].functions[0].tasks[0]).toMatchObject({ assignedPersonId: null, needsReassignment: true, excludedAssigneeIds: [first.id] });
     expect(body.snapshot.groups[0].functions[0].tasks[1]).toMatchObject({ replacementId: "rule-1", assignedPersonId: null });
     expect(fetchMock.mock.calls.some(([, options]) => options?.method === "PATCH")).toBe(false);
     expect(container.textContent).toContain("Die vorgesehene Organisation blieb unverändert.");

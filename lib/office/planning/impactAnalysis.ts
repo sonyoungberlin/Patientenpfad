@@ -222,6 +222,7 @@ export type ImpactCause = "missing_task_profile" | "pending_task_profile" | "wor
 type Entry = {
   key: string; title: string; context?: string; date?: string; window: Interval | null; people: string[];
   refs: string[]; groupId?: string; ref?: OrganizationContentRef; packageId: string; task?: boolean;
+  excludedAssigneeIds?: string[];
   flexible?: boolean;
   minimum?: number;
   point?: boolean;
@@ -378,6 +379,7 @@ function prepare(state: ImpactState, input: ImpactInput) {
         entries.push({ key: `task:${pkg.id}:${task.fromPackage ? key : task.id}`, task: true, ref: task.ref, refs: [...refs, key],
           title: state.contentTitles?.get(key) ?? "Bibliotheksaufgabe", context: task.context ? `${context}: ${task.context}` : context,
           date: day, window: requiredWindow ? explicitWindow : task.timing ? null : window,
+          excludedAssigneeIds: task.excludedAssigneeIds,
           staffing: !task.assignedPersonId && !task.replacementId && !task.needsReassignment && currentSegments?.length ? currentSegments : undefined,
           people: [...new Set(taskSegments.flatMap((segment) => segment.people))], groupId, packageId: pkg.id, flexible, requiredWindow,
           minimum: task.timing && task.timing.mode !== "flexible" ? task.timing.minimum : undefined, point: task.timing?.mode === "point",
@@ -390,6 +392,7 @@ function prepare(state: ImpactState, input: ImpactInput) {
         task: true, ref: task.ref, refs: [...refs, key],
         title: state.contentTitles?.get(key) ?? "Bibliotheksaufgabe", context: task.context ? `${context}: ${task.context}` : context,
         date: day, window: taskWindow(segment),
+        excludedAssigneeIds: task.excludedAssigneeIds,
         groupId, packageId: pkg.id, flexible: task.flexible ?? false,
         people: segment.people, replacements: replacements.filter((rule) => !rule.task || contentKey(rule.task) === key),
       });
@@ -483,7 +486,8 @@ function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interv
   const conflict = (id: string) => (groupsByPerson.get(id)?.size ?? 0) > 1;
   const confirmedConflict = (id: string) => (confirmedGroupsByPerson.get(id)?.size ?? 0) > 1;
   const staffingConflict = (id: string) => (staffingSlotsByPerson.get(id)?.size ?? 0) > 1;
-  const candidates = (entry: Entry): Candidate[] => !entry.ref ? [] : state.people.filter(({ id }) => !entry.people.includes(id)).map(({ id, name }) => ({
+  const candidates = (entry: Entry): Candidate[] => !entry.ref ? [] : state.people.filter(({ id }) => !entry.people.includes(id) &&
+    !entry.excludedAssigneeIds?.includes(id)).map(({ id, name }) => ({
     id, name, suitability: planTaskSuitability(state.taskProfiles, id, entry.ref!), availability: availability(id, entry.window ? interval : undefined),
     otherAssignments: [...new Set((byPerson.get(id) ?? []).filter((other) => other.key !== entry.key &&
       (other.window ? covers(other.window, interval) : other.date === undefined || other.date === date) &&
@@ -687,7 +691,7 @@ export function analyzeOrganizationImpact(input: ImpactInput): { findings: Impac
     ];
     return { title: entry.title, context: entry.context, groupId: entry.groupId, packageId: entry.packageId,
       people: prepared.display(entry.people), replacements: entry.replacements, prerequisites: prepared.prerequisites(entry.refs),
-      candidates: gap ? state.people.filter(({ id }) => !entry.people.includes(id)).map(({ id, name }) => ({
+      candidates: gap ? state.people.filter(({ id }) => !entry.people.includes(id) && !entry.excludedAssigneeIds?.includes(id)).map(({ id, name }) => ({
         id, name, suitability: planTaskSuitability(state.taskProfiles, id, entry.ref!),
         availability: prepared.availability(id, entry.window ?? undefined),
         otherAssignments: [...new Set((prepared.byPerson.get(id) ?? []).filter((other) => other.key !== entry.key &&

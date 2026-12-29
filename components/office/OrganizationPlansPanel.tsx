@@ -158,7 +158,8 @@ function applyAbsenceToDraft(draft: OrganizationPlanDraft, startDate: string, ab
     const tasks = pkg.tasks ?? [];
     const inheritsAbsent = inherited.includes(absence.personId);
     const apply = (task: OrganizationPlanTaskInput): OrganizationPlanTaskInput => {
-      if (task.assignedPersonId === absence.personId) return { ...task, assignedPersonId: null, needsReassignment: true };
+      if (task.assignedPersonId === absence.personId) return { ...task, assignedPersonId: null, needsReassignment: true,
+        excludedAssigneeIds: [...new Set([...(task.excludedAssigneeIds ?? []), absence.personId])] };
       if (task.assignedPersonId || task.replacementId || task.needsReassignment || !inheritsAbsent) return task;
       const excludedAssigneeIds = [...new Set([...(task.excludedAssigneeIds ?? []), absence.personId])];
       return inherited.some((id) => !excludedAssigneeIds.includes(id)) ? { ...task, excludedAssigneeIds }
