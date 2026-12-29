@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { addDays, dateTimeInTimeZone, formatPlanningDate } from "@/lib/office/planning/dates";
-import type { ImpactWorkInterval } from "@/lib/office/planning/impactAnalysis";
+import type { ImpactFinding, ImpactWorkInterval } from "@/lib/office/planning/impactAnalysis";
 import type { OrganizationPlanTaskProfile } from "@/lib/office/planning/organizationPlanSnapshot";
 import { removePersonFromPeriod, variantLocalChoices } from "@/lib/office/planning/organizationPlanVariant";
 import { contentKey, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
@@ -14,12 +14,13 @@ type Props = {
   sourceIntervals: readonly ImpactWorkInterval[]; intervals: readonly ImpactWorkInterval[];
   people: Person[]; temporaryPeople: VariantPerson[]; areas: Person[]; library: OrganizationLibraryItem[];
   profiles?: OrganizationPlanTaskProfile[];
+  findings: ImpactFinding[];
   canSave: boolean; saving: boolean; savedMessage: string; error: string;
   onIntervals: (intervals: ImpactWorkInterval[]) => void; onPeople: (people: VariantPerson[]) => void;
   onReset: () => void; onEnd: () => void; onSave: () => void;
 };
 
-export default function OrganizationPlanVariantControls({ title, origin, source, period, sourceIntervals, intervals, people, temporaryPeople, areas, library, profiles, canSave, saving, savedMessage, error, onIntervals, onPeople, onReset, onEnd, onSave }: Props) {
+export default function OrganizationPlanVariantControls({ title, origin, source, period, sourceIntervals, intervals, people, temporaryPeople, areas, library, profiles, findings, canSave, saving, savedMessage, error, onIntervals, onPeople, onReset, onEnd, onSave }: Props) {
   const { startDate, endDate, timeZone } = period;
   const [edit, setEdit] = useState<{ index: number | null; personId: string; start: string; end: string; startAt: string; endAt: string } | null>(null);
   const [personName, setPersonName] = useState("");
@@ -32,6 +33,15 @@ export default function OrganizationPlanVariantControls({ title, origin, source,
   const personLabel = (id: string) => people.find((person) => person.id === id)?.name ?? "Nicht auflösbare Planperson";
   const text = ({ personId, startAt, endAt }: ImpactWorkInterval) => `${personLabel(personId)}: ${formatter.format(new Date(startAt))} – ${formatter.format(new Date(endAt))}`;
   const sameInterval = (left: ImpactWorkInterval, right: ImpactWorkInterval) => left.personId === right.personId && left.startAt === right.startAt && left.endAt === right.endAt;
+  const personImpacts = people.flatMap((person) => {
+    const changed = sourceIntervals.some((entry) => entry.personId === person.id && !intervals.some((interval) => sameInterval(entry, interval))) ||
+      intervals.some((entry) => entry.personId === person.id && !sourceIntervals.some((interval) => sameInterval(entry, interval)));
+    const notices = [...new Set(findings.filter((entry) =>
+      ["new", "changed", "closed", "movable"].includes(entry.change) &&
+      (entry.people?.includes(person.name) || entry.previousPeople?.includes(person.name) || entry.title === `Arbeitszeitrahmen · ${person.name}`))
+      .map((entry) => `${entry.title} · ${entry.reason}`))];
+    return changed || notices.length ? [{ ...person, changed, notices }] : [];
+  });
   const local = (instant: string) => { const value = dateTimeInTimeZone(instant, timeZone); return `${value.date}T${value.time}`; };
   const updatePerson = (next: VariantPerson) => onPeople(temporaryPeople.map((person) => person.id === next.id ? next : person));
 
@@ -106,6 +116,13 @@ export default function OrganizationPlanVariantControls({ title, origin, source,
     </details>
 
     <h4>Geplante Arbeitszeit verändern</h4>
+    {personImpacts.length > 0 && <section aria-label="Auswirkungen je Person">{personImpacts.map(({ id, name, changed, notices }) => <div key={id}>
+      <strong>{name}</strong>{changed && <span> · Geplante Arbeitszeit geändert</span>}
+      {notices.length > 0 && <ul>{notices.slice(0, 3).map((notice) => <li key={notice}>{notice}</li>)}</ul>}
+      {notices.length > 3 && <details><summary>Weitere Auswirkungen ({notices.length - 3})</summary><ul>
+        {notices.slice(3).map((notice) => <li key={notice}>{notice}</li>)}
+      </ul></details>}
+    </div>)}</section>}
     {intervals.length ? groupedIntervals(intervals, true) : <p>Keine Arbeitsintervalle eingeplant.</p>}
     <button type="button" disabled={!people.length} onClick={() => { setMessage(""); setEdit({ index: null, personId: people[0]?.id ?? "", start: `${startDate}T08:00`, end: `${startDate}T12:00`, startAt: "", endAt: "" }); }}>Arbeitsintervall hinzufügen</button>
     <fieldset className="organization-plan-group">

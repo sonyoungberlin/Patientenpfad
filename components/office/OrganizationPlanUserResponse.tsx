@@ -18,6 +18,7 @@ export type OperationalTask = {
   areaNames: string[];
   personIds: string[];
   assignedPersonId: string | null;
+  needsReassignment?: true;
   replacements: { id: string; task: OrganizationContentRef | null; action: OrganizationContentRef | null; actionTitle: string | null;
     groupName: string | null; areaName: string | null; closureAreaName: string | null;
     closure?: { startMinuteOfDay: number; endMinuteOfDay: number } }[];
@@ -38,7 +39,7 @@ export default function OrganizationPlanUserResponse({
   impact: ReactNode;
   dirty: boolean; saving: boolean; opening: boolean; error: string; savedMessage: string;
   onPlanSelect: (id: string) => void;
-  onAssign: (task: OperationalTask, personId: string | null) => void;
+  onAssign: (task: OperationalTask, personId: string | null, needsReassignment?: true) => void;
   onAdoptReplacement: (task: OperationalTask, replacementId: string) => void;
   shareHref: string | null; savedVersion: number | null;
   onAbsence: (personId: string, start: string, end: string) => void; onClearAbsence: () => void;
@@ -49,7 +50,7 @@ export default function OrganizationPlanUserResponse({
   const [absencePersonId, setAbsencePersonId] = useState(people[0]?.id ?? "");
   const [absenceStart, setAbsenceStart] = useState(startDate);
   const [absenceEnd, setAbsenceEnd] = useState(endDate);
-  const affected = absence ? tasks.filter((task) => task.date >= absence.startDate && task.date <= absence.endDate && task.personIds.includes(absence.personId)) : [];
+  const affected = absence ? tasks.filter((task) => task.date >= absence.startDate && task.date <= absence.endDate && task.needsReassignment) : [];
   const buckets = useMemo(() => {
     const grouped = new Map<string, OperationalTask[]>();
     for (const task of tasks) {
@@ -63,6 +64,7 @@ export default function OrganizationPlanUserResponse({
   const schedulePeople = new Map((schedule?.people ?? []).map((person) => [person.id, person.name]));
   const taskRow = (task: OperationalTask) => <li key={task.key}>
     <div><strong>{task.title}</strong>{task.context && <span>{task.context}</span>}
+      {task.needsReassignment && <strong>Offen · neu zu verteilen</strong>}
       <small>{formatDate(task.date)} · {task.time} · {task.areaNames.join(", ") || "Ohne Bereich"} · {task.groupName}</small>
       {task.ref.kind === "process" && <a href={`/practice/catalog/${encodeURIComponent(task.ref.id)}`}>Arbeitsprozess öffnen</a>}
       {task.replacements.filter((rule) => !rule.task || contentKey(rule.task) === contentKey(task.ref)).map((rule) => <div key={rule.id}>
@@ -73,10 +75,15 @@ export default function OrganizationPlanUserResponse({
         {rule.action && <button type="button" onClick={() => onAdoptReplacement(task, rule.id)}>Ersatzhandlung übernehmen</button>}
       </div>)}
     </div>
-    <label>Zuständigkeit <select aria-label={`Zuständigkeit für ${task.title}`} value={task.assignedPersonId ?? "__default__"}
-      onChange={(event) => onAssign(task, event.target.value === "__default__" ? null : event.target.value)}>
-      <option value="__default__">Vorgesehene Teamzuordnung</option>
-      {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+    <label>Zuständigkeit <select aria-label={`Zuständigkeit für ${task.title}`} value={task.assignedPersonId ?? (task.needsReassignment ? "__open__" : "__default__")}
+      onChange={(event) => {
+        const value = event.target.value;
+        onAssign(task, value === "__default__" || value === "__open__" ? null : value, value === "__open__" ? true : undefined);
+      }}>
+      <option value="__default__" disabled={!!absence && !!task.needsReassignment}>Vorgesehene Teamzuordnung</option>
+      <option value="__open__">Offen</option>
+      {people.filter((person) => !absence || person.id !== absence.personId || task.date < absence.startDate || task.date > absence.endDate)
+        .map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
     </select></label>
   </li>;
   const allTasks = <>{buckets.length ? <div className="organization-user-task-groups">{buckets.map(([label, entries]) => <section key={label}>
@@ -122,7 +129,7 @@ export default function OrganizationPlanUserResponse({
         <label>Bis <input type="date" min={absenceStart} max={endDate} value={absenceEnd} onChange={(event) => setAbsenceEnd(event.target.value)} /></label>
         <button type="button" disabled={!absencePersonId || !absenceStart || !absenceEnd || absenceStart < startDate || absenceEnd > endDate || absenceEnd < absenceStart}
           onClick={() => onAbsence(absencePersonId, absenceStart, absenceEnd)}>Ausfall prüfen</button>
-        {absence && <><p role="status">{people.find((person) => person.id === absence.personId)?.name ?? "Person"} fällt vom {absence.startDate} bis {absence.endDate} aus. Die Annahme verändert keinen gespeicherten Plan.</p>
+        {absence && <><p role="status">{people.find((person) => person.id === absence.personId)?.name ?? "Person"} fällt vom {absence.startDate} bis {absence.endDate} aus. Betroffene Aufgaben bleiben im operativen Plan offen, bis Ersatz festgelegt ist.</p>
           <button type="button" className="button-subtle" onClick={onClearAbsence}>Annahme entfernen</button></>}
       </section>
 

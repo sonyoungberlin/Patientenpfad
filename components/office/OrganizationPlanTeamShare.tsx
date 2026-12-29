@@ -40,16 +40,14 @@ export default function OrganizationPlanTeamShare({ view }: { view: Organization
     <section className="organization-team-section" aria-labelledby="organization-team-members-heading">
       <h2 id="organization-team-members-heading">Zuständigkeiten und Aufgaben</h2>
       {view.members.length ? view.members.map((member) => <section className="organization-team-member" key={member.id}>
-        <h3>{member.name}</h3>
-        <TaskList tasks={member.tasks} />
+        <TaskList heading={member.name} tasks={member.tasks} />
       </section>) : <p>Für diesen Zeitraum sind keine Teamzuständigkeiten eingetragen.</p>}
       {view.unassigned.length > 0 && <section className="organization-team-unassigned">
-        <h3>Noch ohne Zuständigkeit</h3>
-        <TaskList tasks={view.unassigned} />
+        <TaskList heading="Noch ohne Zuständigkeit" tasks={view.unassigned} />
       </section>}
     </section>
 
-    <section className="organization-team-section" aria-labelledby="organization-team-alternatives-heading">
+    <section className={`organization-team-section${view.alternatives.length ? "" : " organization-team-empty-print"}`} aria-labelledby="organization-team-alternatives-heading">
       <h2 id="organization-team-alternatives-heading">Alternativlösungen und Bereichsschließungen</h2>
       {view.alternatives.length ? <ul className="organization-team-alternatives">{view.alternatives.map((alternative) => <li key={alternative.id}>
         <div><strong>{alternative.title}</strong><span>{alternative.status}</span></div>
@@ -58,7 +56,7 @@ export default function OrganizationPlanTeamShare({ view }: { view: Organization
       </li>)}</ul> : <p>Keine übernommene Alternativlösung oder Bereichsschließung gespeichert.</p>}
     </section>
 
-    <section className="organization-team-section" aria-labelledby="organization-team-questions-heading">
+    <section className={`organization-team-section${view.openQuestions.length ? "" : " organization-team-empty-print"}`} aria-labelledby="organization-team-questions-heading">
       <h2 id="organization-team-questions-heading">Offene organisatorische Fragen</h2>
       {view.openQuestions.length ? <ul>{view.openQuestions.map((question) => <li key={question}>{question}</li>)}</ul>
         : <p>Aus dem gespeicherten Stand sind keine offenen organisatorischen Fragen abgeleitet.</p>}
@@ -67,17 +65,19 @@ export default function OrganizationPlanTeamShare({ view }: { view: Organization
   </main>;
 }
 
-function TaskList({ tasks }: { tasks: OrganizationPlanTeamTask[] }) {
-  return <ul className="organization-team-tasks">{tasks.map((task) => <li key={task.id}>
+function TaskList({ heading, tasks }: { heading: string; tasks: OrganizationPlanTeamTask[] }) {
+  return <table className="organization-team-tasks"><thead><tr><th scope="col"><h3>{heading}</h3></th></tr></thead>
+    <tbody>{tasks.map((task) => <tr key={task.id}><td>
     <div className="organization-team-task-title">
       <strong>{task.title}</strong>
+      {!task.assignedTo.length && <span className="organization-team-change organization-team-change-open">Offen · neu zu verteilen</span>}
       {task.change !== "unchanged" && <span className={`organization-team-change organization-team-change-${task.change}`}>
-        {task.change === "additional" ? "Zusätzlich übernommen" : task.change === "changed" ? "Zuständigkeit geändert" : "Vergleich nicht möglich"}
+        {task.replacement ? "Ersatzlösung" : task.change === "additional" ? "Zusätzlich übernommen" : task.change === "changed" ? "Geändert" : "Vergleich nicht möglich"}
       </span>}
     </div>
     <span>{formatDate(task.date)} · {task.time} · {task.packageName}{task.areas.length ? ` · ${task.areas.join(", ")}` : ""}</span>
     {task.sourceAssignees.length > 0 && task.change === "changed" && <small>Vorher: {task.sourceAssignees.join(", ")}</small>}
-  </li>)}</ul>;
+  </td></tr>)}</tbody></table>;
 }
 
 function formatDate(value: string): string {

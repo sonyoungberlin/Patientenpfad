@@ -3,9 +3,11 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import OrganizationPlansPanel from "@/components/office/OrganizationPlansPanel";
+import OrganizationPlanTeamShare from "@/components/office/OrganizationPlanTeamShare";
+import { buildOrganizationPlanTeamView } from "@/lib/office/planning/organizationPlanTeamView";
 import { getTodayDateInTimeZone, addDays, localDateTimeToInstant } from "@/lib/office/planning/dates";
 import { removePersonFromPeriod, variantLocalChoices, variantWorkFromSchedule } from "@/lib/office/planning/organizationPlanVariant";
-import type { OrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
+import { isOrganizationPlanSnapshot, type OrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
 import type { PlanningDataResult } from "@/lib/office/planning/types";
 import OrganizationPlanImpact from "@/components/office/OrganizationPlanImpact";
 import * as impactAnalysis from "@/lib/office/planning/impactAnalysis";
@@ -145,7 +147,7 @@ it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum s
     functions: [{ id: "function-1", title: "Telefon", sortOrder: 0, assignedPerson: first, suggestedPerson: null, note: "",
       content: [taskContent], replacements: [replacement] }] }], ungroupedFunctions: [],
     taskProfiles: [{ personId: first.id, included: [content], excluded: [] }, { personId: second.id, included: [content], excluded: [] }], organizationRules: [] };
-  const plan = { ...metadata, time_zone: "Europe/Berlin", note: "", source_template_id: null, snapshot, version: 1, updated_at: "" };
+  const plan = { ...metadata, time_zone: "Europe/Berlin", note: "", source_template_id: null, snapshot, version: 1, updated_at: day };
   const catalog = { ok: true, people: [first, second], areas: [{ id: "area-1", name: "Sprechzimmer" }], groups: [], templates: [], library: [{ ...taskContent,
     selectable: true, availableForPlan: true }, { ...replacementContent, selectable: true, availableForPlan: true }], taskProfiles: snapshot.taskProfiles, organizationRules: [], canDelete: false, timeZone: "Europe/Berlin" };
   let operationalPlan: typeof plan | null = null;
@@ -153,7 +155,7 @@ it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum s
     const body = JSON.parse(serializedBody);
     const savedTasks = body.snapshot.groups[0].functions[0].tasks.map(({ ref, assignedPersonId, ...task }: {
       ref: typeof content; assignedPersonId: string | null; [key: string]: unknown;
-    }) => ({ ...task, content: { ...ref, version: ref.id === replacementContent.id ? 1 : 3, notices: [] },
+    }) => ({ ...task, content: ref.id === replacementContent.id ? replacementContent : taskContent,
       assignedPerson: [first, second].find((person) => person.id === assignedPersonId) ?? null }));
     return { ...snapshot, operationalPlan: { sourcePlanId: plan.id }, groups: [{ ...snapshot.groups[0], functions: [{
       ...snapshot.groups[0].functions[0], tasks: savedTasks,
@@ -210,27 +212,50 @@ it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum s
     expect(impact.textContent).toContain("Vorbereitete Ersatzvorgaben");
     expect(impact.textContent).toContain("Sprechzimmer geschlossen 12:00–14:00");
     expect(container.textContent).toContain("Vorbereitete Ersatzlösung: Rückruf delegieren");
+    expect(container.querySelector('[aria-label="Betroffene Aufgaben"]')?.textContent).toContain("08:00–10:00");
+    expect(container.querySelector('[aria-label="Betroffene Aufgaben"]')?.textContent).toContain("Offen · neu zu verteilen");
     await clickButton(container, "Ersatzhandlung übernehmen");
     expect(container.textContent).toContain("Rückruf delegieren");
-    await choose(container.querySelector<HTMLSelectElement>('select[aria-label="Zuständigkeit für Telefonische Rückmeldung"]')!, second.id);
     expect(container.textContent).toContain("Operative Änderungen noch nicht gespeichert");
     await clickButton(container, "Operativen Plan separat speichern");
     const createCall = fetchMock.mock.calls.find(([path, options]) => path === "/api/office/organization-plans" && options?.method === "POST");
     expect(createCall).toBeDefined();
     const body = JSON.parse(createCall![1]!.body as string);
     expect(body.operationalFromId).toBe(plan.id);
-    expect(body.snapshot.groups[0].functions[0].tasks[0].assignedPersonId).toBe(second.id);
+    expect(body.snapshot.groups[0].functions[0].tasks[0]).toMatchObject({ assignedPersonId: null, needsReassignment: true });
     expect(body.snapshot.groups[0].functions[0].tasks[1]).toMatchObject({ replacementId: "rule-1", assignedPersonId: null });
     expect(fetchMock.mock.calls.some(([, options]) => options?.method === "PATCH")).toBe(false);
     expect(container.textContent).toContain("Die vorgesehene Organisation blieb unverändert.");
     expect(container.textContent).toContain("Gespeicherter Teamstand · Version 1");
     expect(container.querySelector<HTMLAnchorElement>('a[href="/office/organization-plans/operational-plan/team"]')).not.toBeNull();
-    const operationalSelector = container.querySelector<HTMLSelectElement>(".organization-user-plan-select select")!;
-    await choose(operationalSelector, "operational-plan");
+    const stored = JSON.parse(JSON.stringify(operationalPlan)) as typeof plan;
+    expect(isOrganizationPlanSnapshot(stored.snapshot)).toBe(true);
+    const view = buildOrganizationPlanTeamView({ plan: stored, snapshot: stored.snapshot, sourceSnapshot: snapshot, sourceAvailable: true });
+    expect(view.members).toHaveLength(0);
+    expect(view.unassigned).toEqual(expect.arrayContaining([expect.objectContaining({ title: taskContent.title, time: "08:00–10:00", assignedTo: [], change: "changed" })]));
+    const teamContainer = document.body.appendChild(document.createElement("div"));
+    const teamRoot = createRoot(teamContainer);
+    try {
+      await act(async () => teamRoot.render(<OrganizationPlanTeamShare view={view} />));
+      expect(teamContainer.querySelector("table thead")?.textContent).toContain("Noch ohne Zuständigkeit");
+      const printedRow = [...teamContainer.querySelectorAll("table tbody tr")].find((row) => row.textContent?.includes(taskContent.title));
+      expect(printedRow?.textContent).toContain("08:00–10:00");
+      expect(printedRow?.textContent).toContain("Offen · neu zu verteilen");
+    } finally {
+      await act(async () => teamRoot.unmount());
+      teamContainer.remove();
+    }
+    await choose(container.querySelector<HTMLSelectElement>(".organization-user-plan-select select")!, plan.id);
+    await choose(container.querySelector<HTMLSelectElement>(".organization-user-plan-select select")!, "operational-plan");
     expect(container.textContent).toContain("Telefonische Rückmeldung");
-    await choose(container.querySelector<HTMLSelectElement>('select[aria-label="Zuständigkeit für Telefonische Rückmeldung"]')!, first.id);
+    expect(container.textContent).toContain("Offen · neu zu verteilen");
+    expect(container.textContent).toContain("08:00–10:00");
+    await choose(container.querySelector<HTMLSelectElement>('select[aria-label="Zuständigkeit für Telefonische Rückmeldung"]')!, second.id);
     await clickButton(container, "Operativen Plan separat speichern");
-    expect(fetchMock.mock.calls.some(([path, options]) => path === "/api/office/organization-plans/operational-plan" && options?.method === "PATCH")).toBe(true);
+    const patch = fetchMock.mock.calls.find(([path, options]) => path === "/api/office/organization-plans/operational-plan" && options?.method === "PATCH");
+    const assigned = JSON.parse(patch![1]!.body as string).snapshot.groups[0].functions[0].tasks[0];
+    expect(assigned.assignedPersonId).toBe(second.id);
+    expect(assigned.needsReassignment).toBeUndefined();
     expect(container.textContent).toContain("Gespeicherter Teamstand · Version 2");
     expect(fetchMock.mock.calls.some(([path, options]) => path === "/api/office/organization-plans" && options?.method === "POST")).toBe(true);
   } finally {

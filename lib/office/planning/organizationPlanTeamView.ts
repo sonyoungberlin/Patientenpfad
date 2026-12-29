@@ -64,7 +64,7 @@ export function buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot, 
     const assignedTo = task.assignedTo;
     const sourceAssignees = prior?.assignedTo ?? [];
     return { ...task, sourceAssignees, change: task.replacement ? "additional" as const : !sourceAvailable ? "unknown" as const
-      : !prior ? "additional" as const : samePeople(assignedTo, sourceAssignees) ? "unchanged" as const : "changed" as const };
+      : !prior ? "additional" as const : samePeople(assignedTo, sourceAssignees) && prior.time === task.time ? "unchanged" as const : "changed" as const };
   });
   const publicTasks: OrganizationPlanTeamTask[] = tasks.map(({ id, title, packageName, date, time, areas, assignedTo, sourceAssignees, change, replacement }) => ({
     id, title, packageName, date, time, areas, assignedTo, sourceAssignees, change, replacement,
@@ -94,28 +94,29 @@ export function buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot, 
 
 function flattenTasks(snapshot: OrganizationPlanSnapshot, fallbackDate: string): (FlatTask & { assignedToIds?: OrganizationPlanPersonSnapshot[] })[] {
   const tasks: (FlatTask & { assignedToIds?: OrganizationPlanPersonSnapshot[] })[] = [];
-  const append = (pkg: PackageLike, packageName: string, date: string, areas: string[], inherited: OrganizationPlanPersonSnapshot[]) => {
+  const append = (pkg: PackageLike, packageName: string, date: string, areas: string[], inherited: OrganizationPlanPersonSnapshot[],
+    groupStart?: number | null, groupEnd?: number | null) => {
     const explicit = (pkg.tasks ?? []).filter((task) => !task.fromPackage || pkg.content.some((ref) => contentKey(ref) === contentKey(task.content)));
     const present = new Set(explicit.filter((task) => task.fromPackage).map((task) => contentKey(task.content)));
     const entries: TaskLike[] = [...explicit, ...pkg.content.filter((ref) => !present.has(contentKey(ref))).map((content) => ({
       id: "", content, context: "", startMinuteOfDay: null, endMinuteOfDay: null, flexible: true, assignedPerson: null, fromPackage: true as const,
     }))];
     for (const task of entries) {
-      const people = task.assignedPerson ? [task.assignedPerson] : task.replacementId ? [] : inherited;
+      const people = task.assignedPerson ? [task.assignedPerson] : task.replacementId || task.needsReassignment ? [] : inherited;
       const ref = { kind: task.content.kind, id: task.content.id, ...(task.content.standardEntryId ? { standardEntryId: task.content.standardEntryId } : {}) } as OrganizationContentRef;
       const identity = task.replacementId
         ? `${pkg.id}:replacement:${task.replacementId}:${task.replacesTaskId ?? task.id}`
         : task.fromPackage ? `${pkg.id}:package:${contentKey(ref)}` : `${pkg.id}:task:${task.id}`;
       tasks.push({ id: identity, packageId: pkg.id, taskId: task.id, title: task.content.title, packageName, date,
-        time: taskTime(task), areas, assignedTo: people.map(({ name }) => name), assignedToIds: people, sourceAssignees: [],
+        time: formatOrganizationTaskTime(task, groupStart, groupEnd, pkg.assignments), areas, assignedTo: people.map(({ name }) => name), assignedToIds: people, sourceAssignees: [],
         change: "unchanged", replacement: Boolean(task.replacementId), ...(task.replacementId ? { replacementId: task.replacementId } : {}), ref });
     }
   };
 
   for (const group of snapshot.groups) {
     const inherited = group.packagePerson === undefined ? group.people : group.packagePerson ? [group.packagePerson] : [];
-    append(group, group.name, group.date, group.areaNames, inherited);
-    for (const fn of group.functions) append(fn, `${group.name} · ${fn.title}`, group.date, group.areaNames, functionPeople(fn));
+    append(group, group.name, group.date, group.areaNames, inherited, group.startMinuteOfDay, group.endMinuteOfDay);
+    for (const fn of group.functions) append(fn, `${group.name} · ${fn.title}`, group.date, group.areaNames, functionPeople(fn), group.startMinuteOfDay, group.endMinuteOfDay);
   }
   for (const fn of snapshot.ungroupedFunctions) append(fn, fn.title, fallbackDate, [], functionPeople(fn));
   return tasks;
@@ -144,9 +145,8 @@ function collectAlternatives(snapshot: OrganizationPlanSnapshot): OrganizationPl
 function collectOpenQuestions(snapshot: OrganizationPlanSnapshot, tasks: FlatTask[], sourceAvailable: boolean): string[] {
   const questions = new Set<string>();
   if (!sourceAvailable) questions.add("Der vorgesehene Ausgangsplan ist nicht verfügbar; Änderungen lassen sich nicht mit ihm vergleichen.");
-  if (!snapshot.workloadBaseline) questions.add("Die zeitliche Arbeitsabdeckung für diesen Zeitraum ist nicht als bestätigte Baseline gespeichert.");
+  if (!snapshot.workloadBaseline) questions.add("Für diesen Zeitraum ist kein bestätigter Dienstplanstand gespeichert.");
   for (const task of tasks) {
-    if (!task.assignedTo.length) questions.add(`Zuständigkeit offen: ${task.title} · ${task.date}.`);
     for (const person of task.assignedToIds ?? []) {
       const suitability = planTaskSuitability(snapshot.taskProfiles, person.id, task.ref);
       if (suitability === "pending" || suitability === "unknown") questions.add(`Eignung noch zu prüfen: ${person.name} · ${task.title}.`);
@@ -170,14 +170,20 @@ function collectOpenQuestions(snapshot: OrganizationPlanSnapshot, tasks: FlatTas
   return [...questions].sort((left, right) => left.localeCompare(right, "de"));
 }
 
-function taskTime(task: TaskLike): string {
+export function formatOrganizationTaskTime(task: Pick<TaskLike, "timing" | "startMinuteOfDay" | "endMinuteOfDay">,
+  groupStart?: number | null, groupEnd?: number | null,
+  assignments?: readonly { startMinuteOfDay: number; endMinuteOfDay: number }[]): string {
   const timing = task.timing;
   if (timing?.mode === "point") return clock(timing.minute);
   if (timing?.mode === "period") return `${clock(timing.start)}–${clock(timing.end)}`;
   if (timing?.mode === "flexible") return task.startMinuteOfDay !== null && task.endMinuteOfDay !== null
     ? `Flexibel · ${clock(task.startMinuteOfDay)}–${clock(task.endMinuteOfDay)}` : "Flexibel";
-  if (task.startMinuteOfDay === null) return "Zeit offen";
-  return task.endMinuteOfDay === null ? clock(task.startMinuteOfDay) : `${clock(task.startMinuteOfDay)}–${clock(task.endMinuteOfDay)}`;
+  if (task.startMinuteOfDay === null && assignments?.length) return [...new Set(assignments.map((entry) =>
+    `${clock(entry.startMinuteOfDay)}–${clock(entry.endMinuteOfDay)}`))].sort().join(", ");
+  const start = task.startMinuteOfDay ?? groupStart;
+  const end = task.endMinuteOfDay ?? groupEnd;
+  if (start == null) return "Zeit offen";
+  return end == null ? clock(start) : `${clock(start)}–${clock(end)}`;
 }
 
 function clock(minute: number): string {

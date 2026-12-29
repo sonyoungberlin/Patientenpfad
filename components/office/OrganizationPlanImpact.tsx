@@ -88,8 +88,10 @@ export default function OrganizationPlanImpact({ input, provisional = false, tit
                   {!!entry.candidates?.length && <details open={operational && (entry.status === "gap" || entry.change === "movable") ? true : undefined}><summary>Eignung und mögliche Ersatzpersonen</summary>
                     {operational && !entry.candidates.some(readyCandidate) && <p>Kein Ersatz ist zugleich als geeignet, zeitlich eingeplant und ohne weitere Zuordnung bestätigt.</p>}
                     <ul>{[...entry.candidates].sort((left, right) => Number(readyCandidate(right)) - Number(readyCandidate(left))).map((person) => <li key={person.id}>
-                    {person.name}: {suitability[person.suitability]}, {availability[person.availability]}
-                    {person.otherAssignments.length > 0 && `. Weitere Zuordnungen: ${person.otherAssignments.join(", ")}`}
+                    <strong>{person.name}</strong> · {suitability[person.suitability]} · {availability[person.availability]}
+                    {person.otherAssignments.length > 0 && <details><summary>Weitere Zuordnungen ({person.otherAssignments.length})</summary>
+                      <ul>{[...new Set(person.otherAssignments)].map((assignment) => <li key={assignment}>{assignment}</li>)}</ul>
+                    </details>}
                   </li>)}</ul></details>}
                   {!!entry.replacements?.length && <details open={operational && entry.status === "gap" ? true : undefined}><summary>Vorbereitete Ersatzvorgaben</summary><ul>{entry.replacements.map((rule) => <li key={rule.id}>
                     {[rule.content?.title ?? (rule.action ? model?.after.contentTitles?.get(`${rule.action.kind}:${rule.action.id}`) ?? "Bibliotheksinhalt nicht auflösbar" : null),

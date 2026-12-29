@@ -42,7 +42,7 @@ export default function OrganizationPlanTasks({ id, content, entries, inheritedI
   const tasks = [...explicit.filter((task) => task.fromPackage), ...implicit, ...explicit.filter((task) => !task.fromPackage)];
   const applicableRules = replacements.filter(({ task }) => !task || tasks.some((entry) => !entry.replacementId && contentKey(entry.ref) === contentKey(task)));
   const byKey = new Map(library.map((item) => [contentVersionKey(item), item]));
-  const statuses = (task: OrganizationPlanTaskInput) => (task.assignedPersonId ? [task.assignedPersonId] : task.replacementId ? [] : inheritedIds)
+  const statuses = (task: OrganizationPlanTaskInput) => (task.assignedPersonId ? [task.assignedPersonId] : task.replacementId || task.needsReassignment ? [] : inheritedIds)
     .map((id) => ({ id, label: labels[planTaskSuitability(profiles, id, task.ref)] }));
   const deviations = tasks.filter((task) => task.assignedPersonId && !task.replacementId).length;
   const review = tasks.filter((task) => statuses(task).some(({ label }) => label !== labels.included)).length;
@@ -63,8 +63,12 @@ export default function OrganizationPlanTasks({ id, content, entries, inheritedI
         <OrganizationContentPreview item={item} reference={task.ref} />
         {!task.fromPackage && !task.replacementId && <OrganizationStandardSelect reference={task.ref} library={library} onChange={(ref) => update({ ref })} />}
         <label>Kontext<input value={task.context} maxLength={200} onChange={(event) => update({ context: event.target.value })} /></label>
-        <label>Aufgabenzuständigkeit<select value={task.assignedPersonId ?? ""} onChange={(event) => update({ assignedPersonId: event.target.value || null })}>
+        <label>Aufgabenzuständigkeit<select value={task.assignedPersonId ?? (task.needsReassignment ? "__open__" : "")} onChange={(event) => {
+          const value = event.target.value;
+          update({ assignedPersonId: value === "__open__" ? null : value || null, needsReassignment: value === "__open__" ? true : undefined });
+        }}>
           <option value="">{task.replacementId ? "Unbesetzt" : "Vom Aufgabenpaket übernehmen"}</option>
+          <option value="__open__">Offen · neu zu verteilen</option>
           {people.map((person) => <option key={person.id} value={person.id}>{person.name} · {labels[planTaskSuitability(profiles, person.id, task.ref)]}</option>)}
         </select></label>
         <OrganizationTaskTimingFields timing={displayTiming(task)} onChange={(timing) => update({ timing, flexible: undefined, startMinuteOfDay: null, endMinuteOfDay: null })} />

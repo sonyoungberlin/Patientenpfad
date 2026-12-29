@@ -143,7 +143,7 @@ it("unterscheidet Vertragsrahmenüberschreitungen von fehlenden Arbeitszeitrahme
 
   const unknown = analyze({ ...planned, people: [{ id: "alex", name: "Alex", workTimeFrame: null }] });
   expect(unknown.findings.filter(({ key }) => key.startsWith("contract-"))).toEqual([]);
-  expect(unknown.missing).toContain("Für einzelne Planpersonen ist kein optionaler Arbeitszeitrahmen hinterlegt. Vertragsgrenzen werden dort nicht geprüft.");
+  expect(unknown.missing).toContain("Für einzelne Planpersonen fehlt der optionale Arbeitszeitrahmen. Die Aufgabenplanung bleibt möglich; vertragliche Arbeitszeitgrenzen werden für diese Personen nicht geprüft.");
 });
 
 it("trennt neue, geschlossene und unveränderte Lücken beim Wechsel vom Labor zur Anmeldung", () => {

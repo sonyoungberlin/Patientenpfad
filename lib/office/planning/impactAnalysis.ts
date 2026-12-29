@@ -365,7 +365,7 @@ function prepare(state: ImpactState, input: ImpactInput) {
       const key = contentKey(task.ref);
       const day = group ? taskDate(group, taskStart(task)) : date;
       const explicitWindow = day ? explicitTaskWindow(day, task, input.timeZone) : null;
-      const taskSegments = task.assignedPersonId ? [{ key: "", people: [task.assignedPersonId], window: null }] : task.replacementId ? [{ key: "", people: [], window: null }] :
+      const taskSegments = task.assignedPersonId ? [{ key: "", people: [task.assignedPersonId], window: null }] : task.replacementId || task.needsReassignment ? [{ key: "", people: [], window: null }] :
         segments?.length ? segments : [{ key: "", people, window }];
       const taskWindow = (segment: typeof taskSegments[number]) => segment.key && segments?.length
         ? explicitWindow ? segment.window ? intersection(explicitWindow, segment.window) : null : segment.window
@@ -376,7 +376,7 @@ function prepare(state: ImpactState, input: ImpactInput) {
         entries.push({ key: `task:${pkg.id}:${task.fromPackage ? key : task.id}`, task: true, ref: task.ref, refs: [...refs, key],
           title: state.contentTitles?.get(key) ?? "Bibliotheksaufgabe", context: task.context ? `${context}: ${task.context}` : context,
           date: day, window: requiredWindow ? explicitWindow : task.timing ? null : window,
-          staffing: !task.assignedPersonId && !task.replacementId && segments?.length ? segments : undefined,
+          staffing: !task.assignedPersonId && !task.replacementId && !task.needsReassignment && segments?.length ? segments : undefined,
           people: [...new Set(taskSegments.flatMap((segment) => segment.people))], groupId, packageId: pkg.id, flexible, requiredWindow,
           minimum: task.timing && task.timing.mode !== "flexible" ? task.timing.minimum : undefined, point: task.timing?.mode === "point",
           replacements: replacements.filter((rule) => !rule.task || contentKey(rule.task) === key),
@@ -606,7 +606,7 @@ export function analyzeOrganizationImpact(input: ImpactInput): { findings: Impac
   })) missing.push("Für einzelne Planpersonen ist keine vollständige Arbeitszeitabdeckung belegt.");
   const assignedPeople = new Set([...after.entries, ...(before?.entries ?? [])].flatMap(({ people }) => people));
   if ([...new Set([input.after, ...(input.before ? [input.before] : [])])].some(({ people }) => people.some(({ id, workTimeFrame }) => assignedPeople.has(id) && !workTimeFrame))) {
-    missing.push("Für einzelne Planpersonen ist kein optionaler Arbeitszeitrahmen hinterlegt. Vertragsgrenzen werden dort nicht geprüft.");
+    missing.push("Für einzelne Planpersonen fehlt der optionale Arbeitszeitrahmen. Die Aufgabenplanung bleibt möglich; vertragliche Arbeitszeitgrenzen werden für diese Personen nicht geprüft.");
   }
   const manualChecks = (input.after.rules ?? []).flatMap(({ id, definition, referenceLabels }) => {
     if (definition.type !== "prerequisite_check") return [];
