@@ -178,7 +178,7 @@ export default function PracticeWorkflowM4Client() {
       {!alreadyPublished && existingSeries.length > 0 && <section aria-label="Vorhandene Versionsreihen">
         <p>Im Praxiskatalog gibt es bereits passende Versionsreihen. Eine Überarbeitung starten Sie beim vorhandenen Katalogeintrag. Ihr aktueller Entwurf bleibt erhalten.</p>
         <ul>{existingSeries.map((series) => <li key={series.seriesId}>
-          <Link href={`/practice/catalog/${series.id}`}>{series.title} · Fassung {series.version} · Reihe {series.seriesId}{series.active ? "" : " · Deaktiviert"}</Link>
+          <Link href={`/practice/catalog/${series.id}`}>{series.title} · Fassung {series.version}{series.active ? "" : " · Deaktiviert"}</Link>
         </li>)}</ul>
         <button type="button" disabled={finishing} onClick={() => void handlePublishToCatalog(true)}>Bewusst neue Reihe als Fassung 1 anlegen</button>
       </section>}

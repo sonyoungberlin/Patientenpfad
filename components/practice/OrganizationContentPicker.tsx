@@ -6,8 +6,13 @@ import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library
 
 const KIND_LABELS = { process: "Arbeitsprozess", chain: "Prozesskette", block: "Organisationsbaustein", "case-profile": "Zentrales Fallprofil", "delegated-task": "Delegierbare Tätigkeit" };
 
-export function organizationContentLabel(item: OrganizationLibraryItem): string {
-  return [item.title, KIND_LABELS[item.kind], item.origin, item.version !== undefined ? `Fassung ${item.version}` : null].filter(Boolean).join(" · ");
+export function organizationContentLabel(item: OrganizationLibraryItem, relatedItems: readonly OrganizationLibraryItem[] = []): string {
+  const version = item.version !== undefined ? `Fassung ${item.version}` : null;
+  const baseLabel = [item.title, KIND_LABELS[item.kind], version].filter(Boolean).join(" · ");
+  const hasCollision = relatedItems.some((candidate) => candidate !== item &&
+    [candidate.title, KIND_LABELS[candidate.kind], candidate.version !== undefined ? `Fassung ${candidate.version}` : null]
+      .filter(Boolean).join(" · ") === baseLabel);
+  return [item.title, KIND_LABELS[item.kind], hasCollision ? item.origin : null, version].filter(Boolean).join(" · ");
 }
 
 export function OrganizationStandardSelect({ reference, library, disabled, onChange }: {
@@ -22,14 +27,14 @@ export function OrganizationStandardSelect({ reference, library, disabled, onCha
     <option value="">Nicht verknüpft</option>
     {reference.standardEntryId && !standards.some((item) => item.standardEntryId === reference.standardEntryId) &&
       <option value={reference.standardEntryId}>Verknüpfte Fassung nicht verfügbar</option>}
-    {standards.map((item) => <option key={item.standardEntryId} value={item.standardEntryId}>{organizationContentLabel(item)}</option>)}
+    {standards.map((item) => <option key={item.standardEntryId} value={item.standardEntryId}>{organizationContentLabel(item, library)}</option>)}
   </select></label>;
 }
 
-export function OrganizationContentPreview({ item, reference }: { item?: OrganizationLibraryItem; reference: OrganizationContentRef }) {
+export function OrganizationContentPreview({ item, reference, library = [] }: { item?: OrganizationLibraryItem; reference: OrganizationContentRef; library?: readonly OrganizationLibraryItem[] }) {
   if (!item) return <span>{KIND_LABELS[reference.kind]}: Quelle {reference.id} nicht verfügbar</span>;
   return <details>
-    <summary>{organizationContentLabel(item)}
+    <summary>{organizationContentLabel(item, library)}
       {item.notices.length ? ` · ${item.notices.join(", ")}` : ""}
     </summary>
     {item.description && <p>{item.description}</p>}
@@ -69,7 +74,7 @@ export default function OrganizationContentPicker({ label, library, selected, ex
   const occupied = new Set([...selected, ...excluded].map(contentKey));
   const search = query.trim().toLocaleLowerCase("de");
   const options = library.filter((item) => item.selectable && !item.standardEntryId && !occupied.has(contentKey(item)) &&
-    (!kind || item.kind === kind) && `${organizationContentLabel(item)} ${item.description ?? ""}`.toLocaleLowerCase("de").includes(search));
+    (!kind || item.kind === kind) && `${organizationContentLabel(item, library)} ${item.description ?? ""}`.toLocaleLowerCase("de").includes(search));
   const current = options.find((item) => contentKey(item) === choice);
 
   function move(index: number, offset: number) {
@@ -86,7 +91,7 @@ export default function OrganizationContentPicker({ label, library, selected, ex
       const item = byKey.get(contentVersionKey(ref));
       const name = item?.title ?? KIND_LABELS[ref.kind];
       return <li key={key}>
-        <OrganizationContentPreview item={item} reference={ref} />
+        <OrganizationContentPreview item={item} reference={ref} library={library} />
         <OrganizationStandardSelect reference={ref} library={library} disabled={disabled}
           onChange={(next) => onChange(selected.map((entry, position) => position === index ? next : entry))} />
         <div className="practice-organization-actions">
@@ -104,11 +109,11 @@ export default function OrganizationContentPicker({ label, library, selected, ex
     <label>Bibliotheksinhalt <select value={current ? choice : ""} onChange={(event) => setChoice(event.target.value)} disabled={disabled}>
       <option value="">{options.length ? "Inhalt auswählen" : "Keine passenden Inhalte"}</option>
       {options.map((item) => <option key={contentKey(item)} value={contentKey(item)}>
-        {organizationContentLabel(item)}
+        {organizationContentLabel(item, library)}
           {item.notices.length ? ` · ${item.notices.join(", ")}` : ""}
       </option>)}
     </select></label>
-    {current && <OrganizationContentPreview item={current} reference={current} />}
+    {current && <OrganizationContentPreview item={current} reference={current} library={library} />}
     <button type="button" disabled={disabled || !current || selected.length >= 100} onClick={() => {
       if (!current) return;
       onChange([...selected, contentReference(current)]);

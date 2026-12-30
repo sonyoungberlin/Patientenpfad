@@ -336,8 +336,8 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
       expect.objectContaining({ ...profile, notices: ["Kein veröffentlichter Praxisstandard verknüpft"] }),
       expect.objectContaining({ ...delegated, description: null }),
       expect.objectContaining({ ...linked, standards: [expect.objectContaining({ implementation: "Material bereitstellen" })] }),
-      expect.objectContaining({ kind: "process", id: processEntry.id, origin: expect.stringContaining("series-a") }),
-      expect.objectContaining({ kind: "process", id: "process-2", origin: expect.stringContaining("series-b") }),
+      expect.objectContaining({ kind: "process", id: processEntry.id, origin: "Praxiskatalog" }),
+      expect.objectContaining({ kind: "process", id: "process-2", origin: "Praxiskatalog" }),
     ]));
     expect(library.find((item: { id: string }) => item.id === delegated.id)).not.toHaveProperty("standards");
     expect(library).not.toContainEqual(expect.objectContaining(unmarked));

@@ -34,7 +34,7 @@ export default function OrganizationReplacementEditor({ rules, tasks, groups, ar
     <summary>Ersatz- und Ausfallvorgaben ({rules.length})</summary>
     {rules.map((rule) => <fieldset key={rule.id} disabled={busy}>
       <legend>{rule.absenceResponse ? `Ausfall: ${absenceLabel(rule.absenceResponse.outcome)}` : rule.action ? itemFor(rule.action)?.title ?? rule.action.id : "Alternative Zuständigkeit"}</legend>
-      {rule.action && <OrganizationContentPreview item={itemFor(rule.action)} reference={rule.action} />}
+      {rule.action && <OrganizationContentPreview item={itemFor(rule.action)} reference={rule.action} library={library} />}
       <label>Gilt für <select value={rule.task ? contentKey(rule.task) : ""} onChange={(event) => change(rule.id, { task: tasks.find((task) => contentKey(task) === event.target.value) ?? null })}>
         <option value="">Gesamtes Aufgabenpaket</option>
         {rule.task && !tasks.some((task) => contentKey(task) === contentKey(rule.task!)) && <option value={contentKey(rule.task)}>{itemFor(rule.task)?.title ?? rule.task.id} (nicht mehr im Paket)</option>}

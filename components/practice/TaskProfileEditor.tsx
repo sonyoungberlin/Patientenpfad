@@ -59,7 +59,7 @@ export default function TaskProfileEditor({ saved, groups, templates, library, b
     const canConfirm = !busy && (profile.confirmed.length < 500 || wasConfirmed);
     const canExclude = !busy && profile.excluded.length < 500;
     return <li key={key}>
-      <OrganizationContentPreview item={item} reference={ref} />
+      <OrganizationContentPreview item={item} reference={ref} library={library} />
       {origins.length > 0 ? <p>Herkunft: {origins.map(({ label }) => label).join(" · ")}</p> : <p>Nicht mehr in den gewählten Grundlagen.</p>}
       {display === "pending" && <div className="practice-organization-actions">
         {wasConfirmed && <span>Herkunft geändert</span>}

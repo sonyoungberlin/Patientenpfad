@@ -83,7 +83,7 @@ export async function readOrganizationLibrary(practiceId: string, refs: Organiza
       ...(!entry.is_current_version ? ["Durch neuere Fassung ersetzt"] : []),
     ];
     items.push({ kind: "process", id: entry.id, title: entry.title, description: entry.description,
-      version: entry.version, origin: `Praxiskatalog · Reihe ${entry.catalog_case_id}`, selectable: notices.length === 0, availableForPlan: entry.is_catalog_active, notices, standards: projectStandards(snapshot) });
+      version: entry.version, origin: "Praxiskatalog", selectable: notices.length === 0, availableForPlan: entry.is_catalog_active, notices, standards: projectStandards(snapshot) });
   }
 
   const marked = new Map(centralCheckpoints.filter((checkpoint) => checkpoint.organizationallyDelegable).map((checkpoint) => [checkpoint.id, checkpoint]));
@@ -101,7 +101,7 @@ export async function readOrganizationLibrary(practiceId: string, refs: Organiza
         const selectable = entry.is_catalog_active && entry.is_current_version;
         if (!requestedVersions.has(contentVersionKey(linked)) && !(browse && selectable)) continue;
         items.push({ ...linked, version: entry.version, selectable, availableForPlan: entry.is_catalog_active,
-          origin: `Zentrale Bibliothek · Praxisstandard ${entry.title} · Reihe ${entry.catalog_case_id}`,
+          origin: "Zentrale Bibliothek",
           notices: !entry.is_catalog_active ? ["Verknüpfte Standardfassung deaktiviert"] :
             entry.is_current_version ? ["Veröffentlichter Praxisstandard verknüpft"] : ["Ältere Standardfassung"],
           standards: projectStandards(entry.snapshot) });
@@ -138,7 +138,7 @@ export async function readOrganizationLibrary(practiceId: string, refs: Organiza
     const availableForPlan = chain.status === "READY" && Boolean(complete) && !inactiveSteps;
     if (steps.some((step) => !entryById.get(step.processId)?.is_current_version)) notices.push("Enthält ältere Prozessfassungen");
     items.push({ kind: "chain", id: chain.id, title: chain.name, description: null,
-      version: chain.version, origin: `Praxisbibliothek · Kettenfassung ${chain.id}`, selectable, availableForPlan, notices, steps: complete ? steps : undefined });
+      version: chain.version, origin: "Praxisbibliothek", selectable, availableForPlan, notices, steps: complete ? steps : undefined });
   }
 
   return items.sort((left, right) => left.title.localeCompare(right.title, "de"));

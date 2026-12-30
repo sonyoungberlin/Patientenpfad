@@ -800,7 +800,7 @@ function TemplateEditor({ template, groups, areas, library, blocks, people, busy
             const item = libraryByKey.get(contentVersionKey(ref));
             const isOmitted = omissionsByKey.has(key);
             return <div key={key}>
-              <OrganizationContentPreview reference={ref} item={item} />
+              <OrganizationContentPreview reference={ref} item={item} library={library} />
               <label className="practice-organization-check"><input type="checkbox" checked={isOmitted} disabled={busy}
                 onChange={(event) => changeContent(placement.groupId, { omittedContent: event.target.checked ? [...omitted, ref] : omitted.filter((entry) => contentKey(entry) !== key) })} />
                 {item?.title ?? "Inhalt"} in dieser Vorlage auslassen{!defaultKeys.has(key) ? " (nicht mehr in der Gruppe)" : ""}

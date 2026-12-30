@@ -2,11 +2,24 @@
 
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { organizationContentLabel } from "@/components/practice/OrganizationContentPicker";
 import OrganizationSettingsClient from "@/components/practice/OrganizationSettingsClient";
 import type { TaskProfile } from "@/lib/practiceOrganization/taskProfile";
 import type { OrganizationRuleDefinition } from "@/lib/practiceOrganization/validation";
 
 type RuleFixture = { id: string; is_active: boolean; definition: OrganizationRuleDefinition | null };
+
+describe("Beschriftung von Organisationsinhalten", () => {
+  it("lässt Reihenherkunft im Standardlabel weg und nutzt sie nur zur Unterscheidung", () => {
+    const process = { id: "process-1", kind: "process" as const, title: "Neupatient", description: null,
+      version: 1, origin: "Praxiskatalog", selectable: true, availableForPlan: true, notices: [] };
+    const duplicate = { ...process, id: "process-2", origin: "Zentrale Bibliothek" };
+
+    expect(organizationContentLabel(process)).toBe("Neupatient · Arbeitsprozess · Fassung 1");
+    expect(organizationContentLabel(process, [process, duplicate])).toBe("Neupatient · Arbeitsprozess · Praxiskatalog · Fassung 1");
+  });
+});
+
 let ruleOverride: RuleFixture[] | null = null;
 let profileOverride: Record<string, TaskProfile | null> = {};
 

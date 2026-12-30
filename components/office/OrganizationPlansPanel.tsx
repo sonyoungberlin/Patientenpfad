@@ -1347,7 +1347,7 @@ function ContentPicker({ items, selected, tasks, onChange, label }: { items: Lib
     const key = contentKey(item);
     const selectedRef = selectedByKey.get(key);
     return <div className="organization-content-option" key={key}>
-      <label title={item.notices.join(" · ")}><input type="checkbox" checked={!!selectedRef} onChange={() => onChange(selectedRef ? selected.filter((ref) => contentKey(ref) !== key) : [...selected, contentReference(item)])} />{organizationContentLabel(item)}{item.notices.length > 0 && <small>{item.notices.join(", ")}</small>}</label>
+      <label title={item.notices.join(" · ")}><input type="checkbox" checked={!!selectedRef} onChange={() => onChange(selectedRef ? selected.filter((ref) => contentKey(ref) !== key) : [...selected, contentReference(item)])} />{organizationContentLabel(item, items)}{item.notices.length > 0 && <small>{item.notices.join(", ")}</small>}</label>
       {selectedRef && <OrganizationStandardSelect reference={selectedRef} library={items}
         onChange={(next) => onChange(selected.map((ref) => contentKey(ref) === key ? next : ref))} />}
       {(item.description || item.standards?.length || item.steps?.length) && <details><summary>Inhalt ansehen</summary>

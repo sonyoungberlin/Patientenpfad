@@ -61,7 +61,7 @@ export default function OrganizationPlanTasks({ id, content, entries, inheritedI
       const update = (fields: Partial<OrganizationPlanTaskInput>) => changeTasks(tasks.map((entry, entryIndex) => entryIndex === index ? { ...entry, ...fields } : entry));
       return <fieldset key={task.fromPackage ? `standard:${contentKey(task.ref)}` : task.id} className="organization-plan-function">
         <legend>{title}{task.replacementId ? " (Ersatzhandlung)" : ""}</legend>
-        <OrganizationContentPreview item={item} reference={task.ref} />
+        <OrganizationContentPreview item={item} reference={task.ref} library={library} />
         {!task.fromPackage && !task.replacementId && <OrganizationStandardSelect reference={task.ref} library={library} onChange={(ref) => update({ ref })} />}
         <label>Kontext<input value={task.context} maxLength={200} onChange={(event) => update({ context: event.target.value })} /></label>
         <label>Aufgabenzuständigkeit<select value={task.assignedPersonId ?? (task.needsReassignment ? "__open__" : "")} onChange={(event) => {
@@ -90,7 +90,7 @@ export default function OrganizationPlanTasks({ id, content, entries, inheritedI
         return targets.map((target) => {
           const adopted = tasks.some((task) => task.replacementId === rule.id && task.replacesTaskId === target?.id);
           return <div key={JSON.stringify([rule.id, target?.id])}>
-          {actionRef && <OrganizationContentPreview item={rule.available === false ? undefined : action ?? undefined} reference={actionRef} />}
+          {actionRef && <OrganizationContentPreview item={rule.available === false ? undefined : action ?? undefined} reference={actionRef} library={library} />}
           <p>{targetTitle ?? "Gesamtes Aufgabenpaket"}{target?.context && ` · ${target.context}`}{rule.groupName && ` · Alternative Gruppe: ${rule.groupName}`}{rule.areaName && ` · Alternativer Funktionsbereich: ${rule.areaName}`}</p>
           {actionRef && <button type="button" disabled={adopted || rule.available === false || !action?.availableForPlan || tasks.length >= 200 ||
             (actionRef.kind === "delegated-task" && tasks.some(({ ref }) => contentKey(ref) === contentKey(actionRef)))}
