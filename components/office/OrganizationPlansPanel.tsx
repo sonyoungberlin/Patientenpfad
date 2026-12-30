@@ -16,6 +16,7 @@ import { formatOrganizationTaskTime, organizationPlanOptionLabel, organizationTa
 import OrganizationPlanVariantControls, { type VariantPerson } from "./OrganizationPlanVariantControls";
 import OrganizationPlanStaffingPanel from "./OrganizationPlanStaffingPanel";
 import OrganizationPlanUserResponse, { type OperationalTask } from "./OrganizationPlanUserResponse";
+import OrganizationPlanPicker, { type OrganizationPlanListItem } from "./OrganizationPlanPicker";
 import { selectOrganizationPlanRules } from "@/lib/office/planning/organizationPlanRuleSelection";
 import type { OrganizationPlanRuleSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
 import { materializeStandardOrganization, materializeTaskTimings } from "@/lib/office/planning/organizationPlanTemplateApplication";
@@ -193,6 +194,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
 }) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [plans, setPlans] = useState<PlanListItem[]>([]);
+  const [planListRevision, setPlanListRevision] = useState(0);
   const planRequest = useRef<AbortController | null>(null);
   const [pendingPlanId, setPendingPlanId] = useState<string | null>(null);
   const confirmationTrigger = useRef<HTMLElement | null>(null);
@@ -208,6 +210,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
   const [variantSavedMessage, setVariantSavedMessage] = useState("");
   const draft = variant?.draft ?? regularDraft;
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [loadedPlanTitle, setLoadedPlanTitle] = useState<string | null>(null);
   const [version, setVersion] = useState<number | null>(null);
   const [dirty, setDirty] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -254,6 +257,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     const result = await response.json();
     if (!response.ok || !result.ok) throw new Error(result.error ?? "Pläne konnten nicht geladen werden.");
     setPlans(result.plans as PlanListItem[]);
+    setPlanListRevision((current) => current + 1);
   }
 
   useEffect(() => {
@@ -574,6 +578,54 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     if (discard) void loadPlan(pendingPlanId);
   }
 
+  function confirmPickerMutation(id: string, action: "archive" | "delete"): boolean {
+    if (selectedId !== id || (!dirty && !userAbsence)) return true;
+    const actionLabel = action === "archive" ? "archiviert" : "endgültig gelöscht";
+    return window.confirm(`Der geöffnete Plan und seine ungespeicherten Änderungen werden ${actionLabel}. Fortfahren?`);
+  }
+
+  function clearSelectedPlan() {
+    setSelectedId(null);
+    setLoadedPlanTitle(null);
+    setVersion(null);
+    setDraft(catalog ? currentStandardDraft(catalog, regularDraft.startDate, regularDraft.endDate)
+      : emptyDraft(regularDraft.startDate, regularDraft.endDate));
+    setDirty(false);
+    setVersionConflict(false);
+    setStaffingMode(false);
+    setVariant(null);
+    setUserAbsence(null);
+    setUserSavedMessage("");
+    setError("");
+    setFailedPlan(null);
+    setExpandedGroups([]);
+    setCopyTarget(null);
+    setCopyFeedback("");
+    setBaselineFeedback("");
+  }
+
+  function updatePickedPlan(plan: OrganizationPlanListItem) {
+    setPlans((current) => {
+      const existing = current.find(({ id }) => id === plan.id);
+      const updated = { id: plan.id, title: plan.title, start_date: plan.start_date, end_date: plan.end_date,
+        source_template_title: plan.source_template_title, version: plan.version, updated_at: plan.updated_at };
+      return existing ? current.map((entry) => entry.id === plan.id ? updated : entry) : [updated, ...current];
+    });
+    if (selectedId !== plan.id) return;
+    if (plan.archived_at) {
+      clearSelectedPlan();
+      return;
+    }
+    setVersion(plan.version);
+    if (draft.title === loadedPlanTitle) setDraft((current) => ({ ...current, title: plan.title }));
+    setLoadedPlanTitle(plan.title);
+  }
+
+  function deletePickedPlan(id: string) {
+    setPlans((current) => current.filter((plan) => plan.id !== id));
+    if (selectedId === id) clearSelectedPlan();
+  }
+
   async function loadPlan(id: string | null) {
     planRequest.current?.abort();
     setFailedPlan(null);
@@ -581,7 +633,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
       setOpeningId(null);
       setStaffingMode(false);
       setUserAbsence(null); setUserSavedMessage("");
-      setSelectedId(null); setVersion(null); setDraft(catalog ? currentStandardDraft(catalog, regularDraft.startDate, regularDraft.endDate) : emptyDraft(regularDraft.startDate, regularDraft.endDate)); setDirty(false); setError(""); setVersionConflict(false); setExpandedGroups([]); setCopyTarget(null); setCopyFeedback("");
+      setSelectedId(null); setLoadedPlanTitle(null); setVersion(null); setDraft(catalog ? currentStandardDraft(catalog, regularDraft.startDate, regularDraft.endDate) : emptyDraft(regularDraft.startDate, regularDraft.endDate)); setDirty(false); setError(""); setVersionConflict(false); setExpandedGroups([]); setCopyTarget(null); setCopyFeedback("");
       return;
     }
     const request = new AbortController();
@@ -594,7 +646,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
       if (request.signal.aborted) return;
       const plan = result.plan as PlanRecord;
       const next = planToDraft(plan);
-      setSelectedId(plan.id); setVersion(plan.version); setDraft(next); setDirty(false); setError(""); setVersionConflict(false);
+      setSelectedId(plan.id); setLoadedPlanTitle(plan.title); setVersion(plan.version); setDraft(next); setDirty(false); setError(""); setVersionConflict(false);
       setStaffingMode(Boolean(catalog?.canDelete && plan.snapshot.regularStaffing));
       setUserAbsence(null); setUserSavedMessage("");
       if (catalog?.canDelete && plan.snapshot.strategicVariant) {
@@ -735,7 +787,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
         throw new Error(result.error ?? "Plan konnte nicht gespeichert werden.");
       }
       const plan = result.plan as PlanRecord;
-      setSelectedId(plan.id); setVersion(plan.version); setDraft(planToDraft(plan)); setDirty(false); setVersionConflict(false);
+      setSelectedId(plan.id); setLoadedPlanTitle(plan.title); setVersion(plan.version); setDraft(planToDraft(plan)); setDirty(false); setVersionConflict(false);
       setBaselineFeedback(result.baselineWarning ?? (draft.workloadBaselineAction === "capture" && plan.snapshot.workloadBaseline
         ? `Dienstplanstand mit ${plan.snapshot.workloadBaseline.intervals.length} geplanten Intervallen bestätigt.`
         : ""));
@@ -770,7 +822,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
       if (!response.ok || !result.ok) throw new Error(result.error ?? "Operativer Plan konnte nicht separat gespeichert werden.");
       const plan = result.plan as PlanRecord;
       setPlans((current) => [plan, ...current.filter((entry) => entry.id !== plan.id)]);
-      setSelectedId(plan.id); setVersion(plan.version); setDraft(planToDraft(plan)); setDirty(false);
+      setSelectedId(plan.id); setLoadedPlanTitle(plan.title); setVersion(plan.version); setDraft(planToDraft(plan)); setDirty(false);
       setUserAbsence(null);
       setUserSavedMessage(isExistingOperationalPlan
         ? `„${plan.title}“ wurde aktualisiert. Die vorgesehene Organisation blieb unverändert.`
@@ -826,7 +878,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
       const plan = result.plan as PlanRecord;
       setPlans((current) => [plan, ...current]);
       if (dirty) setCopyFeedback("Kopie aus dem gespeicherten Stand erstellt. Der aktuelle Entwurf blieb unverändert.");
-      else { setSelectedId(plan.id); setVersion(plan.version); setDraft(planToDraft(plan)); setDirty(false); }
+      else { setSelectedId(plan.id); setLoadedPlanTitle(plan.title); setVersion(plan.version); setDraft(planToDraft(plan)); setDirty(false); }
       setCopyTarget(null);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Kopie konnte nicht angelegt werden."); }
     finally { setSaving(false); }
@@ -983,7 +1035,6 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
       endDate={draft.endDate}
       operationalPlanTitle={draft.baseSnapshot?.operationalPlan ? draft.title
         : `Operativ · ${plans.find((plan) => plan.id === selectedId)?.title ?? draft.title}`.slice(0, 100)}
-      plans={plans}
       selectedId={selectedId}
       tasks={operationalTasks}
       people={catalog.people}
@@ -1054,7 +1105,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
         }}
         onSaved={(plan) => {
           const next = planToDraft(plan);
-          setSelectedId(plan.id); setVersion(plan.version); setDraft(next); setDirty(false); setStaffingMode(true);
+          setSelectedId(plan.id); setLoadedPlanTitle(plan.title); setVersion(plan.version); setDraft(next); setDirty(false); setStaffingMode(true);
           setPlans((current) => [{ id: plan.id, title: plan.title, start_date: plan.start_date, end_date: plan.end_date,
             source_template_title: plan.source_template_title, version: plan.version, updated_at: plan.updated_at }, ...current.filter(({ id }) => id !== plan.id)]);
           void loadPlans();
@@ -1093,11 +1144,17 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
 
       <div className={variant ? undefined : ownerStrategy && strategicStep === "compare" ? "organization-plan-layout organization-plan-layout-single" : "organization-plan-layout"} hidden={Boolean(staffingMode || savedStaffingPlan) || ownerStrategy && strategicStep === "team"}>
         {!variant && (!ownerStrategy || strategicStep === "wish" || strategicStep === "variants") && <aside className="organization-plan-list" aria-label="Gespeicherte Pläne">
-          <label htmlFor="organization-plan-select">Plan öffnen</label>
-          <select id="organization-plan-select" value={openingId ?? selectedId ?? ""} disabled={saving} onChange={(event) => void switchPlan(event.target.value || null)}>
-            <option value="">Neuer Plan</option>
-            {plans.map((plan) => <option value={plan.id} key={plan.id}>{organizationPlanOptionLabel(plan)}</option>)}
-          </select>
+          {ownerStrategy ? <OrganizationPlanPicker canManage selectedId={openingId ?? selectedId} startDate={draft.startDate}
+            endDate={draft.endDate} busy={saving || Boolean(pendingPlanId)} opening={Boolean(openingId)} refreshKey={planListRevision}
+            onSelect={(id) => void switchPlan(id)} onCreateNew={() => void switchPlan(null)}
+            onPlanUpdated={updatePickedPlan} onPlanDeleted={deletePickedPlan}
+            onBeforePlanMutation={confirmPickerMutation} /> : <>
+            <label htmlFor="organization-plan-select">Plan öffnen</label>
+            <select id="organization-plan-select" value={openingId ?? selectedId ?? ""} disabled={saving} onChange={(event) => void switchPlan(event.target.value || null)}>
+              <option value="">Neuer Plan</option>
+              {plans.map((plan) => <option value={plan.id} key={plan.id}>{organizationPlanOptionLabel(plan)}</option>)}
+            </select>
+          </>}
           {openingId && <p role="status">Plan wird geöffnet …</p>}
           {failedPlan && <p role="alert">{failedPlan.message} <button type="button" onClick={() => void switchPlan(failedPlan.id)}>Erneut versuchen</button></p>}
           {selectedId && !openingId && <button type="button" disabled={saving} onClick={() => void switchPlan(selectedId)}>Gespeicherten Stand neu laden</button>}

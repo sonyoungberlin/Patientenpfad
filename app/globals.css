@@ -1428,6 +1428,30 @@ summary {
 
 .organization-plan-list > p,
 .organization-plan-version { margin: 0; color: var(--muted-foreground); font-size: 0.82rem; }
+.organization-plan-picker { display: grid; gap: 0.65rem; min-width: 0; }
+.organization-plan-picker-tabs { display: flex; flex-wrap: wrap; gap: 0.25rem; padding-bottom: 0.45rem; border-bottom: 1px solid var(--border); }
+.organization-plan-picker-tabs button { flex: 1 1 auto; min-width: 0; padding: 0.4rem 0.55rem; white-space: normal; }
+.organization-plan-picker-tabs button[aria-pressed="true"] { border-color: #4c7566; background: #e8f1ec; color: #244b3e; font-weight: 700; }
+.organization-plan-picker-period { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.45rem; }
+.organization-plan-picker-period label,
+.organization-plan-picker-archived { display: flex; align-items: center; gap: 0.4rem; min-width: 0; font-size: 0.82rem; }
+.organization-plan-picker-period input[type="date"] { width: 100%; min-width: 0; min-height: 2.35rem; padding: 0.35rem; border: 1px solid var(--border); border-radius: 4px; font: inherit; }
+.organization-plan-picker-period > button { grid-column: 1 / -1; justify-self: start; }
+.organization-plan-picker-archived { width: fit-content; }
+.organization-plan-picker-new,
+.organization-plan-picker-more { justify-self: start; }
+.organization-plan-picker-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.organization-plan-picker-list li { min-width: 0; padding: 0.5rem 0; border-top: 1px solid var(--border); }
+.organization-plan-picker-list li[aria-current="true"] { padding-left: 0.55rem; border-left: 3px solid #4c7566; background: #f0f5f2; }
+.organization-plan-picker-open { display: grid; gap: 0.2rem; width: 100%; min-width: 0; padding: 0.3rem 0.25rem; border: 0; background: transparent; text-align: left; overflow-wrap: anywhere; }
+.organization-plan-picker-open strong { font-weight: 650; }
+.organization-plan-picker-open small { color: var(--muted-foreground); font-size: 0.78rem; }
+.organization-plan-picker-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; padding: 0.25rem; }
+.organization-plan-picker-actions form { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: end; gap: 0.4rem; }
+.organization-plan-picker-actions form label { display: grid; flex: 1 1 12rem; gap: 0.2rem; font-size: 0.8rem; }
+.organization-plan-picker-actions input { width: 100%; min-width: 0; min-height: 2.3rem; padding: 0.35rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; font: inherit; }
+.organization-plan-picker-actions .button-danger { color: #8d3935; }
+.organization-plan-picker-empty { margin: 0; padding: 0.45rem 0; color: var(--muted-foreground); font-size: 0.82rem; }
 .organization-template-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0.4rem; margin-top: 0.55rem; padding-top: 0.7rem; border-top: 1px solid var(--border); }
 .organization-template-list > strong { grid-column: 1 / -1; }
 .organization-template-list > button { display: block; box-sizing: border-box; width: 100%; min-width: 0; white-space: normal; text-align: left; overflow-wrap: anywhere; }

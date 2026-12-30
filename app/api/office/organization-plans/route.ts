@@ -93,20 +93,43 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    const from = request.nextUrl.searchParams.get("from");
-    const until = request.nextUrl.searchParams.get("until");
+    const params = request.nextUrl.searchParams;
+    const from = params.get("from");
+    const until = params.get("until");
+    const kind = params.get("kind");
+    const archived = params.get("archived") === "true";
+    const page = Number(params.get("page") ?? 1);
+    const pageSize = Number(params.get("pageSize") ?? 30);
+    const isOwner = getCurrentPracticeRole(auth.account) === PracticeRole.OWNER;
+    if (kind && !["wish", "staffing", "operational", "variant"].includes(kind)) return invalidInput();
+    if (archived && !isOwner) return NextResponse.json({ ok: false, error: "Archivierte Pläne können nur von der Praxisleitung angezeigt werden." }, { status: 403 });
+    if (!Number.isInteger(page) || page < 1 || page > 10_000 || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 50) return invalidInput();
     if ((from && !validDateKey(from)) || (until && !validDateKey(until)) || (from && until && until < from)) return invalidInput();
-    const plans = await prisma.practiceOrganizationPlan.findMany({
+    const tagged = (key: string): Prisma.PracticeOrganizationPlanWhereInput => ({
+      snapshot: { path: [key], not: Prisma.JsonNull },
+    });
+    const kindFilter: Prisma.PracticeOrganizationPlanWhereInput | undefined = kind === "staffing" ? tagged("regularStaffing")
+      : kind === "operational" ? tagged("operationalPlan")
+        : kind === "variant" ? tagged("strategicVariant")
+          : kind === "wish" ? { NOT: [tagged("regularStaffing"), tagged("operationalPlan"), tagged("strategicVariant")] }
+            : undefined;
+    const rows = await prisma.practiceOrganizationPlan.findMany({
       where: {
         practice_id: practiceId,
+        archived_at: archived ? { not: null } : null,
         ...(from ? { end_date: { gte: new Date(`${from}T00:00:00.000Z`) } } : {}),
         ...(until ? { start_date: { lte: new Date(`${until}T00:00:00.000Z`) } } : {}),
+        ...(kindFilter ?? {}),
       },
       orderBy: [{ start_date: "desc" }, { updated_at: "desc" }],
-      select: { id: true, title: true, start_date: true, end_date: true, source_template_title: true, updated_at: true, version: true },
-      take: 100,
+      select: { id: true, title: true, start_date: true, end_date: true, source_template_title: true,
+        updated_at: true, version: true, archived_at: true, snapshot: true },
+      skip: (page - 1) * pageSize,
+      take: pageSize + 1,
     });
-    return NextResponse.json({ ok: true, plans });
+    const hasMore = rows.length > pageSize;
+    const plans = rows.slice(0, pageSize).map(({ snapshot, ...plan }) => ({ ...plan, kind: organizationPlanKind(snapshot) }));
+    return NextResponse.json({ ok: true, plans, page, pageSize, hasMore, nextPage: hasMore ? page + 1 : null });
   } catch {
     return unavailable();
   }
@@ -316,6 +339,14 @@ function parseNullableId(value: unknown): string | null | undefined {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function organizationPlanKind(snapshot: unknown): "wish" | "staffing" | "operational" | "variant" {
+  if (!isRecord(snapshot)) return "wish";
+  if (snapshot.regularStaffing !== undefined) return "staffing";
+  if (snapshot.operationalPlan !== undefined) return "operational";
+  if (snapshot.strategicVariant !== undefined) return "variant";
+  return "wish";
 }
 
 function invalidInput() { return NextResponse.json({ ok: false, error: "Eingaben sind ungültig oder unvollständig." }, { status: 422 }); }

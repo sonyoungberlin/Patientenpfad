@@ -1237,11 +1237,13 @@ model PracticeOrganizationPlan {
   source_template_title String?
   snapshot             Json
   version              Int      @default(1)
+  archived_at          DateTime?
   created_at           DateTime @default(now())
   updated_at           DateTime @updatedAt
 
   @@unique([id, practice_id])
   @@index([practice_id, start_date, end_date])
+  @@index([practice_id, archived_at, start_date, end_date], map: "PracticeOrganizationPlan_practice_archived_period_idx")
 }
 
 /// Wiederverwendbarer praxisbezogener Baustein für die interne Dokumentation.

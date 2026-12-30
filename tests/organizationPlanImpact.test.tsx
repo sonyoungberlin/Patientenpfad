@@ -13,6 +13,10 @@ import type { PlanningDataResult } from "@/lib/office/planning/types";
 import OrganizationPlanImpact from "@/components/office/OrganizationPlanImpact";
 import * as impactAnalysis from "@/lib/office/planning/impactAnalysis";
 
+beforeEach(() => {
+  globalThis.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ ok: true, plans: [], page: 1, hasMore: false }) } as Response));
+});
+
 const detailsByTitle = (container: ParentNode, title: string) => [...container.querySelectorAll("details")]
   .find((element) => element.firstChild?.textContent === title)!;
 const openDetails = (details: HTMLDetailsElement) => act(async () => {
@@ -22,6 +26,12 @@ const openDetails = (details: HTMLDetailsElement) => act(async () => {
 const buttonByName = (container: ParentNode, title: string) => [...container.querySelectorAll("button")]
   .find((button) => button.textContent === title || button.getAttribute("aria-label") === title);
 const clickButton = (container: ParentNode, title: string) => act(async () => { buttonByName(container, title)!.click(); });
+const openSavedPlan = async (container: ParentNode, title: string, category?: string) => {
+  if (category) await clickButton(container, category);
+  const row = [...container.querySelectorAll<HTMLLIElement>(".organization-plan-picker-list li")]
+    .find((item) => item.querySelector("strong")?.textContent === title);
+  await act(async () => row?.querySelector<HTMLButtonElement>(".organization-plan-picker-open")?.click());
+};
 const inputByLabel = (container: ParentNode, title: string) => [...container.querySelectorAll("label")]
   .find((label) => label.firstChild?.textContent?.trim() === title)?.querySelector("input");
 const enter = (input: HTMLInputElement, value: string) => act(async () => {
@@ -118,6 +128,89 @@ it("führt OWNER durch Wunschorganisation, Team und Ist-Abgleich ohne frühen Di
   }
 });
 
+it("verwaltet OWNER-Pläne inline mit Versionsschutz und schützt den aktiven Entwurf", async () => {
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const originalFetch = globalThis.fetch;
+  const originalConfirm = window.confirm;
+  const day = "2026-12-28";
+  const snapshot = { snapshotVersion: 2 as const, workloadBaseline: null, groups: [], ungroupedFunctions: [], taskProfiles: [], organizationRules: [] };
+  const catalog = { ok: true, people: [], areas: [], groups: [], templates: [], library: [], taskProfiles: [],
+    organizationRules: [], canDelete: true, timeZone: "Europe/Berlin" };
+  let plan = { id: "managed-plan", title: "Verwaltungsplan", start_date: day, end_date: day, time_zone: "Europe/Berlin",
+    note: null, source_template_id: null, source_template_title: null, snapshot, version: 1, updated_at: day, archived_at: null as string | null };
+  let allowConfirmation = false;
+  window.confirm = jest.fn(() => allowConfirmation);
+  const fetchMock = jest.fn(async (path: string, options?: RequestInit) => ({ ok: true, json: async () => {
+    if (path.includes("catalog=1")) return catalog;
+    if (path === "/api/office/organization-plans/managed-plan" && options?.method === "PATCH") {
+      const body = JSON.parse(options.body as string) as { action: string; title?: string; version: number };
+      plan = { ...plan, title: body.action === "rename" ? body.title! : plan.title,
+        archived_at: body.action === "archive" ? day : body.action === "restore" ? null : plan.archived_at,
+        version: body.version + 1 };
+      return { ok: true, plan };
+    }
+    if (path === "/api/office/organization-plans/managed-plan" && options?.method === "DELETE") {
+      return { ok: true };
+    }
+    if (path === "/api/office/organization-plans/managed-plan") return { ok: true, plan };
+    if (path.startsWith("/api/office/organization-plans?")) {
+      const params = new URLSearchParams(path.split("?")[1]);
+      const wantsArchived = params.get("archived") === "true";
+      const visible = Boolean(plan.archived_at) === wantsArchived;
+      return { ok: true, plans: visible ? [{ ...plan, kind: "wish" }] : [], page: 1, hasMore: false };
+    }
+    if (path === "/api/office/organization-plans") return { ok: true, plans: [plan] };
+    return { ok: true, data: { status: "demo", provider: null, people: [], shifts: [] } };
+  } }));
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<OrganizationPlansPanel initialStartDate={day} initialEndDate={day} />));
+    await clickButton(container, "Operative Pläne");
+    const periodInputs = container.querySelectorAll<HTMLInputElement>(".organization-plan-picker-period input");
+    await enter(periodInputs[0], "2026-12-27");
+    await enter(periodInputs[1], "2026-12-29");
+    const operationalRequestsBeforeApply = fetchMock.mock.calls.filter(([path]) => path.includes("kind=operational")).length;
+    await clickButton(container, "Zeitraum anwenden");
+    expect(fetchMock.mock.calls.filter(([path]) => path.includes("kind=operational")).length).toBe(operationalRequestsBeforeApply + 1);
+    expect(fetchMock.mock.calls.some(([path]) => path.includes("kind=operational") && path.includes("from=2026-12-27") && path.includes("until=2026-12-29"))).toBe(true);
+    await clickButton(container, "Wunschorganisation");
+    await openSavedPlan(container, plan.title);
+    await enter(inputByLabel(container, "Titel")!, "Entwurfstitel");
+    await clickButton(container, "Archivieren");
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("ungespeicherten Änderungen"));
+    expect(fetchMock.mock.calls.some(([path, options]) => path.endsWith("managed-plan") && options?.method === "PATCH")).toBe(false);
+
+    await clickButton(container, "Umbenennen");
+    const renameForm = container.querySelector<HTMLFormElement>(".organization-plan-picker-actions form")!;
+    await enter(renameForm.querySelector("input")!, "Umbenannt");
+    await act(async () => renameForm.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    expect(plan).toMatchObject({ title: "Umbenannt", version: 2 });
+    expect(container.querySelector(".organization-plan-picker-open strong")?.textContent).toBe("Umbenannt");
+
+    allowConfirmation = true;
+    await clickButton(container, "Archivieren");
+    expect(plan).toMatchObject({ archived_at: day, version: 3 });
+    expect(inputByLabel(container, "Titel")?.value).toBe("Direkter Organisationsabgleich");
+    const archivedToggle = container.querySelector<HTMLInputElement>(".organization-plan-picker-archived input")!;
+    await act(async () => archivedToggle.click());
+    await clickButton(container, "Wiederherstellen");
+    expect(plan).toMatchObject({ archived_at: null, version: 4 });
+    await openSavedPlan(container, "Umbenannt");
+    await clickButton(container, "Löschen");
+    expect(fetchMock.mock.calls.find(([path, options]) => path.endsWith("managed-plan") && options?.method === "DELETE")?.[1]?.body)
+      .toBe(JSON.stringify({ version: 4 }));
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    globalThis.fetch = originalFetch;
+    window.confirm = originalConfirm;
+    delete environment.IS_REACT_ACT_ENVIRONMENT;
+  }
+});
+
 it("öffnet gespeicherte strategische Varianten ohne doppelte hypothetische Personen", async () => {
   const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   environment.IS_REACT_ACT_ENVIRONMENT = true;
@@ -140,7 +233,7 @@ it("öffnet gespeicherte strategische Varianten ohne doppelte hypothetische Pers
   const root = createRoot(container);
   try {
     await act(async () => root.render(<OrganizationPlansPanel initialStartDate={day} initialEndDate={day} />));
-    await choose(container.querySelector<HTMLSelectElement>("#organization-plan-select")!, plan.id);
+    await openSavedPlan(container, plan.title, "Varianten");
     expect(container.textContent).toContain("Gespeicherte strategische Variante geöffnet.");
     await clickButton(container, "Arbeitsintervall hinzufügen");
     const personOptions = [...container.querySelectorAll<HTMLSelectElement>(".organization-plan-baseline select")]
@@ -177,7 +270,7 @@ it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum s
     startMinuteOfDay: 480, endMinuteOfDay: 600, areaIds: ["area-1"], areaNames: ["Sprechzimmer"], people: [first], note: "", content: [],
     functions: [{ id: "function-1", title: "Telefon", sortOrder: 0, assignedPerson: first, suggestedPerson: null, note: "",
       content: [taskContent], tasks: [{ id: "task-1", content: taskContent, context: "", startMinuteOfDay: null, endMinuteOfDay: null,
-        assignedPerson: first, flexible: true, fromPackage: true as const }], replacements: [replacement] }] }], ungroupedFunctions: [],
+        assignedPerson: first, flexible: false, fromPackage: true as const }], replacements: [replacement] }] }], ungroupedFunctions: [],
     taskProfiles: [{ personId: first.id, included: [content], excluded: [] }, { personId: second.id, included: [content], excluded: [] }], organizationRules: [] };
   const plan = { ...metadata, time_zone: "Europe/Berlin", note: "", source_template_id: null, snapshot, version: 1, updated_at: day };
   const catalog = { ok: true, people: [first, second], areas: [{ id: "area-1", name: "Sprechzimmer" }], groups: [], templates: [], library: [{ ...taskContent,
@@ -209,6 +302,11 @@ it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum s
       return { ok: true, plan: operationalPlan };
     }
     if (path === "/api/office/organization-plans/operational-plan") return { ok: true, plan: operationalPlan ?? plan };
+    if (path.startsWith("/api/office/organization-plans?")) return { ok: true, plans: [
+      { ...metadata, start_date: `${day}T00:00:00.000Z`, end_date: `${day}T00:00:00.000Z`, version: 1, updated_at: `${day}T08:00:00Z`, archived_at: null, kind: "wish" },
+      { ...metadata, id: "same-title", start_date: `${day}T00:00:00.000Z`, end_date: `${day}T00:00:00.000Z`, version: 2, updated_at: `${day}T09:00:00Z`, archived_at: null, kind: "wish" },
+      ...(operationalPlan ? [{ ...operationalPlan, archived_at: null, kind: "operational" }] : []),
+    ], page: 1, hasMore: false };
     if (path === "/api/office/organization-plans") return { ok: true, plans: [
       { ...metadata, version: 1, updated_at: `${day}T08:00:00Z` },
       { ...metadata, id: "same-title", version: 2, updated_at: `${day}T09:00:00Z` },
@@ -224,13 +322,16 @@ it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum s
     await act(async () => root.render(<OrganizationPlansPanel initialStartDate="2026-01-01" initialEndDate="2026-01-01" />));
     expect(container.textContent).toContain("Auf Änderungen reagieren");
     expect(container.textContent).not.toContain("Arbeitszeit-Baseline");
-    const selector = container.querySelector<HTMLSelectElement>(".organization-user-plan-select select")!;
-    const labels = [...selector.options].filter((option) => [plan.id, "same-title"].includes(option.value)).map((option) => option.textContent);
-    expect(labels).toEqual([expect.stringMatching(/gespeichert .+ · Version 1$/), expect.stringMatching(/gespeichert .+ · Version 2$/)]);
-    await choose(selector, plan.id);
+    const planRows = [...container.querySelectorAll<HTMLLIElement>(".organization-plan-picker-list li")];
+    expect(planRows).toHaveLength(2);
+    expect(planRows.map((row) => row.textContent)).toEqual(expect.arrayContaining([
+      expect.stringContaining("Version 1"), expect.stringContaining("Version 2"),
+    ]));
+    const savedPlanButton = planRows.find((row) => row.textContent?.includes("Version 1"))!.querySelector<HTMLButtonElement>(".organization-plan-picker-open")!;
+    await act(async () => savedPlanButton.click());
     expect([...container.querySelectorAll<HTMLInputElement>('.organization-user-absence input[type="date"]')].map((input) => [input.value, input.min, input.max])).toEqual([[day, day, day], [day, day, day]]);
     expect(container.textContent).toContain("Telefonische Rückmeldung");
-    expect(container.querySelector<HTMLAnchorElement>('a[href="/practice/catalog/process-1"]')?.textContent).toContain("Arbeitsprozess öffnen");
+    expect(container.querySelector<HTMLAnchorElement>('a[href="/practice/catalog/process-1"]')?.textContent).toBe("Telefonische Rückmeldung");
     const planningCalls = fetchMock.mock.calls.filter(([path]) => path.startsWith("/api/office/planning?")).length;
     await clickButton(container, "Dienstplan abgleichen");
     expect(fetchMock.mock.calls.filter(([path]) => path.startsWith("/api/office/planning?")).length).toBe(planningCalls + 1);
@@ -278,13 +379,15 @@ it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum s
       expect(teamContainer.querySelector("table thead")?.textContent).toContain("Noch ohne Zuständigkeit");
       const printedRow = [...teamContainer.querySelectorAll("table tbody tr")].find((row) => row.textContent?.includes(taskContent.title));
       expect(printedRow?.textContent).toContain("08:00–10:00");
-      expect(printedRow?.textContent).toContain("Offen · neu zu verteilen");
+      expect(printedRow?.textContent).toContain("Offen");
     } finally {
       await act(async () => teamRoot.unmount());
       teamContainer.remove();
     }
-    await choose(container.querySelector<HTMLSelectElement>(".organization-user-plan-select select")!, plan.id);
-    await choose(container.querySelector<HTMLSelectElement>(".organization-user-plan-select select")!, "operational-plan");
+    await clickButton(container, "Operative Pläne");
+    const operationalRow = [...container.querySelectorAll<HTMLLIElement>(".organization-plan-picker-list li")]
+      .find((row) => row.textContent?.includes("Operativ · Vorgesehene Organisation"));
+    await act(async () => operationalRow?.querySelector<HTMLButtonElement>(".organization-plan-picker-open")?.click());
     expect(container.textContent).toContain("Telefonische Rückmeldung");
     expect(container.textContent).toContain("Offen · neu zu verteilen");
     expect(container.textContent).toContain("08:00–10:00");
@@ -624,7 +727,7 @@ it("schützt Datumsänderungen beim Planöffnen, bewahrt den Entwurf bei Ladefeh
     if (path.endsWith("/saved")) return response({ ok: true, plan: record(saved) });
     if (path.endsWith("/slow")) return new Promise<ReturnType<typeof response>>((resolve) => { releaseSlow = resolve; });
     if (path.endsWith("/retry")) return ++attempts === 1 ? response({ error: "Snapshot nicht lesbar." }, false) : response({ ok: true, plan: record(broken) });
-    if (path === "/api/office/organization-plans") return response({ ok: true, plans: [saved, slow, broken] });
+    if (path === "/api/office/organization-plans" || path.startsWith("/api/office/organization-plans?")) return response({ ok: true, plans: [saved, slow, broken], page: 1, hasMore: false });
     return response({ ok: true, data: { status: "demo", provider: null, people: [], shifts: [] } });
   });
   globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -632,22 +735,22 @@ it("schützt Datumsänderungen beim Planöffnen, bewahrt den Entwurf bei Ladefeh
   const root = createRoot(container);
   try {
     await act(async () => root.render(<OrganizationPlansPanel />));
-    const selector = container.querySelector<HTMLSelectElement>("#organization-plan-select")!;
     const title = () => inputByLabel(container, "Titel")?.value;
     const changedDay = addDays(day, -1);
     await enter(inputByLabel(container, "Von")!, changedDay);
     const dialog = () => container.querySelector('[role="dialog"]')!;
     const savedFetches = () => fetchMock.mock.calls.filter(([path]) => path.endsWith("/saved")).length;
-    await choose(selector, saved.id);
+    await openSavedPlan(container, saved.title);
     expect(dialog().textContent).toContain("Ungespeicherte Änderungen verwerfen?");
     expect(document.activeElement).toBe(buttonByName(dialog(), "Abbrechen"));
     expect(savedFetches()).toBe(0);
     await clickButton(dialog(), "Abbrechen");
     expect(dialog()).toBeNull();
-    expect(selector.value).toBe("");
+    expect([...container.querySelectorAll<HTMLLIElement>(".organization-plan-picker-list li")]
+      .every((row) => row.getAttribute("aria-current") !== "true")).toBe(true);
     expect(inputByLabel(container, "Von")!.value).toBe(changedDay);
     expect(savedFetches()).toBe(0);
-    await choose(selector, saved.id);
+    await openSavedPlan(container, saved.title);
     await clickButton(dialog(), "Änderungen verwerfen");
     expect(dialog()).toBeNull();
     expect(title()).toBe(saved.title);
@@ -657,9 +760,9 @@ it("schützt Datumsänderungen beim Planöffnen, bewahrt den Entwurf bei Ladefeh
     expect(dialog()).toBeNull();
     expect(savedFetches()).toBe(2);
     expect(title()).toBe(saved.title);
-    await choose(selector, slow.id);
+    await openSavedPlan(container, slow.title);
     expect(container.querySelector('[role="status"]')?.textContent).toContain("Plan wird geöffnet");
-    await choose(selector, broken.id);
+    await openSavedPlan(container, broken.title);
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("Snapshot nicht lesbar");
     expect(title()).toBe(saved.title);
     await clickButton(container, "Erneut versuchen");
@@ -710,8 +813,7 @@ it("öffnet einen umfangreichen gespeicherten Plan wiederholt und bündelt 66 Un
     await act(async () => root.render(<OrganizationPlansPanel initialStartDate={day} initialEndDate={day} />));
     for (let attempt = 0; attempt < 3; attempt++) {
       if (attempt > 0) await clickButton(container, "1 · Wunschorganisation");
-      const selector = container.querySelector<HTMLSelectElement>("#organization-plan-select")!;
-      await choose(selector, plan.id);
+      await openSavedPlan(container, plan.title);
       expect(inputByLabel(container, "Titel")?.value).toBe(plan.title);
       await clickButton(container, "3 · Soll–Ist-Abgleich");
       const analysis = detailsByTitle(container, "Soll–Ist-Abgleich");
@@ -738,7 +840,7 @@ it("öffnet einen umfangreichen gespeicherten Plan wiederholt und bündelt 66 Un
       }
       if (attempt < 2) {
         await clickButton(container, "1 · Wunschorganisation");
-        await choose(container.querySelector<HTMLSelectElement>("#organization-plan-select")!, "");
+        await clickButton(container, "Neuen Plan beginnen");
       }
     }
     expect((globalThis.fetch as jest.Mock).mock.calls.filter(([path]) => path.endsWith("/large"))).toHaveLength(3);
@@ -775,11 +877,7 @@ it("füllt fehlende Wissensstände eines historischen Plans nicht aus dem aktuel
   const root = createRoot(container);
   try {
     await act(async () => root.render(<OrganizationPlansPanel />));
-    const selector = container.querySelector<HTMLSelectElement>("#organization-plan-select")!;
-    await act(async () => {
-      selector.value = plan.id;
-      selector.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await openSavedPlan(container, plan.title);
     await clickButton(container, "3 · Soll–Ist-Abgleich");
     const analysis = [...container.querySelectorAll("details")].find((element) => element.firstChild?.textContent === "Soll–Ist-Abgleich")!;
     await act(async () => { analysis.open = true; analysis.dispatchEvent(new Event("toggle")); });
@@ -853,11 +951,7 @@ it("trennt Dienstplanabweichungen von einer ungespeicherten Teamänderung ohne S
   const root = createRoot(container);
   try {
     await act(async () => root.render(<OrganizationPlansPanel />));
-    const selector = container.querySelector<HTMLSelectElement>("#organization-plan-select")!;
-    await act(async () => {
-      selector.value = plan.id;
-      selector.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await openSavedPlan(container, plan.title);
     await clickButton(container, "3 · Soll–Ist-Abgleich");
     const analysis = [...container.querySelectorAll("details")].find((element) => element.firstChild?.textContent === "Soll–Ist-Abgleich")!;
     await act(async () => { analysis.open = true; analysis.dispatchEvent(new Event("toggle")); });

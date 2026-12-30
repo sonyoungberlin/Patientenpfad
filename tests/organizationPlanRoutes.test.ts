@@ -17,6 +17,9 @@ const mockReadLibrary = jest.fn();
 
 jest.mock("@/lib/prisma", () => ({ prisma: {
   practiceOrganizationPlan: { findMany: mockPlanFindMany, findFirst: mockPlanFindFirst, updateMany: mockPlanUpdateMany, deleteMany: mockPlanDeleteMany, create: mockPlanCreate },
+  $transaction: (callback: (tx: unknown) => unknown) => callback({ practiceOrganizationPlan: {
+    findMany: mockPlanFindMany, findFirst: mockPlanFindFirst, deleteMany: mockPlanDeleteMany,
+  } }),
   practicePlanningPerson: { findMany: mockPeopleFindMany },
   practicePlanningArea: { findMany: mockAreasFindMany },
   practiceOrganizationGroup: { findMany: mockGroupsFindMany },
@@ -125,6 +128,39 @@ describe("Organisationsplan-Routen", () => {
     }));
   });
 
+  it("filtert Planlisten nach Typ, Archivstatus und Zeitraum und liefert Seitenmetadaten", async () => {
+    const makePlan = (id: string, snapshot: unknown) => ({ id, title: id,
+      start_date: new Date("2026-12-28T00:00:00.000Z"), end_date: new Date("2027-01-03T00:00:00.000Z"),
+      source_template_title: null, updated_at: new Date("2026-12-29T00:00:00.000Z"), version: 1,
+      archived_at: new Date("2026-12-30T00:00:00.000Z"), snapshot });
+    const rows = [
+      makePlan("op-1", { operationalPlan: { sourcePlanId: "wish-1" } }),
+      makePlan("op-2", { operationalPlan: { sourcePlanId: "wish-1" } }),
+      makePlan("op-3", { operationalPlan: { sourcePlanId: "wish-1" } }),
+    ];
+    mockPlanFindMany.mockImplementation(async ({ skip, take }) => rows.slice(skip, skip + take));
+    const url = "https://patientenpfad.teamwork.contact/api/office/organization-plans?kind=operational&archived=true&from=2026-12-28&until=2027-01-03&page=2&pageSize=2";
+    const response = await listPlans(request(url));
+    const result = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(result).toMatchObject({ page: 2, pageSize: 2, hasMore: false, nextPage: null,
+      plans: [{ id: "op-3", kind: "operational", archived_at: expect.any(String) }] });
+    expect(mockPlanFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ practice_id: "practice-1", archived_at: { not: null },
+        end_date: { gte: new Date("2026-12-28T00:00:00.000Z") }, start_date: { lte: new Date("2027-01-03T00:00:00.000Z") },
+        snapshot: { path: ["operationalPlan"], not: expect.anything() } }),
+      skip: 2, take: 3,
+    }));
+  });
+
+  it("verweigert USERn die OWNER-Archivliste", async () => {
+    mockState.role = "USER";
+    const response = await listPlans(request("https://patientenpfad.teamwork.contact/api/office/organization-plans?archived=true"));
+    expect(response.status).toBe(403);
+    expect(mockPlanFindMany).not.toHaveBeenCalled();
+  });
+
   it("gibt vertragliche Arbeitszeitrahmen nur im OWNER-Katalog aus", async () => {
     mockPeopleFindMany.mockResolvedValue([{ id: "person-1", name: "Alex", initials: "A", color: "#123456", task_profile: null,
       work_time_frame: { weeklyMinutes: 2400, windows: [] } }]);
@@ -159,9 +195,58 @@ describe("Organisationsplan-Routen", () => {
     expect(mockPlanDeleteMany).not.toHaveBeenCalled();
 
     mockState.role = "OWNER";
-    const allowed = await deletePlan(request("https://patientenpfad.teamwork.contact/api/office/organization-plans/plan-1", "DELETE"), args);
+    mockPlanFindFirst.mockResolvedValue({ id: "plan-1", practice_id: "practice-1", version: 2 });
+    mockPlanFindMany.mockResolvedValue([]);
+    const allowed = await deletePlan(request("https://patientenpfad.teamwork.contact/api/office/organization-plans/plan-1", "DELETE", { version: 2 }), args);
     expect(allowed.status).toBe(200);
-    expect(mockPlanDeleteMany).toHaveBeenCalledWith({ where: { id: "plan-1", practice_id: "practice-1" } });
+    expect(mockPlanDeleteMany).toHaveBeenCalledWith({ where: { id: "plan-1", practice_id: "practice-1", version: 2 } });
+  });
+
+  it("erlaubt OWNER-Umbenennen, Archivieren und Wiederherstellen mit Versionsschutz", async () => {
+    const snapshot = { snapshotVersion: 2, workloadBaseline: null, groups: [], ungroupedFunctions: [] };
+    mockPlanFindFirst.mockResolvedValue({ id: "plan-1", practice_id: "practice-1", title: "Plan", version: 2,
+      archived_at: null, snapshot });
+    mockPlanUpdateMany.mockResolvedValue({ count: 1 });
+    const url = "https://patientenpfad.teamwork.contact/api/office/organization-plans/plan-1";
+    const args = { params: Promise.resolve({ id: "plan-1" }) };
+
+    const renamed = await updatePlan(request(url, "PATCH", { action: "rename", version: 2, title: "Neuer Titel" }), args);
+    expect(renamed.status).toBe(200);
+    expect(mockPlanUpdateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { id: "plan-1", practice_id: "practice-1", version: 2 },
+      data: { title: "Neuer Titel", version: { increment: 1 } },
+    }));
+    const archived = await updatePlan(request(url, "PATCH", { action: "archive", version: 2 }), args);
+    expect(archived.status).toBe(200);
+    expect(mockPlanUpdateMany.mock.calls[1][0].data.archived_at).toEqual(expect.any(Date));
+    mockPlanFindFirst.mockResolvedValue({ id: "plan-1", practice_id: "practice-1", title: "Plan", version: 2,
+      archived_at: new Date("2026-12-30T00:00:00.000Z"), snapshot });
+    const restored = await updatePlan(request(url, "PATCH", { action: "restore", version: 2 }), args);
+    expect(restored.status).toBe(200);
+    expect(mockPlanUpdateMany.mock.calls[2][0].data.archived_at).toBeNull();
+
+    mockState.role = "USER";
+    const denied = await updatePlan(request(url, "PATCH", { action: "archive", version: 2 }), args);
+    expect(denied.status).toBe(403);
+  });
+
+  it("blockiert das Löschen von Plänen mit aktiven oder archivierten abhängigen Plänen", async () => {
+    mockPlanFindFirst.mockResolvedValue({ id: "wish-1", practice_id: "practice-1", version: 4 });
+    mockPlanFindMany.mockResolvedValue([
+      { id: "op-1", title: "Operativer Plan", archived_at: null, snapshot: { operationalPlan: { sourcePlanId: "wish-1" } } },
+      { id: "staffing-1", title: "Archivierte Besetzung", archived_at: new Date("2026-12-20T00:00:00.000Z"),
+        snapshot: { regularStaffing: { sourceWishPlanId: "wish-1" } } },
+    ]);
+    const response = await deletePlan(request("https://patientenpfad.teamwork.contact/api/office/organization-plans/wish-1", "DELETE", { version: 4 }),
+      { params: Promise.resolve({ id: "wish-1" }) });
+    const result = await response.json();
+
+    expect(response.status).toBe(409);
+    expect(result).toMatchObject({ code: "PLAN_HAS_DEPENDENCIES", dependencies: [
+      { id: "op-1", kind: "operational", archived: false },
+      { id: "staffing-1", kind: "staffing", archived: true },
+    ] });
+    expect(mockPlanDeleteMany).not.toHaveBeenCalled();
   });
 
   it("speichert manuelle Pläne auch ohne Baseline", async () => {

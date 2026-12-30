@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, type ReactNode } from "react";
-import { organizationPlanOptionLabel } from "@/lib/office/planning/organizationPlanTeamView";
+import OrganizationPlanPicker, { type OrganizationPlanListItem } from "./OrganizationPlanPicker";
 import type { PlanningDataResult } from "@/lib/office/planning/types";
 import { contentKey, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
 
@@ -31,17 +31,16 @@ export type OperationalTask = {
 };
 
 type Person = { id: string; name: string };
-type Plan = Parameters<typeof organizationPlanOptionLabel>[0] & { id: string };
 type Absence = { personId: string; startDate: string; endDate: string } | null;
 type View = "day" | "person" | "area";
 
 export default function OrganizationPlanUserResponse({
-  startDate, endDate, operationalPlanTitle, plans, selectedId, tasks, people, schedule, scheduleLoading, absence, impact,
+  startDate, endDate, operationalPlanTitle, selectedId, tasks, people, schedule, scheduleLoading, absence, impact,
   dirty, saving, opening, error, savedMessage, onPlanSelect, onAssign, onAdoptReplacement, onActivateAbsenceResponse,
-  onAbsence, onClearAbsence, onRefresh, onSave,
+  onAbsence, onClearAbsence, onRefresh, onSave, planListRefreshKey, onPlanUpdated, onPlanDeleted,
   shareHref, savedVersion,
 }: {
-  startDate: string; endDate: string; operationalPlanTitle: string; plans: Plan[]; selectedId: string | null; tasks: OperationalTask[]; people: Person[];
+  startDate: string; endDate: string; operationalPlanTitle: string; plans?: OrganizationPlanListItem[]; selectedId: string | null; tasks: OperationalTask[]; people: Person[];
   schedule: PlanningDataResult | null; scheduleLoading: boolean; absence: Absence;
   impact: ReactNode;
   dirty: boolean; saving: boolean; opening: boolean; error: string; savedMessage: string;
@@ -52,6 +51,9 @@ export default function OrganizationPlanUserResponse({
   shareHref: string | null; savedVersion: number | null;
   onAbsence: (personId: string, start: string, end: string) => void; onClearAbsence: () => void;
   onRefresh: () => void; onSave: () => void;
+  planListRefreshKey?: number;
+  onPlanUpdated?: (plan: OrganizationPlanListItem) => void;
+  onPlanDeleted?: (id: string) => void;
 }) {
   const [view, setView] = useState<View>("day");
   const [copyStatus, setCopyStatus] = useState("");
@@ -145,12 +147,9 @@ export default function OrganizationPlanUserResponse({
     </header>
 
     <div className="organization-user-period">
-      <label className="organization-user-plan-select">Vorgesehene Organisation
-        <select value={selectedId ?? ""} disabled={saving || opening} onChange={(event) => onPlanSelect(event.target.value)}>
-          <option value="">{plans.length ? "Plan auswählen" : "Keine gespeicherten Pläne"}</option>
-          {plans.map((plan) => <option key={plan.id} value={plan.id}>{organizationPlanOptionLabel(plan)}</option>)}
-        </select>
-      </label>
+      <OrganizationPlanPicker canManage={false} selectedId={selectedId} startDate={startDate} endDate={endDate}
+        busy={saving || opening} refreshKey={planListRefreshKey} onSelect={onPlanSelect}
+        onPlanUpdated={onPlanUpdated} onPlanDeleted={onPlanDeleted} />
     </div>
     {opening && <p role="status">Plan wird geöffnet …</p>}
 

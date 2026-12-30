@@ -8,6 +8,7 @@ import { isOrganizationPlanSnapshot, parseOrganizationPlanDraft } from "@/lib/of
 import { isOperationalPlanChange, parseBaselineAction, parseNote, parseRange, parseTitle, readTemplate } from "@/lib/office/planning/organizationPlanApi";
 import { captureOrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanBaseline";
 import { regularStaffingAssignmentInput, validateRegularStaffingAssignments } from "@/lib/office/planning/regularStaffing";
+import { findOrganizationPlanDependencies } from "@/lib/office/planning/organizationPlanDependencies";
 
 export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireOrganizationPlanAccess(request);
@@ -37,6 +38,33 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     if (!current) return notFound();
     if (!isOrganizationPlanSnapshot(current.snapshot)) return NextResponse.json({ ok: false, error: "Der gespeicherte Plan ist nicht lesbar." }, { status: 500 });
     if (current.version !== body.version) return conflict(current.version);
+    if (body.action !== undefined) {
+      const action = body.action;
+      const keys = action === "rename" ? ["action", "version", "title"] : ["action", "version"];
+      if (role !== PracticeRole.OWNER || !["rename", "archive", "restore"].includes(String(action)) ||
+        Object.keys(body).some((key) => !keys.includes(key))) {
+        return NextResponse.json({ ok: false, error: "Diese Planaktion ist nur der Praxisleitung erlaubt." }, { status: 403 });
+      }
+      if (action === "archive" && current.archived_at || action === "restore" && !current.archived_at) {
+        return NextResponse.json({ ok: true, plan: current });
+      }
+      const title = action === "rename" ? parseTitle(body.title) : undefined;
+      if (action === "rename" && !title) return invalidInput();
+      const changed = await prisma.practiceOrganizationPlan.updateMany({
+        where: { id, practice_id: practiceId, version: current.version },
+        data: {
+          ...(action === "rename" ? { title: title! } : { archived_at: action === "archive" ? new Date() : null }),
+          version: { increment: 1 },
+        },
+      });
+      if (changed.count !== 1) {
+        const latest = await prisma.practiceOrganizationPlan.findFirst({ where: { id, practice_id: practiceId }, select: { version: true } });
+        return latest ? conflict(latest.version) : notFound();
+      }
+      const plan = await prisma.practiceOrganizationPlan.findFirst({ where: { id, practice_id: practiceId } });
+      return NextResponse.json({ ok: true, plan });
+    }
+    if (current.archived_at) return archivedPlan();
     if (current.snapshot.regularStaffing && body.regularStaffingAssignments === undefined) {
       return NextResponse.json({ ok: false, error: "Reguläre Personalbesetzungen können nur über ihre Funktionssegmente geändert werden." }, { status: 403 });
     }
@@ -146,9 +174,28 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
     return NextResponse.json({ ok: false, error: "Nur Praxisinhaber können Organisationspläne löschen." }, { status: 403 });
   }
   const { id } = await context.params;
+  const body: unknown = await request.json().catch(() => null);
+  if (!isRecord(body) || !Number.isInteger(body.version) || (body.version as number) < 1) return invalidInput();
   try {
-    const result = await prisma.practiceOrganizationPlan.deleteMany({ where: { id, practice_id: auth.account.current_practice!.id } });
-    return result.count ? NextResponse.json({ ok: true }) : notFound();
+    const practiceId = auth.account.current_practice!.id;
+    const result = await prisma.$transaction(async (tx) => {
+      const current = await tx.practiceOrganizationPlan.findFirst({ where: { id, practice_id: practiceId } });
+      if (!current) return { kind: "missing" as const };
+      if (current.version !== body.version) return { kind: "conflict" as const, version: current.version };
+      const plans = await tx.practiceOrganizationPlan.findMany({
+        where: { practice_id: practiceId, id: { not: id } },
+        select: { id: true, title: true, archived_at: true, snapshot: true },
+      });
+      const dependencies = findOrganizationPlanDependencies(plans, id);
+      if (dependencies.length) return { kind: "dependencies" as const, dependencies };
+      const deleted = await tx.practiceOrganizationPlan.deleteMany({ where: { id, practice_id: practiceId, version: body.version as number } });
+      return deleted.count === 1 ? { kind: "deleted" as const } : { kind: "conflict" as const, version: current.version };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    if (result.kind === "missing") return notFound();
+    if (result.kind === "conflict") return conflict(result.version);
+    if (result.kind === "dependencies") return NextResponse.json({ ok: false, code: "PLAN_HAS_DEPENDENCIES",
+      error: "Der Plan wird noch von anderen Plänen verwendet und kann deshalb nicht gelöscht werden.", dependencies: result.dependencies }, { status: 409 });
+    return NextResponse.json({ ok: true });
   } catch {
     return unavailable();
   }
@@ -161,4 +208,5 @@ function invalidInput() { return NextResponse.json({ ok: false, error: "Eingaben
 function invalidReferences() { return NextResponse.json({ ok: false, error: "Eine Zuordnung gehört nicht zu dieser Praxis oder ist nicht mehr verfügbar." }, { status: 422 }); }
 function notFound() { return NextResponse.json({ ok: false, error: "Der Plan wurde nicht gefunden." }, { status: 404 }); }
 function conflict(version: number) { return NextResponse.json({ ok: false, code: "VERSION_CONFLICT", version, error: "Der Plan wurde zwischenzeitlich geändert. Bitte neu laden." }, { status: 409 }); }
+function archivedPlan() { return NextResponse.json({ ok: false, code: "PLAN_ARCHIVED", error: "Der Plan ist archiviert. Stellen Sie ihn zuerst wieder her, bevor Sie ihn bearbeiten." }, { status: 409 }); }
 function unavailable() { return NextResponse.json({ ok: false, error: "Organisationspläne konnten nicht geladen oder gespeichert werden." }, { status: 503 }); }

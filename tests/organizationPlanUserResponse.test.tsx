@@ -4,6 +4,12 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import OrganizationPlanUserResponse, { type OperationalTask } from "@/components/office/OrganizationPlanUserResponse";
 
+const originalFetch = globalThis.fetch;
+beforeEach(() => {
+  globalThis.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ ok: true, plans: [], page: 1, hasMore: false }) } as Response));
+});
+afterEach(() => { globalThis.fetch = originalFetch; });
+
 it("lässt eine vorbereitete Antwort erst nach expliziter Ausfallannahme aktivieren, auch nach Umbuchung", async () => {
   const ref = { kind: "block" as const, id: "opening" };
   const task: OperationalTask = {
