@@ -6,6 +6,7 @@ const mockPlanUpdateMany = jest.fn();
 const mockPlanDeleteMany = jest.fn();
 const mockPlanCreate = jest.fn();
 const mockCaptureBaseline = jest.fn();
+const mockGetPlanningData = jest.fn();
 const mockPeopleFindMany = jest.fn();
 const mockAreasFindMany = jest.fn();
 const mockGroupsFindMany = jest.fn();
@@ -24,6 +25,7 @@ jest.mock("@/lib/prisma", () => ({ prisma: {
   practiceOrganizationRule: { findMany: mockRulesFindMany },
 } }));
 jest.mock("@/lib/office/planning/organizationPlanBaseline", () => ({ captureOrganizationPlanWorkloadBaseline: mockCaptureBaseline }));
+jest.mock("@/lib/office/planning/data", () => ({ getPlanningDataForRange: mockGetPlanningData }));
 jest.mock("@/lib/practiceOrganization/library", () => ({ readOrganizationLibrary: mockReadLibrary }));
 jest.mock("@/lib/office/planning/organizationPlanAccess", () => ({
   ...jest.requireActual("@/lib/office/planning/organizationPlanAccess"),
@@ -40,6 +42,7 @@ import { isOperationalPlanChange } from "@/lib/office/planning/organizationPlanA
 import { buildOrganizationPlanTeamView } from "@/lib/office/planning/organizationPlanTeamView";
 import { planTaskSuitability, type OrganizationPlanTask, type OrganizationPlanTaskInput } from "@/lib/office/planning/organizationPlanSnapshot";
 import { analyzeOrganizationImpact } from "@/lib/office/planning/impactAnalysis";
+import { createRegularStaffingSnapshot } from "@/lib/office/planning/regularStaffing";
 import { GET as listPlans, POST as createPlan } from "@/app/api/office/organization-plans/route";
 import { DELETE as deletePlan, GET as getPlan, PATCH as updatePlan } from "@/app/api/office/organization-plans/[id]/route";
 
@@ -59,6 +62,7 @@ describe("Organisationsplan-Routen", () => {
     mockPlanDeleteMany.mockReset().mockResolvedValue({ count: 1 });
     mockPlanCreate.mockReset().mockImplementation(({ data }) => Promise.resolve({ id: "plan-new", ...data, version: 1, created_at: new Date(), updated_at: new Date() }));
     mockCaptureBaseline.mockReset().mockResolvedValue({ baseline: null, warning: "Abruf nicht bestätigt." });
+    mockGetPlanningData.mockReset();
     mockPeopleFindMany.mockReset().mockResolvedValue([]);
     mockAreasFindMany.mockReset().mockResolvedValue([]);
     mockGroupsFindMany.mockReset().mockResolvedValue([]);
@@ -169,6 +173,101 @@ describe("Organisationsplan-Routen", () => {
     expect(mockPlanCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ practice_id: "practice-1", snapshot: expect.objectContaining({ workloadBaseline: null }) }) }));
     expect(mockPlanCreate.mock.calls[0][0].data.snapshot.organizationRules).toEqual([]);
     expect(mockCaptureBaseline).not.toHaveBeenCalled();
+  });
+
+  it("speichert die OWNER-bestätigte TimeMonkey-Woche getrennt von der Wunschorganisation", async () => {
+    const schedule = {
+      status: "incomplete", provider: "TIMEMONKEY", sourceId: "source-1", retrievedAt: "2026-12-29T09:00:00.000Z",
+      period: { startDate: "2026-12-28", endDate: "2027-01-03", timeZone: "Europe/Berlin" }, coverageUnproven: true,
+      people: [{ id: "person-1", name: "Alex", initials: "A", color: "#246b8e", position: 0, accountId: null }],
+      shifts: [{ id: "shift-1", sourceId: "source-1", personId: "person-1", startAt: "2026-12-28T07:00:00.000Z", endAt: "2026-12-28T11:00:00.000Z",
+        timeZone: "Europe/Berlin", label: null, startDate: "2026-12-28", startTime: "08:00", endDate: "2026-12-28", endTime: "12:00" }],
+    };
+    const wish = {
+      id: "wish-1", practice_id: "practice-1", title: "Wunschorganisation", version: 3,
+      start_date: new Date("2026-12-28T00:00:00.000Z"), end_date: new Date("2027-01-03T00:00:00.000Z"),
+      time_zone: "Europe/Berlin", note: null, source_template_id: null, source_template_title: null,
+      snapshot: { snapshotVersion: 2, workloadBaseline: null, groups: [], ungroupedFunctions: [{ id: "function-1", title: "Empfang", sortOrder: 0,
+        assignedPerson: null, suggestedPerson: null, note: "", content: [] }] },
+    };
+    mockPlanFindFirst.mockResolvedValue(wish);
+    mockGetPlanningData.mockResolvedValue(schedule);
+    const response = await createPlan(request("https://patientenpfad.teamwork.contact/api/office/organization-plans", "POST", {
+      regularStaffingFromId: "wish-1", weekStart: "2026-12-28", confirmed: true, expectedSchedule: schedule,
+      assignments: [{ id: "segment-1", sourceShiftId: "shift-1", functionId: "function-1", personId: "person-1",
+        startAt: "2026-12-28T07:00:00.000Z", endAt: "2026-12-28T11:00:00.000Z" }],
+    }));
+
+    expect(response.status).toBe(201);
+    const created = mockPlanCreate.mock.calls[0][0].data;
+    expect(created.title).toBe("Grundbesetzung · Wunschorganisation");
+    expect(created.snapshot.regularStaffing).toMatchObject({ sourceWishPlanId: "wish-1", sourceWishPlanVersion: 3,
+      confirmedBy: "account-1", source: { provider: "TIMEMONKEY", coverageUnproven: true },
+      assignments: [{ functionId: "function-1", startMinuteOfWeek: 480, endMinuteOfWeek: 720 }] });
+    expect(created.snapshot.groups).toEqual(wish.snapshot.groups);
+    expect(wish.snapshot).not.toHaveProperty("regularStaffing");
+  });
+
+  it("schützt reguläre Besetzungen vor USER-Änderungen und kopiert sie nur für OWNER", async () => {
+    const schedule = {
+      status: "incomplete" as const, provider: "TIMEMONKEY" as const, sourceId: "source-1", retrievedAt: "2026-12-29T09:00:00.000Z",
+      period: { startDate: "2026-12-28", endDate: "2027-01-03", timeZone: "Europe/Berlin" }, coverageUnproven: true,
+      people: [{ id: "person-1", name: "Alex", initials: "A", color: "#246b8e", position: 0, accountId: null }],
+      shifts: [{ id: "shift-1", sourceId: "source-1", personId: "person-1", startAt: "2026-12-28T07:00:00.000Z", endAt: "2026-12-28T11:00:00.000Z",
+        timeZone: "Europe/Berlin", label: null, startDate: "2026-12-28", startTime: "08:00", endDate: "2026-12-28", endTime: "12:00" }],
+    } satisfies Parameters<typeof createRegularStaffingSnapshot>[0]["schedule"];
+    const regularStaffing = createRegularStaffingSnapshot({ wishPlanId: "wish-1", wishPlanVersion: 3, confirmedBy: "account-1",
+      schedule, assignments: [], functionIds: new Set() })!;
+    const source = { id: "staffing-1", practice_id: "practice-1", title: "Grundbesetzung", version: 1,
+      start_date: new Date("2026-12-28T00:00:00.000Z"), end_date: new Date("2027-01-03T00:00:00.000Z"),
+      time_zone: "Europe/Berlin", note: null, source_template_id: null, source_template_title: null,
+      snapshot: { snapshotVersion: 2 as const, workloadBaseline: null, groups: [], ungroupedFunctions: [], regularStaffing } };
+    const url = "https://patientenpfad.teamwork.contact/api/office/organization-plans";
+    mockPlanFindFirst.mockResolvedValue(source);
+
+    mockState.role = "USER";
+    const deniedCopy = await createPlan(request(url, "POST", { copyFromId: source.id,
+      startDate: "2027-01-11", endDate: "2027-01-17" }));
+    expect(deniedCopy.status).toBe(403);
+    const deniedPatch = await updatePlan(request(`${url}/${source.id}`, "PATCH", {
+      version: 1, title: "Andere Belegung", startDate: "2026-12-28", endDate: "2027-01-03", note: "",
+      sourceTemplateId: null, workloadBaselineAction: "preserve", snapshot: { snapshotVersion: 2, groups: [], ungroupedFunctions: [] },
+    }), { params: Promise.resolve({ id: source.id }) });
+    expect(deniedPatch.status).toBe(403);
+    expect(mockPlanCreate).not.toHaveBeenCalled();
+    expect(mockPlanUpdateMany).not.toHaveBeenCalled();
+
+    mockState.role = "OWNER";
+    const copied = await createPlan(request(url, "POST", { copyFromId: source.id,
+      startDate: "2027-01-11", endDate: "2027-01-17" }));
+    expect(copied.status).toBe(201);
+    expect(mockPlanCreate.mock.calls[0][0].data.snapshot).toMatchObject({ workloadBaseline: null, regularStaffing });
+  });
+
+  it("verlangt OWNER-Bestätigung und lehnt seit der Bestätigung geänderte Abrufe ab", async () => {
+    const schedule = {
+      status: "incomplete", provider: "TIMEMONKEY", sourceId: "source-1", retrievedAt: "2026-12-29T09:00:00.000Z",
+      period: { startDate: "2026-12-28", endDate: "2027-01-03", timeZone: "Europe/Berlin" }, coverageUnproven: true,
+      people: [{ id: "person-1", name: "Alex", initials: "A", color: "#246b8e", position: 0, accountId: null }],
+      shifts: [{ id: "shift-1", sourceId: "source-1", personId: "person-1", startAt: "2026-12-28T07:00:00.000Z", endAt: "2026-12-28T11:00:00.000Z",
+        timeZone: "Europe/Berlin", label: null, startDate: "2026-12-28", startTime: "08:00", endDate: "2026-12-28", endTime: "12:00" }],
+    };
+    const body = { regularStaffingFromId: "wish-1", weekStart: "2026-12-28", confirmed: true, expectedSchedule: schedule, assignments: [] };
+    mockPlanFindFirst.mockResolvedValue({
+      id: "wish-1", practice_id: "practice-1", title: "Wunschorganisation", version: 1,
+      start_date: new Date("2026-12-28T00:00:00.000Z"), end_date: new Date("2027-01-03T00:00:00.000Z"),
+      time_zone: "Europe/Berlin", note: null, source_template_id: null, source_template_title: null,
+      snapshot: { snapshotVersion: 2, workloadBaseline: null, groups: [], ungroupedFunctions: [] },
+    });
+    mockGetPlanningData.mockResolvedValue({ ...schedule, shifts: [] });
+    const changed = await createPlan(request("https://patientenpfad.teamwork.contact/api/office/organization-plans", "POST", body));
+    expect(changed.status).toBe(409);
+    expect(mockPlanCreate).not.toHaveBeenCalled();
+
+    mockState.role = "USER";
+    const denied = await createPlan(request("https://patientenpfad.teamwork.contact/api/office/organization-plans", "POST", { ...body, confirmed: false }));
+    expect(denied.status).toBe(403);
+    expect(mockGetPlanningData).toHaveBeenCalledTimes(1);
   });
 
   it("speichert strategische Varianten separat und nur für OWNER", async () => {

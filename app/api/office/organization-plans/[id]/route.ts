@@ -7,6 +7,7 @@ import { buildOrganizationPlanSnapshot } from "@/lib/office/planning/organizatio
 import { isOrganizationPlanSnapshot, parseOrganizationPlanDraft } from "@/lib/office/planning/organizationPlanSnapshot";
 import { isOperationalPlanChange, parseBaselineAction, parseNote, parseRange, parseTitle, readTemplate } from "@/lib/office/planning/organizationPlanApi";
 import { captureOrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanBaseline";
+import { regularStaffingAssignmentInput, validateRegularStaffingAssignments } from "@/lib/office/planning/regularStaffing";
 
 export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireOrganizationPlanAccess(request);
@@ -36,6 +37,40 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     if (!current) return notFound();
     if (!isOrganizationPlanSnapshot(current.snapshot)) return NextResponse.json({ ok: false, error: "Der gespeicherte Plan ist nicht lesbar." }, { status: 500 });
     if (current.version !== body.version) return conflict(current.version);
+    if (current.snapshot.regularStaffing && body.regularStaffingAssignments === undefined) {
+      return NextResponse.json({ ok: false, error: "Reguläre Personalbesetzungen können nur über ihre Funktionssegmente geändert werden." }, { status: 403 });
+    }
+    if (body.regularStaffingAssignments !== undefined) {
+      if (role !== PracticeRole.OWNER || !current.snapshot.regularStaffing ||
+        Object.keys(body).some((key) => !["version", "regularStaffingAssignments"].includes(key))) {
+        return NextResponse.json({ ok: false, error: "Diese Personalbesetzung kann nur von der Praxisleitung separat geändert werden." }, { status: 403 });
+      }
+      const assignmentInput = regularStaffingAssignmentInput(body.regularStaffingAssignments);
+      if (!assignmentInput) return invalidInput();
+      const functionIds = new Set([
+        ...current.snapshot.groups.flatMap((group) => group.functions.map(({ id }) => id)),
+        ...current.snapshot.ungroupedFunctions.map(({ id }) => id),
+      ]);
+      const assignments = validateRegularStaffingAssignments({
+        period: current.snapshot.regularStaffing.source.period,
+        shifts: current.snapshot.regularStaffing.shifts,
+        assignments: assignmentInput,
+        functionIds,
+      });
+      if (!assignments) return invalidInput();
+      const snapshot = { ...current.snapshot, regularStaffing: { ...current.snapshot.regularStaffing, assignments } };
+      if (!isOrganizationPlanSnapshot(snapshot)) return invalidInput();
+      const changed = await prisma.practiceOrganizationPlan.updateMany({
+        where: { id, practice_id: practiceId, version: current.version },
+        data: { snapshot: snapshot as Prisma.InputJsonValue, version: { increment: 1 } },
+      });
+      if (changed.count !== 1) {
+        const latest = await prisma.practiceOrganizationPlan.findFirst({ where: { id, practice_id: practiceId }, select: { version: true } });
+        return latest ? conflict(latest.version) : notFound();
+      }
+      const plan = await prisma.practiceOrganizationPlan.findFirst({ where: { id, practice_id: practiceId } });
+      return NextResponse.json({ ok: true, plan });
+    }
     const title = parseTitle(body.title);
     const dates = parseRange(body.startDate, body.endDate);
     const note = parseNote(body.note);

@@ -129,6 +129,34 @@ describe("Organisationsplan-Snapshots", () => {
     expect(isOrganizationPlanSnapshot(incomplete)).toBe(false);
   });
 
+  it("validiert eine getrennte reguläre Besetzung samt unsicherem TimeMonkey-Referenzabruf", () => {
+    const regularStaffing = {
+      version: 1,
+      sourceWishPlanId: "wish-1",
+      sourceWishPlanVersion: 1,
+      confirmedBy: "owner-1",
+      confirmedAt: "2026-12-29T10:00:00.000Z",
+      source: {
+        provider: "TIMEMONKEY" as const,
+        id: "source-1",
+        capturedAt: "2026-12-29T09:00:00.000Z",
+        period: { startDate: "2026-12-28", endDate: "2027-01-03", timeZone: "Europe/Berlin" },
+        coverageUnproven: true,
+      },
+      people: [{ id: "person-1", name: "Alex Team", initials: "AT", color: "#246b8e" }],
+      shifts: [{ id: "shift-1", personId: "person-1", startAt: "2026-12-28T07:00:00.000Z", endAt: "2026-12-28T11:00:00.000Z", timeZone: "Europe/Berlin" }],
+      assignments: [{ id: "segment-1", sourceShiftId: "shift-1", functionId: "fn-1", personId: "person-1",
+        startAt: "2026-12-28T07:00:00.000Z", endAt: "2026-12-28T11:00:00.000Z", startMinuteOfWeek: 480, endMinuteOfWeek: 720 }],
+    };
+    const saved = { ...snapshot, regularStaffing };
+
+    expect(isOrganizationPlanSnapshot(saved)).toBe(true);
+    expect(isOrganizationPlanSnapshot({ ...saved, regularStaffing: { ...regularStaffing, source: { ...regularStaffing.source, coverageUnproven: undefined } } })).toBe(false);
+    expect(isOrganizationPlanSnapshot({ ...saved, regularStaffing: { ...regularStaffing, assignments: [...regularStaffing.assignments,
+      { ...regularStaffing.assignments[0], id: "segment-2", functionId: "fn-2", startMinuteOfWeek: 600, endMinuteOfWeek: 660 }] } })).toBe(false);
+    expect(isOrganizationPlanSnapshot({ ...saved, regularStaffing: { ...regularStaffing, assignments: [{ ...regularStaffing.assignments[0], functionId: "missing-function" }] } })).toBe(false);
+  });
+
   it("behält historische JSON-Baselines lesbar und validiert die Abdeckung neuer Versionen", () => {
     const person = { personId: "person-1", status: "complete", assignmentKey: "a".repeat(64),
       startAt: "2026-12-27T23:00:00.000Z", endAt: "2026-12-28T23:00:00.000Z" };

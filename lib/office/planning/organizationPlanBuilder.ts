@@ -323,6 +323,7 @@ export async function buildOrganizationPlanSnapshot(input: {
     ...(frozenOrganizationRules === undefined ? {} : { organizationRules: frozenOrganizationRules }),
     ...(input.strategicVariant ? { strategicVariant: input.strategicVariant } : {}),
     ...(input.operationalPlan ?? previous?.operationalPlan ? { operationalPlan: input.operationalPlan ?? previous?.operationalPlan } : {}),
+    ...(previous?.regularStaffing ? { regularStaffing: previous.regularStaffing } : {}),
   };
   return isOrganizationPlanSnapshot(snapshot) ? snapshot : null;
 }

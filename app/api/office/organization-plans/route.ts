@@ -2,7 +2,8 @@ import { Prisma, PracticeRole } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentPracticeRole } from "@/lib/authz";
-import { addDays, PLANNING_TIME_ZONE } from "@/lib/office/planning/dates";
+import { addDays, getWeekDateKeys, PLANNING_TIME_ZONE } from "@/lib/office/planning/dates";
+import { getPlanningDataForRange } from "@/lib/office/planning/data";
 import { requireOrganizationPlanAccess } from "@/lib/office/planning/organizationPlanAccess";
 import { isOperationalPlanChange, parseBaselineAction, parseNote, parseRange, parseTitle, readTemplate } from "@/lib/office/planning/organizationPlanApi";
 import { captureOrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanBaseline";
@@ -10,6 +11,7 @@ import { buildOrganizationPlanSnapshot } from "@/lib/office/planning/organizatio
 import { readPlanTaskProfiles } from "@/lib/office/planning/organizationPlanProfiles";
 import { readOrganizationPlanRuleSnapshots } from "@/lib/office/planning/organizationPlanRuleResolution";
 import { createOrganizationPlanAssignmentBaseline, isOrganizationPlanSnapshot, parseOrganizationPlanDraft, parseOrganizationPlanStrategicVariant, validDateKey, type OrganizationPlanDraft } from "@/lib/office/planning/organizationPlanSnapshot";
+import { createRegularStaffingSnapshot, isUsableTimeMonkeyWeek, regularStaffingAssignmentInput, timeMonkeyWeekSignature } from "@/lib/office/planning/regularStaffing";
 import { readOrganizationLibrary } from "@/lib/practiceOrganization/library";
 import { templateReplacements } from "@/lib/practiceOrganization/replacements";
 import { contentKey, parseContentRefs, parseReplacements, parseWorkTimeFrame, replacementActions, resolveGroupContent, validateTemplateStructure, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
@@ -116,6 +118,61 @@ export async function POST(request: NextRequest) {
   const practiceId = auth.account.current_practice!.id;
   const body: unknown = await request.json().catch(() => null);
   if (!isRecord(body)) return invalidInput();
+  if (body.regularStaffingFromId !== undefined) {
+    if (getCurrentPracticeRole(auth.account) !== PracticeRole.OWNER) {
+      return NextResponse.json({ ok: false, error: "Nur die Praxisleitung kann eine reguläre Personalbesetzung speichern." }, { status: 403 });
+    }
+    const sourceWishPlanId = typeof body.regularStaffingFromId === "string" ? body.regularStaffingFromId : "";
+    const weekStart = typeof body.weekStart === "string" ? body.weekStart : "";
+    const expectedSchedule = body.expectedSchedule as Parameters<typeof isUsableTimeMonkeyWeek>[0];
+    const assignments = regularStaffingAssignmentInput(body.assignments);
+    if (!sourceWishPlanId || !validDateKey(weekStart) || !assignments || body.confirmed !== true || !isUsableTimeMonkeyWeek(expectedSchedule)) return invalidInput();
+    const weekDates = getWeekDateKeys(weekStart);
+    if (weekDates[0] !== weekStart || expectedSchedule.period.startDate !== weekStart || expectedSchedule.period.endDate !== weekDates[6]) return invalidInput();
+
+    try {
+      const source = await prisma.practiceOrganizationPlan.findFirst({ where: { id: sourceWishPlanId, practice_id: practiceId } });
+      if (!source || !isOrganizationPlanSnapshot(source.snapshot) || source.snapshot.regularStaffing ||
+        source.snapshot.operationalPlan || source.snapshot.strategicVariant) return notFound();
+      const currentSchedule = await getPlanningDataForRange(practiceId, weekStart, weekDates[6]);
+      if (!isUsableTimeMonkeyWeek(currentSchedule) || timeMonkeyWeekSignature(currentSchedule) !== timeMonkeyWeekSignature(expectedSchedule)) {
+        return NextResponse.json({ ok: false, code: "SCHEDULE_CHANGED", error: "Der TimeMonkey-Abruf hat sich seit der Bestätigung geändert. Bitte laden und prüfen Sie die Woche erneut." }, { status: 409 });
+      }
+      const functionIds = new Set([
+        ...source.snapshot.groups.flatMap((group) => group.functions.map(({ id }) => id)),
+        ...source.snapshot.ungroupedFunctions.map(({ id }) => id),
+      ]);
+      const regularStaffing = createRegularStaffingSnapshot({
+        wishPlanId: source.id,
+        wishPlanVersion: source.version,
+        confirmedBy: auth.account.id,
+        schedule: currentSchedule,
+        assignments,
+        functionIds,
+      });
+      if (!regularStaffing) return invalidInput();
+      const sourceStart = source.start_date.toISOString().slice(0, 10);
+      const offset = (Date.parse(`${weekStart}T00:00:00Z`) - Date.parse(`${sourceStart}T00:00:00Z`)) / 86_400_000;
+      const groups = source.snapshot.groups.map((group) => ({ ...group, date: addDays(group.date, offset) }));
+      if (groups.some((group) => group.date < weekStart || group.date > weekDates[6])) return invalidInput();
+      const snapshot = { ...source.snapshot, workloadBaseline: null, groups, regularStaffing };
+      if (!isOrganizationPlanSnapshot(snapshot)) return invalidInput();
+      const plan = await prisma.practiceOrganizationPlan.create({ data: {
+        practice_id: practiceId,
+        title: `Grundbesetzung · ${source.title}`.slice(0, 100),
+        start_date: new Date(`${weekStart}T00:00:00.000Z`),
+        end_date: new Date(`${weekDates[6]}T00:00:00.000Z`),
+        time_zone: currentSchedule.period.timeZone,
+        note: source.note,
+        source_template_id: source.source_template_id,
+        source_template_title: source.source_template_title,
+        snapshot: snapshot as Prisma.InputJsonValue,
+      } });
+      return NextResponse.json({ ok: true, plan }, { status: 201 });
+    } catch {
+      return unavailable();
+    }
+  }
   const strategicVariant = body.strategicVariant === undefined ? undefined : parseOrganizationPlanStrategicVariant(body.strategicVariant) ?? undefined;
   if (body.strategicVariant !== undefined && getCurrentPracticeRole(auth.account) !== PracticeRole.OWNER) {
     return NextResponse.json({ ok: false, error: "Strategische Varianten können nur Praxisinhaber speichern." }, { status: 403 });
@@ -180,6 +237,9 @@ export async function POST(request: NextRequest) {
     if (typeof body.copyFromId === "string") {
       const source = await prisma.practiceOrganizationPlan.findFirst({ where: { id: body.copyFromId, practice_id: practiceId } });
       if (!source || !isOrganizationPlanSnapshot(source.snapshot)) return notFound();
+      if (source.snapshot.regularStaffing && getCurrentPracticeRole(auth.account) !== PracticeRole.OWNER) {
+        return NextResponse.json({ ok: false, error: "Nur die Praxisleitung kann reguläre Personalbesetzungen kopieren." }, { status: 403 });
+      }
       const sourceStart = source.start_date.toISOString().slice(0, 10);
       const targetRange = body.startDate === undefined && body.endDate === undefined
         ? { start: source.start_date, end: source.end_date }

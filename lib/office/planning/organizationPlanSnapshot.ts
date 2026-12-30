@@ -13,6 +13,25 @@ export type OrganizationPlanWorkloadBaseline = {
   intervals: { personId: string; personName: string; startAt: string; endAt: string; timeZone: string }[];
 } & ({ baselineVersion: 1 } | { baselineVersion: 2; coverage: PlanningCoverage });
 
+export type OrganizationPlanRegularStaffing = {
+  version: 1;
+  sourceWishPlanId: string;
+  sourceWishPlanVersion: number;
+  confirmedBy: string;
+  confirmedAt: string;
+  source: {
+    provider: "TIMEMONKEY";
+    id: string;
+    capturedAt: string;
+    period: { startDate: string; endDate: string; timeZone: string };
+    coverageUnproven: boolean;
+    coverage?: PlanningCoverage;
+  };
+  people: OrganizationPlanPersonSnapshot[];
+  shifts: { id: string; personId: string; startAt: string; endAt: string; timeZone: string; availabilityUnclear?: true }[];
+  assignments: { id: string; sourceShiftId: string; functionId: string; personId: string; startAt: string; endAt: string; startMinuteOfWeek: number; endMinuteOfWeek: number }[];
+};
+
 export type OrganizationPlanContentSnapshot = OrganizationContentRef & {
   origin?: string;
   title: string;
@@ -114,6 +133,7 @@ export type OrganizationPlanSnapshot = {
   organizationRules?: OrganizationPlanRuleSnapshot[];
   strategicVariant?: OrganizationPlanStrategicVariant;
   operationalPlan?: { sourcePlanId: string; assignmentBaseline?: OrganizationPlanAssignmentBaseline };
+  regularStaffing?: OrganizationPlanRegularStaffing;
 };
 
 export type OrganizationPlanAssignmentBaseline = {
@@ -260,6 +280,7 @@ export function isOrganizationPlanSnapshot(value: unknown): value is Organizatio
     (value.strategicVariant !== undefined && !validStrategicVariant(value.strategicVariant))) return false;
   if (value.operationalPlan !== undefined && (!isRecord(value.operationalPlan) || !validId(value.operationalPlan.sourcePlanId) ||
     (value.operationalPlan.assignmentBaseline !== undefined && !validAssignmentBaseline(value.operationalPlan.assignmentBaseline)))) return false;
+  if (value.regularStaffing !== undefined && !isRegularStaffing(value.regularStaffing)) return false;
   const ids = new Set<string>();
   for (const group of value.groups) {
     if (!isRecord(group) || !validId(group.id) || ids.has(group.id) || !validNullableId(group.sourceGroupId) ||
@@ -277,6 +298,7 @@ export function isOrganizationPlanSnapshot(value: unknown): value is Organizatio
     if (!group.functions.every((fn) => isFunctionSnapshot(fn, ids))) return false;
   }
   if (!value.ungroupedFunctions.every((fn) => isFunctionSnapshot(fn, ids))) return false;
+  if (value.regularStaffing && !validateRegularStaffingReferences(value.regularStaffing, value.groups, value.ungroupedFunctions)) return false;
   const hypotheticalIds = new Set<string>();
   const collectPerson = (person: unknown) => {
     if (isPersonSnapshot(person) && person.hypothetical) hypotheticalIds.add(person.id);
@@ -434,6 +456,62 @@ function isWorkloadBaseline(value: unknown): value is OrganizationPlanWorkloadBa
   return days <= 6 && (value.baselineVersion === 1 || isPlanningCoverage(value.coverage)) && value.intervals.every((interval) => isRecord(interval) && validId(interval.personId) &&
     validText(interval.personName, 80, false) && isCanonicalInstant(interval.startAt) && isCanonicalInstant(interval.endAt) &&
     interval.endAt > interval.startAt && validTimeZone(interval.timeZone));
+}
+
+function isRegularStaffing(value: unknown): value is OrganizationPlanRegularStaffing {
+  if (!isRecord(value) || value.version !== 1 || !validId(value.sourceWishPlanId) || typeof value.sourceWishPlanVersion !== "number" ||
+    !Number.isInteger(value.sourceWishPlanVersion) || value.sourceWishPlanVersion < 1 ||
+    !validId(value.confirmedBy) || !isCanonicalInstant(value.confirmedAt) || !isRecord(value.source) ||
+    value.source.provider !== "TIMEMONKEY" || !validId(value.source.id) || !isCanonicalInstant(value.source.capturedAt) ||
+    !isRecord(value.source.period) || !validDateKey(value.source.period.startDate) || !validDateKey(value.source.period.endDate) ||
+    value.source.period.endDate < value.source.period.startDate || !validTimeZone(value.source.period.timeZone) ||
+    typeof value.source.coverageUnproven !== "boolean" || (value.source.coverage !== undefined && !isPlanningCoverage(value.source.coverage)) ||
+    !Array.isArray(value.people) || value.people.length > 200 ||
+    !value.people.every(isPersonSnapshot) || !Array.isArray(value.shifts) || value.shifts.length > 2000 ||
+    !Array.isArray(value.assignments) || value.assignments.length > 20_000) return false;
+  const days = (Date.parse(`${value.source.period.endDate}T00:00:00Z`) - Date.parse(`${value.source.period.startDate}T00:00:00Z`)) / 86_400_000;
+  if (days !== 6) return false;
+  const people = new Set(value.people.map(({ id }) => id));
+  const shifts = new Map<string, { personId: string; startAt: string; endAt: string }>();
+  for (const shift of value.shifts) {
+    if (!isRecord(shift) || !validId(shift.id) || shifts.has(shift.id) || !validId(shift.personId) || !people.has(shift.personId) ||
+      !isCanonicalInstant(shift.startAt) || !isCanonicalInstant(shift.endAt) || shift.endAt <= shift.startAt ||
+      !validTimeZone(shift.timeZone) || (shift.availabilityUnclear !== undefined && shift.availabilityUnclear !== true)) return false;
+    shifts.set(shift.id, shift as { personId: string; startAt: string; endAt: string });
+  }
+  const assignmentIds = new Set<string>();
+  const byShift = new Map<string, { start: number; end: number }[]>();
+  for (const assignment of value.assignments) {
+    if (!isRecord(assignment) || !validId(assignment.id) || assignmentIds.has(assignment.id) ||
+      !validId(assignment.sourceShiftId) || !shifts.has(assignment.sourceShiftId) || !validId(assignment.functionId) ||
+      !validId(assignment.personId) || !people.has(assignment.personId) ||
+      typeof assignment.startMinuteOfWeek !== "number" || !Number.isInteger(assignment.startMinuteOfWeek) || assignment.startMinuteOfWeek < 0 || assignment.startMinuteOfWeek >= 10_080 ||
+      typeof assignment.endMinuteOfWeek !== "number" || !Number.isInteger(assignment.endMinuteOfWeek) || assignment.endMinuteOfWeek <= assignment.startMinuteOfWeek ||
+      assignment.endMinuteOfWeek > 10_080 || !isCanonicalInstant(assignment.startAt) || !isCanonicalInstant(assignment.endAt) ||
+      assignment.startAt >= assignment.endAt || assignment.startAt < shifts.get(assignment.sourceShiftId)!.startAt ||
+      assignment.endAt > shifts.get(assignment.sourceShiftId)!.endAt || shifts.get(assignment.sourceShiftId)?.personId !== assignment.personId) return false;
+    assignmentIds.add(assignment.id);
+    const ranges = byShift.get(assignment.sourceShiftId) ?? [];
+    ranges.push({ start: assignment.startMinuteOfWeek, end: assignment.endMinuteOfWeek });
+    byShift.set(assignment.sourceShiftId, ranges);
+  }
+  return [...byShift.values()].every((ranges) => {
+    ranges.sort((left, right) => left.start - right.start);
+    return ranges.every((range, index) => index === 0 || ranges[index - 1].end <= range.start);
+  });
+}
+
+function validateRegularStaffingReferences(
+  staffing: OrganizationPlanRegularStaffing,
+  groups: unknown[],
+  ungroupedFunctions: unknown[],
+): boolean {
+  const functionIds = new Set<string>();
+  for (const group of groups) if (isRecord(group) && Array.isArray(group.functions)) {
+    for (const fn of group.functions) if (isRecord(fn) && validId(fn.id)) functionIds.add(fn.id);
+  }
+  for (const fn of ungroupedFunctions) if (isRecord(fn) && validId(fn.id)) functionIds.add(fn.id);
+  return staffing.assignments.every(({ functionId }) => functionIds.has(functionId));
 }
 
 export function isPlanningCoverage(value: unknown): value is PlanningCoverage {

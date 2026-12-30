@@ -14,6 +14,7 @@ import { analyzeOrganizationImpact, impactWorkFromBaseline, type ImpactInput, ty
 import { assumePersonAbsent, variantWork, variantWorkFromSchedule } from "@/lib/office/planning/organizationPlanVariant";
 import { formatOrganizationTaskTime, organizationPlanOptionLabel, organizationTaskCoverageNote } from "@/lib/office/planning/organizationPlanTeamView";
 import OrganizationPlanVariantControls, { type VariantPerson } from "./OrganizationPlanVariantControls";
+import OrganizationPlanStaffingPanel from "./OrganizationPlanStaffingPanel";
 import OrganizationPlanUserResponse, { type OperationalTask } from "./OrganizationPlanUserResponse";
 import { selectOrganizationPlanRules } from "@/lib/office/planning/organizationPlanRuleSelection";
 import type { OrganizationPlanRuleSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
@@ -203,6 +204,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
   const [variant, setVariant] = useState<Variant | null>(null);
   const [variantReset, setVariantReset] = useState(0);
   const [strategicStep, setStrategicStep] = useState<StrategicStep>("wish");
+  const [staffingMode, setStaffingMode] = useState(false);
   const [variantSavedMessage, setVariantSavedMessage] = useState("");
   const draft = variant?.draft ?? regularDraft;
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -577,6 +579,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     setFailedPlan(null);
     if (!id) {
       setOpeningId(null);
+      setStaffingMode(false);
       setUserAbsence(null); setUserSavedMessage("");
       setSelectedId(null); setVersion(null); setDraft(catalog ? currentStandardDraft(catalog, regularDraft.startDate, regularDraft.endDate) : emptyDraft(regularDraft.startDate, regularDraft.endDate)); setDirty(false); setError(""); setVersionConflict(false); setExpandedGroups([]); setCopyTarget(null); setCopyFeedback("");
       return;
@@ -592,6 +595,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
       const plan = result.plan as PlanRecord;
       const next = planToDraft(plan);
       setSelectedId(plan.id); setVersion(plan.version); setDraft(next); setDirty(false); setError(""); setVersionConflict(false);
+      setStaffingMode(Boolean(catalog?.canDelete && plan.snapshot.regularStaffing));
       setUserAbsence(null); setUserSavedMessage("");
       if (catalog?.canDelete && plan.snapshot.strategicVariant) {
         const savedVariant = plan.snapshot.strategicVariant;
@@ -706,7 +710,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
 
   async function save() {
     if (variant || saving || !regularDraft.title.trim()) return;
-    const saveAsWish = Boolean(catalog?.canDelete && strategicStep === "wish");
+    const saveAsWish = Boolean(catalog?.canDelete && strategicStep === "wish" && !regularDraft.baseSnapshot?.regularStaffing);
     const createNew = !selectedId || saveAsWish;
     const title = saveAsWish ? `Wunschorganisation · ${regularDraft.title.replace(/^Wunschorganisation ·\s*/, "")}`.slice(0, 100) : regularDraft.title;
     setSaving(true); setError("");
@@ -958,6 +962,15 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
   const showPlanEditor = !ownerStrategy || strategicStep === "wish" || (strategicStep === "variants" && Boolean(variant));
   const showExternalContext = !ownerStrategy || strategicStep === "compare" || (strategicStep === "variants" && Boolean(variant));
   const showAnalysis = !ownerStrategy || strategicStep === "compare" || (strategicStep === "variants" && Boolean(variant));
+  const selectedWishPlan = selectedId && version !== null && draft.baseSnapshot && !draft.baseSnapshot.regularStaffing &&
+    !draft.baseSnapshot.operationalPlan && !draft.baseSnapshot.strategicVariant && !dirty
+    ? { id: selectedId, version, title: plans.find((plan) => plan.id === selectedId)?.title ?? draft.title,
+      startDate: draft.basePeriod?.startDate ?? draft.startDate, snapshot: draft.baseSnapshot }
+    : undefined;
+  const savedStaffingPlan = selectedId && version !== null && draft.baseSnapshot?.regularStaffing && draft.basePeriod
+    ? { id: selectedId, version, title: draft.title, start_date: draft.basePeriod.startDate,
+      end_date: draft.basePeriod.endDate, snapshot: draft.baseSnapshot }
+    : undefined;
   const shareHref = selectedId && draft.baseSnapshot?.operationalPlan ? `/office/organization-plans/${encodeURIComponent(selectedId)}/team` : null;
 
   if (loading) return <section className="planning-placeholder" role="status">Organisationspläne werden geladen …</section>;
@@ -1008,6 +1021,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
           {strategicStep === "wish" && <>
             {!selectedId && <button type="button" onClick={applyCurrentStandards} disabled={saving || !!openingId}>Wunsch aus Standards aufbauen</button>}
             <a className="button" href="/practice/organization">Organisationsgrundlagen bearbeiten</a>
+            {selectedWishPlan && <button type="button" onClick={() => setStaffingMode(true)} disabled={saving || !!openingId}>Reguläre Personalbesetzung erstellen</button>}
           </>}
           {strategicStep === "variants" && <button type="button" onClick={startVariant} disabled={saving || !!openingId || !(duration >= 0 && duration <= 6 * 86_400_000)}>Variante beginnen</button>}
         </> : <>
@@ -1026,6 +1040,25 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
         ] as const).map(([step, label]) => <button key={step} type="button" aria-pressed={strategicStep === step}
           disabled={Boolean(variant && step !== "variants")} onClick={() => setStrategicStep(step)}>{label}</button>)}
       </nav>}
+
+      {(staffingMode && ownerStrategy || Boolean(savedStaffingPlan && !ownerStrategy)) && <OrganizationPlanStaffingPanel
+        key={`${selectedId ?? "new"}:${version ?? 0}`}
+        sourceWish={selectedWishPlan}
+        savedPlan={savedStaffingPlan}
+        people={catalog.people}
+        canEdit={ownerStrategy}
+        onClose={() => {
+          const sourceWishPlanId = savedStaffingPlan?.snapshot.regularStaffing?.sourceWishPlanId;
+          if (sourceWishPlanId) void switchPlan(sourceWishPlanId);
+          else setStaffingMode(false);
+        }}
+        onSaved={(plan) => {
+          const next = planToDraft(plan);
+          setSelectedId(plan.id); setVersion(plan.version); setDraft(next); setDirty(false); setStaffingMode(true);
+          setPlans((current) => [{ id: plan.id, title: plan.title, start_date: plan.start_date, end_date: plan.end_date,
+            source_template_title: plan.source_template_title, version: plan.version, updated_at: plan.updated_at }, ...current.filter(({ id }) => id !== plan.id)]);
+          void loadPlans();
+        }} />}
 
       {!variant && selectedId && copyTarget && <section className="organization-plan-context" aria-label="Zielzeitraum der Kopie" inert={!!openingId}>
         <strong>Zielzeitraum der Kopie</strong>
@@ -1058,7 +1091,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
         <a className="button" href="/practice/organization#planning-people-heading">Team, Profile und Arbeitszeitrahmen bearbeiten</a>
       </section>}
 
-      <div className={variant ? undefined : ownerStrategy && strategicStep === "compare" ? "organization-plan-layout organization-plan-layout-single" : "organization-plan-layout"} hidden={ownerStrategy && strategicStep === "team"}>
+      <div className={variant ? undefined : ownerStrategy && strategicStep === "compare" ? "organization-plan-layout organization-plan-layout-single" : "organization-plan-layout"} hidden={Boolean(staffingMode || savedStaffingPlan) || ownerStrategy && strategicStep === "team"}>
         {!variant && (!ownerStrategy || strategicStep === "wish" || strategicStep === "variants") && <aside className="organization-plan-list" aria-label="Gespeicherte Pläne">
           <label htmlFor="organization-plan-select">Plan öffnen</label>
           <select id="organization-plan-select" value={openingId ?? selectedId ?? ""} disabled={saving} onChange={(event) => void switchPlan(event.target.value || null)}>
@@ -1189,7 +1222,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
           {!variant && showPlanEditor && error && <p className="organization-plan-warning" role="alert">{error}{versionConflict && <button type="button" onClick={() => void switchPlan(selectedId)} disabled={saving}>Aktuelle Version laden</button>}</p>}
         </div>
       </div>
-      {!variant && showPlanEditor && <footer className="organization-plan-savebar" inert={!!openingId}><span>{dirty ? "Ungespeicherte Änderungen" : selectedId ? "Gespeichert" : "Neuer Entwurf"}</span><button type="button" onClick={() => void save()} disabled={saving || !draft.title.trim() || draft.endDate < draft.startDate || Date.parse(`${draft.endDate}T00:00:00Z`) - Date.parse(`${draft.startDate}T00:00:00Z`) > 6 * 86_400_000}>{saving ? "Speichern …" : ownerStrategy && strategicStep === "wish" ? "Wunschorganisation separat speichern" : "Plan speichern"}</button></footer>}
+      {!variant && showPlanEditor && !staffingMode && !savedStaffingPlan && <footer className="organization-plan-savebar" inert={!!openingId}><span>{dirty ? "Ungespeicherte Änderungen" : selectedId ? "Gespeichert" : "Neuer Entwurf"}</span><button type="button" onClick={() => void save()} disabled={saving || !draft.title.trim() || draft.endDate < draft.startDate || Date.parse(`${draft.endDate}T00:00:00Z`) - Date.parse(`${draft.startDate}T00:00:00Z`) > 6 * 86_400_000}>{saving ? "Speichern …" : ownerStrategy && strategicStep === "wish" && !draft.baseSnapshot?.regularStaffing ? "Wunschorganisation separat speichern" : "Plan speichern"}</button></footer>}
     </section>}
     {pendingPlanId && <div className="modal-overlay" onClick={() => resolvePlanConfirmation(false)}>
       <div className="modal-box card" role="dialog" aria-modal="true" aria-labelledby="organization-plan-confirm-title" aria-describedby="organization-plan-confirm-description"

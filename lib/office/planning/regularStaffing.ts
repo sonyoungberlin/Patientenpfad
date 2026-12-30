@@ -1,0 +1,189 @@
+import { addDays, dateTimeInTimeZone, getDateKeyWeekday, getWeekDateKeys } from "./dates";
+import type { OrganizationPlanRegularStaffing } from "./organizationPlanSnapshot";
+import type { PlanningDataResult, PlanningShift } from "./types";
+
+export type RegularStaffingAssignmentInput = {
+  id: string;
+  sourceShiftId: string;
+  functionId: string;
+  personId: string;
+  startAt: string;
+  endAt: string;
+};
+
+export function isUsableTimeMonkeyWeek(value: PlanningDataResult | null | undefined): value is PlanningDataResult & {
+  provider: "TIMEMONKEY";
+  sourceId: string;
+  period: NonNullable<PlanningDataResult["period"]>;
+  retrievedAt: string;
+  coverageUnproven: true;
+} {
+  if (!value || typeof value !== "object" || value.provider !== "TIMEMONKEY" || typeof value.sourceId !== "string" ||
+    !value.sourceId || typeof value.retrievedAt !== "string" || !value.period || typeof value.period.startDate !== "string" ||
+    typeof value.period.endDate !== "string" || typeof value.period.timeZone !== "string" || !Array.isArray(value.people) ||
+    !Array.isArray(value.shifts) || value.status !== "incomplete" || value.coverageUnproven !== true || value.shifts.length === 0) return false;
+  const dates = getWeekDateKeys(value.period.startDate);
+  return dates[0] === value.period.startDate && dates[6] === value.period.endDate && addDays(dates[0], 6) === value.period.endDate &&
+    value.shifts.every((shift) => shift.sourceId === value.sourceId);
+}
+
+export function timeMonkeyWeekSignature(value: PlanningDataResult): string {
+  return JSON.stringify({
+    provider: value.provider,
+    sourceId: value.sourceId,
+    period: value.period,
+    coverageUnproven: value.coverageUnproven === true,
+    coverage: value.coverage ?? null,
+    shifts: [...value.shifts].map(({ id, sourceId, personId, startAt, endAt, timeZone, availabilityUnclear }) => ({
+      id, sourceId, personId, startAt, endAt, timeZone, availabilityUnclear: availabilityUnclear === true,
+    })).sort((left, right) => left.id.localeCompare(right.id)),
+  });
+}
+
+export function createRegularStaffingSnapshot(input: {
+  wishPlanId: string;
+  wishPlanVersion: number;
+  confirmedBy: string;
+  schedule: PlanningDataResult & { provider: "TIMEMONKEY"; sourceId: string; period: NonNullable<PlanningDataResult["period"]>; retrievedAt: string; coverageUnproven: true };
+  assignments: RegularStaffingAssignmentInput[];
+  functionIds: ReadonlySet<string>;
+}): OrganizationPlanRegularStaffing | null {
+  if (!isUsableTimeMonkeyWeek(input.schedule)) return null;
+  const assignments = validateRegularStaffingAssignments({
+    period: input.schedule.period,
+    shifts: input.schedule.shifts,
+    assignments: input.assignments,
+    functionIds: input.functionIds,
+  });
+  if (!assignments) return null;
+  return {
+    version: 1,
+    sourceWishPlanId: input.wishPlanId,
+    sourceWishPlanVersion: input.wishPlanVersion,
+    confirmedBy: input.confirmedBy,
+    confirmedAt: new Date().toISOString(),
+    source: {
+      provider: "TIMEMONKEY",
+      id: input.schedule.sourceId,
+      capturedAt: input.schedule.retrievedAt,
+      period: input.schedule.period,
+      coverageUnproven: true,
+      ...(input.schedule.coverage ? { coverage: input.schedule.coverage } : {}),
+    },
+    people: input.schedule.people.map(({ id, name, initials, color }) => ({ id, name, initials, color })),
+    shifts: input.schedule.shifts.map(({ id, personId, startAt, endAt, timeZone, availabilityUnclear }) => ({
+      id, personId, startAt, endAt, timeZone, ...(availabilityUnclear ? { availabilityUnclear: true as const } : {}),
+    })),
+    assignments,
+  };
+}
+
+export function validateRegularStaffingAssignments(input: {
+  period: NonNullable<PlanningDataResult["period"]>;
+  shifts: PlanningShift[] | OrganizationPlanRegularStaffing["shifts"];
+  assignments: RegularStaffingAssignmentInput[];
+  functionIds: ReadonlySet<string>;
+}): OrganizationPlanRegularStaffing["assignments"] | null {
+  const start = Date.parse(`${input.period.startDate}T00:00:00Z`);
+  const shifts = new Map(input.shifts.map((shift) => [shift.id, shift]));
+  const ids = new Set<string>();
+  const occupied = new Map<string, Array<{ start: number; end: number }>>();
+  const assignments: OrganizationPlanRegularStaffing["assignments"] = [];
+  for (const entry of input.assignments) {
+    const shift = shifts.get(entry.sourceShiftId);
+    if (!shift || ids.has(entry.id) || !input.functionIds.has(entry.functionId) || shift.personId !== entry.personId ||
+      !isCanonicalMinute(entry.startAt) || !isCanonicalMinute(entry.endAt) || entry.startAt < shift.startAt || entry.endAt > shift.endAt ||
+      entry.startAt >= entry.endAt || shift.timeZone !== input.period.timeZone) return null;
+    const startMinuteOfWeek = minuteOfWeek(entry.startAt, input.period.startDate, start, input.period.timeZone);
+    const endMinuteOfWeek = minuteOfWeek(entry.endAt, input.period.startDate, start, input.period.timeZone);
+    if (startMinuteOfWeek === null || endMinuteOfWeek === null || startMinuteOfWeek < 0 || endMinuteOfWeek > 10_080 || startMinuteOfWeek >= endMinuteOfWeek) return null;
+    const ranges = occupied.get(shift.id) ?? [];
+    if (ranges.some((range) => startMinuteOfWeek < range.end && endMinuteOfWeek > range.start)) return null;
+    ranges.push({ start: startMinuteOfWeek, end: endMinuteOfWeek });
+    occupied.set(shift.id, ranges);
+    ids.add(entry.id);
+    assignments.push({ ...entry, startMinuteOfWeek, endMinuteOfWeek });
+  }
+  return assignments;
+}
+
+export function regularStaffingAssignmentInput(value: unknown): RegularStaffingAssignmentInput[] | null {
+  if (!Array.isArray(value) || value.length > 20_000) return null;
+  const result: RegularStaffingAssignmentInput[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry) || !isShortId(entry.id) || !isShortId(entry.sourceShiftId) || !isShortId(entry.functionId) ||
+      !isShortId(entry.personId) || typeof entry.startAt !== "string" || typeof entry.endAt !== "string") return null;
+    result.push({ id: entry.id, sourceShiftId: entry.sourceShiftId, functionId: entry.functionId,
+      personId: entry.personId, startAt: entry.startAt, endAt: entry.endAt });
+  }
+  return result;
+}
+
+export function regularStaffingAssignmentStart(shift: PlanningShift, periodStart: string): number | null {
+  const minute = minuteOfWeek(shift.startAt, periodStart, Date.parse(`${periodStart}T00:00:00Z`), shift.timeZone);
+  return minute !== null && minute >= 0 && minute < 10_080 ? minute : null;
+}
+
+export function compareRegularStaffingWeek(
+  baseline: OrganizationPlanRegularStaffing,
+  current: PlanningDataResult | null,
+): { additional: { personId: string; startMinuteOfWeek: number; endMinuteOfWeek: number }[]; missing: { personId: string; startMinuteOfWeek: number; endMinuteOfWeek: number }[]; coverageUnproven: boolean } | null {
+  if (!current || current.provider !== baseline.source.provider || current.sourceId !== baseline.source.id || !current.period ||
+    current.period.timeZone !== baseline.source.period.timeZone || !["complete", "empty", "incomplete"].includes(current.status)) return null;
+  const week = getWeekDateKeys(current.period.startDate);
+  if (week[0] !== current.period.startDate || week[6] !== current.period.endDate) return null;
+  const baselineIntervals = staffingWeekIntervals(baseline.shifts, baseline.source.period.startDate, baseline.source.period.timeZone);
+  const currentIntervals = staffingWeekIntervals(current.shifts.filter(({ availabilityUnclear }) => !availabilityUnclear),
+    current.period.startDate, current.period.timeZone);
+  if (!baselineIntervals || !currentIntervals) return null;
+  const baselineKeys = new Set(baselineIntervals.map(intervalKey));
+  const currentKeys = new Set(currentIntervals.map(intervalKey));
+  const coverageUnproven = baseline.source.coverageUnproven || current.coverageUnproven === true || current.status !== "complete" && current.status !== "empty";
+  return {
+    additional: currentIntervals.filter((entry) => !baselineKeys.has(intervalKey(entry))),
+    missing: coverageUnproven ? [] : baselineIntervals.filter((entry) => !currentKeys.has(intervalKey(entry))),
+    coverageUnproven,
+  };
+}
+
+function staffingWeekIntervals(shifts: readonly { personId: string; startAt: string; endAt: string; timeZone: string }[], periodStart: string, timeZone: string) {
+  const start = Date.parse(`${periodStart}T00:00:00Z`);
+  const result: { personId: string; startMinuteOfWeek: number; endMinuteOfWeek: number }[] = [];
+  for (const shift of shifts) {
+    const startMinuteOfWeek = minuteOfWeek(shift.startAt, periodStart, start, timeZone);
+    const endMinuteOfWeek = minuteOfWeek(shift.endAt, periodStart, start, timeZone);
+    if (startMinuteOfWeek === null || endMinuteOfWeek === null || startMinuteOfWeek >= endMinuteOfWeek) return null;
+    result.push({ personId: shift.personId, startMinuteOfWeek, endMinuteOfWeek });
+  }
+  return result;
+}
+
+function intervalKey(interval: { personId: string; startMinuteOfWeek: number; endMinuteOfWeek: number }): string {
+  return `${interval.personId}:${interval.startMinuteOfWeek}:${interval.endMinuteOfWeek}`;
+}
+
+function minuteOfWeek(value: string, periodStart: string, start: number, timeZone: string): number | null {
+  if (!isCanonicalMinute(value)) return null;
+  const local = dateTimeInTimeZone(value, timeZone);
+  const dayOffset = (Date.parse(`${local.date}T00:00:00Z`) - start) / 86_400_000;
+  if (!Number.isInteger(dayOffset) || dayOffset < 0 || dayOffset > 7) return null;
+  if (dayOffset === 7) return local.time === "00:00" ? 10_080 : null;
+  const weekday = (getDateKeyWeekday(local.date) + 6) % 7;
+  const periodWeekday = (getDateKeyWeekday(periodStart) + 6) % 7;
+  const localMinute = Number(local.time.slice(0, 2)) * 60 + Number(local.time.slice(3, 5));
+  return (weekday - periodWeekday + 7) % 7 * 1440 + localMinute;
+}
+
+function isCanonicalMinute(value: string): boolean {
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value)) return false;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString() === value && date.getUTCSeconds() === 0 && date.getUTCMilliseconds() === 0;
+}
+
+function isShortId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 191;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

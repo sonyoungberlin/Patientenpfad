@@ -1481,6 +1481,39 @@ summary {
 .organization-plan-functions-heading { margin-top: 0.7rem; }
 .organization-plan-function { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem; padding: 0.65rem 0; border-top: 1px solid #e7e9eb; }
 .organization-plan-function .organization-plan-content { grid-column: 1 / -1; }
+.organization-plan-staffing { display: grid; gap: 0.85rem; min-width: 0; }
+.organization-plan-staffing-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.65rem; padding-bottom: 0.75rem; border-bottom: 1px solid var(--border); }
+.organization-plan-staffing-header h3,
+.organization-plan-staffing-compare h4 { margin: 0; }
+.organization-plan-staffing-header p { margin: 0.2rem 0 0; color: var(--muted-foreground); font-size: 0.84rem; }
+.organization-plan-staffing-period,
+.organization-plan-staffing-copy { display: flex; flex-wrap: wrap; align-items: end; gap: 0.65rem; }
+.organization-plan-staffing-period label,
+.organization-plan-staffing-copy label,
+.organization-plan-staffing-segment label,
+.organization-plan-staffing-compare label { display: grid; gap: 0.25rem; min-width: 0; font-size: 0.82rem; font-weight: 600; }
+.organization-plan-staffing-period input,
+.organization-plan-staffing-copy input,
+.organization-plan-staffing-segment input,
+.organization-plan-staffing-segment select,
+.organization-plan-staffing-compare input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 2.4rem; padding: 0.4rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; background: #fff; color: var(--foreground); font: inherit; }
+.organization-plan-staffing-period > span { color: var(--muted-foreground); font-size: 0.84rem; }
+.organization-plan-staffing-warning { margin: 0; padding: 0.65rem 0.8rem; border-left: 3px solid #a65351; background: #fff5f3; color: #713632; }
+.organization-plan-staffing-person,
+.organization-plan-staffing-list > section { min-width: 0; padding-top: 0.7rem; border-top: 1px solid var(--border); }
+.organization-plan-staffing-person h4,
+.organization-plan-staffing-list h4 { margin: 0 0 0.4rem; font-size: 0.92rem; }
+.organization-plan-staffing-person > p,
+.organization-plan-staffing-list > section > p { margin: 0.35rem 0; color: var(--muted-foreground); font-size: 0.83rem; }
+.organization-plan-staffing-shift { display: grid; gap: 0.5rem; margin: 0.55rem 0 0.8rem; padding-left: 0.7rem; border-left: 2px solid #d7e2df; }
+.organization-plan-staffing-shift > strong { font-size: 0.84rem; }
+.organization-plan-staffing-segment { display: grid; grid-template-columns: minmax(0, 1fr) minmax(10rem, 0.7fr) minmax(10rem, 0.7fr) auto; align-items: end; gap: 0.5rem; }
+.organization-plan-staffing-confirm { display: flex; align-items: flex-start; gap: 0.5rem; max-width: 50rem; font-size: 0.88rem; }
+.organization-plan-staffing-confirm input { margin-top: 0.25rem; accent-color: #34796f; }
+.organization-plan-staffing-compare { display: grid; gap: 0.55rem; padding-block: 0.7rem; border-block: 1px solid var(--border); }
+.organization-plan-staffing-compare > p { margin: 0; color: var(--muted-foreground); font-size: 0.84rem; }
+.organization-plan-staffing-compare ul { margin: 0; padding-left: 1.25rem; font-size: 0.84rem; }
+.organization-plan-staffing-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 0 1.2rem; }
 .organization-plan-empty-content { margin: 0; color: var(--muted-foreground); font-size: 0.82rem; }
 .organization-plan-ungrouped { display: grid; gap: 0.4rem; padding-top: 0.6rem; border-top: 1px solid var(--border); }
 .organization-plan-savebar { position: static; margin-top: 1rem; padding: 0.7rem 0; border-top: 1px solid var(--border); }
@@ -1496,6 +1529,7 @@ summary {
   .organization-plan-list { position: static; }
   .organization-plan-function { grid-template-columns: 1fr; }
   .organization-plan-function .organization-plan-content { grid-column: auto; }
+  .organization-plan-staffing-segment { grid-template-columns: 1fr; }
   .organization-user-plan-select { grid-column: 1 / -1; }
   .organization-user-task-groups li { grid-template-columns: 1fr; }
 }
