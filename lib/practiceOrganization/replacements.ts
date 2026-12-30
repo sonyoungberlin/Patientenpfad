@@ -13,7 +13,7 @@ export async function validateReplacementReferences(practiceId: string, rules: O
   const groups = [...new Set(additions.flatMap(({ groupId }) => groupId ? [groupId] : []))];
   const areas = [...new Set(additions.flatMap(({ areaId }) => areaId ? [areaId] : []))];
   const [validContent, existingGroups, existingAreas] = await Promise.all([
-    canAddOrganizationContent(practiceId, replacementActions(additions)),
+    canAddOrganizationContent(practiceId, [...replacementActions(additions), ...additions.flatMap(({ task }) => task ? [task] : [])]),
     groups.length ? prisma.practiceOrganizationGroup.findMany({ where: { practice_id: practiceId, archived_at: null, id: { in: groups } }, select: { id: true } }) : [],
     areas.length ? prisma.practicePlanningArea.findMany({ where: { practice_id: practiceId, archived_at: null, id: { in: areas } }, select: { id: true } }) : [],
   ]);

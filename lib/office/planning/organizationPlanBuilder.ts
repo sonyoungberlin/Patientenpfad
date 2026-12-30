@@ -45,6 +45,9 @@ export async function buildOrganizationPlanSnapshot(input: {
     ...(previous?.groups ?? []), ...(previous?.groups.flatMap((group) => group.functions) ?? []), ...(previous?.ungroupedFunctions ?? []),
   ];
   const priorPackageById = new Map(priorPackages.map((pkg) => [pkg.id, pkg]));
+  const priorPackageContent = new Map(priorPackages.map((pkg) => [pkg.id,
+    new Map(pkg.content.map((ref) => [contentVersionKey(ref), ref])),
+  ]));
   const priorGroups = new Map((previous?.groups ?? []).map((group) => [group.id, group]));
   const priorPeople = new Map<string, OrganizationPlanPersonSnapshot>();
   for (const group of previous?.groups ?? []) {
@@ -55,16 +58,9 @@ export async function buildOrganizationPlanSnapshot(input: {
     if (fn.assignedPerson) priorPeople.set(fn.assignedPerson.id, fn.assignedPerson);
     if (fn.suggestedPerson) priorPeople.set(fn.suggestedPerson.id, fn.suggestedPerson);
   }
-  const priorContent = new Map<string, OrganizationPlanContentSnapshot>();
-  for (const content of (previous?.groups.flatMap((group) => group.content) ?? [])) priorContent.set(contentVersionKey(content), content);
-  for (const fn of [...(previous?.groups.flatMap((group) => group.functions) ?? []), ...(previous?.ungroupedFunctions ?? [])]) {
-    for (const content of fn.content) priorContent.set(contentVersionKey(content), content);
-  }
   for (const pkg of priorPackages) for (const task of pkg.tasks ?? []) {
-    priorContent.set(contentVersionKey(task.content), task.content);
     if (task.assignedPerson) priorPeople.set(task.assignedPerson.id, task.assignedPerson);
   }
-  for (const pkg of priorPackages) for (const rule of pkg.replacements ?? []) if (rule.content) priorContent.set(contentVersionKey(rule.content), rule.content);
   const retainedPersonSelections = new Set<string>();
   const retainPerson = (slot: string, personId: string | undefined) => {
     if (personId) retainedPersonSelections.add(`${slot}:${personId}`);
@@ -103,10 +99,6 @@ export async function buildOrganizationPlanSnapshot(input: {
   const templateIds = [...new Set([input.sourceTemplateId, ...[
     ...groupsInput.flatMap((group) => group.functions), ...input.draft.ungroupedFunctions,
   ].flatMap((fn) => fn.originTemplate?.templateId ?? [])].filter((id): id is string => Boolean(id)))];
-  const refs = [...groupsInput.flatMap((group) => group.content),
-    ...groupsInput.flatMap((group) => group.functions.flatMap((fn) => fn.content)),
-    ...input.draft.ungroupedFunctions.flatMap((fn) => fn.content),
-    ...packages.flatMap((pkg) => (pkg.tasks ?? []).map((task) => task.ref))];
   const [groups, areas, people, templates] = await Promise.all([
     groupIds.length ? prisma.practiceOrganizationGroup.findMany({
       where: { practice_id: input.practiceId, id: { in: groupIds } }, select: { id: true, archived_at: true, replacement_rules: true },
@@ -157,7 +149,11 @@ export async function buildOrganizationPlanSnapshot(input: {
   const rules = [...candidates.values()].flat();
   const alternativeGroupIds = [...new Set(rules.flatMap(({ groupId }) => groupId ? [groupId] : []))];
   const alternativeAreaIds = [...new Set(rules.flatMap(({ areaId, closure }) => [areaId, closure?.areaId].filter((id): id is string => Boolean(id))))];
-  const newRefs = [...refs, ...replacementActions(rules)].filter((ref) => !priorContent.has(contentVersionKey(ref)));
+  const newRefs = [...packages.flatMap((pkg) => [
+    ...pkg.content.filter((ref) => !priorPackageContent.get(pkg.id)?.has(contentVersionKey(ref))),
+    ...(pkg.tasks ?? []).filter((task) => !task.fromPackage && !task.replacementId && !priorPackageById.get(pkg.id)?.tasks?.some((old) =>
+      old.id === task.id && contentVersionKey(old.content) === contentVersionKey(task.ref))).map((task) => task.ref),
+  ]), ...replacementActions(rules)];
   const [library, alternativeGroups, alternativeAreas] = await Promise.all([
     newRefs.length ? readOrganizationLibrary(input.practiceId, newRefs) : [],
     alternativeGroupIds.length ? prisma.practiceOrganizationGroup.findMany({ where: { practice_id: input.practiceId, id: { in: alternativeGroupIds } }, select: { id: true, name: true } }) : [],
@@ -195,10 +191,10 @@ export async function buildOrganizationPlanSnapshot(input: {
   if (personIds.some((id) => !peopleById.has(id))) return null;
   const libraryByKey = new Map(library.map((item) => [contentVersionKey(item), item]));
 
-  function snapshotContent(contentRefs: OrganizationContentRef[]): OrganizationPlanContentSnapshot[] | null {
+  function snapshotContent(contentRefs: OrganizationContentRef[], packageId?: string): OrganizationPlanContentSnapshot[] | null {
     const result: OrganizationPlanContentSnapshot[] = [];
     for (const ref of contentRefs) {
-      const existing = priorContent.get(contentVersionKey(ref));
+      const existing = packageId ? priorPackageContent.get(packageId)?.get(contentVersionKey(ref)) : undefined;
       if (existing) {
         result.push(existing);
         continue;
@@ -220,7 +216,7 @@ export async function buildOrganizationPlanSnapshot(input: {
   }
 
   function snapshotFunction(fn: OrganizationPlanDraftFunctionInput): OrganizationPlanFunction | null {
-    const content = snapshotContent(fn.content);
+    const content = snapshotContent(fn.content, fn.id);
     const replacements = snapshotReplacements(fn.id);
     const tasks = snapshotTasks(fn, replacements);
     if (!content || tasks === null) return null;
@@ -245,12 +241,16 @@ export async function buildOrganizationPlanSnapshot(input: {
   function snapshotReplacements(id: string): OrganizationPlanReplacement[] | undefined {
     const original = priorPackageById.get(id);
     if (original) return original.replacements;
-    return candidates.get(id)?.map((rule) => ({ ...rule,
-        content: rule.action ? snapshotContent([rule.action])?.[0] ?? null : null,
+    return candidates.get(id)?.flatMap((rule) => {
+      if ((rule.task && rule.task.kind !== "process") || (rule.action && rule.action.kind !== "process")) return [];
+      const content = rule.action ? snapshotContent([rule.action])?.[0] ?? null : null;
+      if (rule.action && !content) return [];
+      return [{ ...rule, content,
         groupName: alternativeGroups.find((group) => group.id === rule.groupId)?.name ?? null,
         areaName: alternativeAreas.find((area) => area.id === rule.areaId)?.name ?? null,
         ...(rule.closure ? { closureAreaName: alternativeAreas.find((area) => area.id === rule.closure!.areaId)?.name ?? null } : {}),
-    }));
+      }];
+    });
   }
 
   function snapshotTasks(pkg: { id: string; content: OrganizationContentRef[]; tasks?: OrganizationPlanTaskInput[] }, replacements: OrganizationPlanReplacement[] | undefined): OrganizationPlanTask[] | undefined | null {
@@ -283,7 +283,7 @@ export async function buildOrganizationPlanSnapshot(input: {
         original.replacesTaskId !== replacesTaskId || original.fromPackage !== fromPackage)) return null;
       const rule = replacementId ? replacements?.find((entry) => entry.id === replacementId) : undefined;
       if (replacementId) {
-        if (!rule?.content || !rule.action || contentVersionKey(rule.action) !== contentVersionKey(ref)) return null;
+        if (!rule?.content || !rule.action || (!original && ref.kind !== "process") || contentVersionKey(rule.action) !== contentVersionKey(ref)) return null;
         const target = entries.find((task) => task.id === replacesTaskId && !task.replacementId);
         if (!original && (rule.task ? !target || contentKey(target.ref) !== contentKey(rule.task) : replacesTaskId !== undefined)) return null;
         const adoptionKey = JSON.stringify([replacementId, replacesTaskId]);
@@ -295,7 +295,7 @@ export async function buildOrganizationPlanSnapshot(input: {
         delegated.add(ref.id);
       }
       const content = original && contentVersionKey(original.content) === contentVersionKey(ref)
-        ? original.content : rule?.content ?? snapshotContent([ref])?.[0];
+        ? original.content : rule?.content ?? snapshotContent([ref], fromPackage ? pkg.id : undefined)?.[0];
       if (!content) return null;
       tasks.push({ id, context, startMinuteOfDay, endMinuteOfDay, ...(flexible === undefined ? {} : { flexible }), ...(timing ? { timing } : {}), content,
         assignedPerson: assignedPersonId ? peopleById.get(assignedPersonId)! : null,
@@ -313,7 +313,7 @@ export async function buildOrganizationPlanSnapshot(input: {
   const snapshotGroups = [];
   for (const group of groupsInput) {
     if (group.sourceGroupId && !groupIdSet.has(group.sourceGroupId)) return null;
-    const content = snapshotContent(group.content);
+    const content = snapshotContent(group.content, group.id);
     const replacements = snapshotReplacements(group.id);
     const tasks = snapshotTasks(group, replacements);
     const functions = group.functions.map(snapshotFunction);

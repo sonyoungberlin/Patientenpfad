@@ -4,7 +4,7 @@ import { useState } from "react";
 import { planTaskSuitability, type OrganizationPlanPersonSnapshot, type OrganizationPlanTaskInput, type OrganizationPlanTaskProfile } from "@/lib/office/planning/organizationPlanSnapshot";
 import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
 import { contentKey, contentVersionKey, type OrganizationContentRef, type OrganizationReplacement, type TaskTiming } from "@/lib/practiceOrganization/validation";
-import OrganizationContentPicker, { OrganizationContentPreview, OrganizationStandardSelect } from "../practice/OrganizationContentPicker";
+import OrganizationContentPicker, { OrganizationContentPreview } from "../practice/OrganizationContentPicker";
 import OrganizationTaskTimingFields from "../practice/OrganizationTaskTimingFields";
 
 export type PlanReplacementOption = OrganizationReplacement & { groupName: string | null; areaName: string | null; available?: boolean };
@@ -62,7 +62,6 @@ export default function OrganizationPlanTasks({ id, content, entries, inheritedI
       return <fieldset key={task.fromPackage ? `standard:${contentKey(task.ref)}` : task.id} className="organization-plan-function">
         <legend>{title}{task.replacementId ? " (Ersatzhandlung)" : ""}</legend>
         <OrganizationContentPreview item={item} reference={task.ref} library={library} />
-        {!task.fromPackage && !task.replacementId && <OrganizationStandardSelect reference={task.ref} library={library} onChange={(ref) => update({ ref })} />}
         <label>Kontext<input value={task.context} maxLength={200} onChange={(event) => update({ context: event.target.value })} /></label>
         <label>Aufgabenzuständigkeit<select value={task.assignedPersonId ?? (task.needsReassignment ? "__open__" : "")} onChange={(event) => {
           const value = event.target.value;

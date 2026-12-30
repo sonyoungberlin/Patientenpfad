@@ -274,17 +274,21 @@ describe("Organisationsplan-Snapshotbuilder", () => {
   });
 
   it("friert Gruppen- und Vorlagenvorgaben ein, übernimmt aber nur ausdrücklich ausgewählte Ersatzhandlungen", async () => {
+    const action = { kind: "process", id: "published-package-replacement" } as const;
+    const secondAction = { kind: "process", id: "published-task-replacement" } as const;
+    const process = { kind: "process", id: "published-task" } as const;
     const forPackage = { id: "group-rule", action, task: null, groupId: "alternative", areaId: "area-1" };
-    const forTask = { id: "task-rule", action: secondAction, task: ref, groupId: null, areaId: null };
+    const forTask = { id: "task-rule", action: secondAction, task: process, groupId: null, areaId: null };
+    const legacy = { ...forTask, id: "legacy-rule", task: ref };
     const forFunction = { id: "slot-rule", action: null, task: null, groupId: "alternative", areaId: null };
-    db.practiceOrganizationGroup.findMany.mockResolvedValueOnce([{ id: "source-group", archived_at: null, replacement_rules: [forPackage, forTask] }])
+    db.practiceOrganizationGroup.findMany.mockResolvedValueOnce([{ id: "source-group", archived_at: null, replacement_rules: [forPackage, forTask, legacy] }])
       .mockResolvedValueOnce([{ id: "alternative", name: "Ersatzteam" }]);
     db.practiceOrganizationTemplate.findFirst.mockResolvedValue({ id: "template-1", structure: { version: 2, groups: [{ groupId: "source-group", sortOrder: 0,
       sharedBlockIds: [], functions: [{ id: "function-1", title: "Anmeldung", sortOrder: 0, blockIds: [], replacements: [forFunction] }] }], ungroupedFunctions: [] } });
     db.practicePlanningPerson.findMany.mockResolvedValue([alex, robin]);
-    mockReadLibrary.mockResolvedValue([ref, action, secondAction].map((item) => ({ ...item, title: item.id, description: null, notices: [], availableForPlan: true })));
+    mockReadLibrary.mockResolvedValue([process, action, secondAction].map((item) => ({ ...item, title: item.id, description: null, notices: [], availableForPlan: true })));
     const group = { ...draft.groups[0], sourceGroupId: "source-group", areaIds: [], packagePersonId: alex.id,
-      tasks: [{ ...task("standard", "Anmeldung"), fromPackage: true as const }, task("labor", "Labor")] };
+      content: [process], tasks: [{ ...task("standard", "Anmeldung"), ref: process, fromPackage: true as const }, { ...task("labor", "Labor"), ref: process }] };
     const first = await build({ ...draft, groups: [group] }, { sourceTemplateId: "template-1" });
     expect(first?.groups[0].tasks?.map(({ id }) => id)).toEqual(["standard", "labor"]);
     expect(first?.groups[0].replacements).toMatchObject([

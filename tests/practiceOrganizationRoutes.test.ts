@@ -83,6 +83,7 @@ const blockRef = { kind: "block", id: "block-1" } as const;
 const processEntry = {
   id: processRef.id, title: "Sprechstundenvorbereitung", description: null, version: 2,
   is_catalog_active: true, is_current_version: true,
+  source_case_profile_id: "profile-1",
   snapshot: { processKind: "practice-workflow", snapshotVersion: 2, caseProfileId: "profile-1", caseProfileTitle: "Vorbereitung",
     completedAt: "2026-12-25", checkpoints: [{ checkpointId: "check-1", checkpointTitle: "Arbeitsplatz", decision: "OPTIONAL",
       definition: { checkpointId: "check-1", checkpointTitle: "Arbeitsplatz", checkpointAnchors: [], selectedAnchorIds: [], implementation: "Material bereitstellen" } }] },
@@ -147,7 +148,7 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     db.practiceCaseChain.findMany.mockResolvedValue([]);
   });
 
-  it("liefert null für bestehende Planpersonen und speichert Zusatzeignung ohne Standardbestätigung oder Änderung übriger Personendaten", async () => {
+  it("liefert null für unkonfigurierte Planpersonen und speichert persönliche Paketabweichungen", async () => {
     const person = { id: "person-1", archived_at: null, area_memberships: [], group_memberships: [], task_profile: null };
     db.practicePlanningPerson.findMany.mockResolvedValue([person]);
     expect((await (await GET(request("GET"))).json()).people[0]).toMatchObject({ archived_at: null, taskProfile: null });
@@ -155,11 +156,11 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     const group = { id: "labor", name: "Labor", archived_at: null, content_refs: [processRef] };
     db.practiceOrganizationGroup.findMany.mockResolvedValue([{ ...group, area_memberships: [], person_memberships: [] }]);
     db.practiceCatalogEntry.findMany.mockResolvedValue([processEntry]);
-    const profile = { ...emptyTaskProfile(), groupIds: [group.id], added: [processRef] };
+    const profile = { ...emptyTaskProfile(), version: 2, groupIds: [group.id], excluded: [processRef] };
     const response = await PATCH(request("PATCH", profile), params("task-profile", person.id));
     expect(response.status).toBe(200);
     expect(db.practicePlanningPerson.updateMany).toHaveBeenCalledWith({
-      where: { id: person.id, practice_id: "practice-1" }, data: { task_profile: profile },
+      where: { id: person.id, practice_id: "practice-1", archived_at: null }, data: { task_profile: profile },
     });
     const stored = db.practicePlanningPerson.updateMany.mock.calls[0][0].data.task_profile;
     db.practicePlanningPerson.findMany.mockResolvedValue([{ ...person, task_profile: stored }]);
@@ -168,29 +169,23 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
 
   it("verweigert Profiländerungen für USER sowie für praxisfremde Personen, Grundlagen und Inhalte", async () => {
     const routeParams = params("task-profile", "person-1");
-    const profile = emptyTaskProfile();
+    const profile = { ...emptyTaskProfile(), version: 2 };
     mockState.role = "USER";
     expect((await PATCH(request("PATCH", profile), routeParams)).status).toBe(403);
     expect(db.practicePlanningPerson.findFirst).not.toHaveBeenCalled();
     mockState.role = "OWNER";
-    db.practicePlanningPerson.findFirst.mockResolvedValueOnce(null);
+    db.practicePlanningPerson.updateMany.mockResolvedValueOnce({ count: 0 });
     expect((await PATCH(request("PATCH", profile), routeParams)).status).toBe(404);
-    expect(db.practicePlanningPerson.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "person-1", practice_id: "practice-1" } }));
+    expect(db.practicePlanningPerson.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "person-1", practice_id: "practice-1", archived_at: null } }));
     expect((await PATCH(request("PATCH", { ...profile, groupIds: ["other-group"] }), routeParams)).status).toBe(422);
     expect((await PATCH(request("PATCH", { ...profile, templateIds: ["other-template"] }), routeParams)).status).toBe(422);
     expect((await PATCH(request("PATCH", { ...profile, added: [blockRef] }), routeParams)).status).toBe(422);
-    for (const model of [db.practiceOrganizationGroup, db.practiceOrganizationTemplate, db.practiceOrganizationBlock]) {
-      expect(model.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ practice_id: "practice-1" }) }));
-    }
-    expect(db.practicePlanningPerson.updateMany).not.toHaveBeenCalled();
+    expect((await PATCH(request("PATCH", { ...profile, added: [processRef] }), routeParams)).status).toBe(422);
+    expect(db.practiceOrganizationGroup.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ practice_id: "practice-1" }) }));
+    expect(db.practicePlanningPerson.updateMany).toHaveBeenCalledTimes(1);
   });
 
-  it("verweigert ein neues Aufgabenprofil-Template mit archivierten internen Referenzen", async () => {
-    db.practicePlanningPerson.findFirst.mockResolvedValueOnce({ task_profile: emptyTaskProfile() });
-    db.practiceOrganizationTemplate.findMany.mockResolvedValueOnce([{ id: "template-1", title: "Vorlage", archived_at: null,
-      structure: { version: 3, groups: [], ungroupedFunctions: [{ id: "slot-1", title: "Labor", blockIds: [blockRef.id], suggestedPersonId: null, sortOrder: 0 }] } }]);
-    db.practiceOrganizationBlock.findMany.mockResolvedValueOnce([{ id: blockRef.id, archived_at: new Date() }]);
-
+  it("verweigert neue Profilzuordnungen im alten Vorlagenformat", async () => {
     const response = await PATCH(request("PATCH", { ...emptyTaskProfile(), templateIds: ["template-1"] }), params("task-profile", "person-1"));
     expect(response.status).toBe(422);
     expect(db.practicePlanningPerson.updateMany).not.toHaveBeenCalled();
@@ -311,13 +306,12 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     const routeParams = params("task-profile", "person-1");
     const profile = { ...emptyTaskProfile(), groupIds: ["labor"], confirmed: [{ ref: processRef, sourceIds: ['["group","labor"]'] }] };
     db.practiceOrganizationGroup.findMany.mockResolvedValue([{ id: "labor", name: "Labor", archived_at: null, content_refs: [] }]);
-    expect((await PATCH(request("PATCH", profile), routeParams)).status).toBe(409);
+    expect((await PATCH(request("PATCH", profile), routeParams)).status).toBe(422);
 
     db.practiceCatalogEntry.findMany.mockResolvedValue([{ ...processEntry, is_current_version: false }]);
     db.practiceOrganizationBlock.findMany.mockResolvedValue([{ id: blockRef.id, title: "Archiv", archived_at: new Date() }]);
-    for (const ref of [processRef, blockRef]) {
-      expect((await PATCH(request("PATCH", { ...emptyTaskProfile(), added: [ref] }), routeParams)).status).toBe(422);
-    }
+    expect((await PATCH(request("PATCH", { ...emptyTaskProfile(), version: 2, added: [processRef] }), routeParams)).status).toBe(422);
+    expect((await PATCH(request("PATCH", { ...emptyTaskProfile(), version: 2, added: [blockRef] }), routeParams)).status).toBe(422);
     expect(db.practicePlanningPerson.updateMany).not.toHaveBeenCalled();
   });
 
@@ -338,17 +332,14 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     expect(db.practicePlanningArea.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { practice_id: "practice-1", archived_at: null, id: { in: ["area-1"] } } }));
   });
 
-  it("speichert alle drei Inhaltsarten in Reihenfolge und löst nur praxisgebundene Fassungen auf", async () => {
-    db.practiceCatalogEntry.findMany.mockResolvedValue([processEntry]);
-    db.practiceCaseChain.findMany.mockResolvedValue([chainEntry]);
-    db.practiceOrganizationBlock.findMany.mockResolvedValue([{ id: blockRef.id, title: "Kurzinfo", archived_at: null }]);
-    const content = [chainRef, blockRef, processRef];
+  it("speichert veröffentlichte Prozesse in der gewählten Paketreihenfolge", async () => {
+    db.practiceCatalogEntry.findMany.mockResolvedValue([processEntry, { ...processEntry, id: "process-2" }]);
+    const content = [{ kind: "process", id: "process-2" }, processRef];
     const response = await POST(request("POST", { kind: "group", name: "Vormittag", content }));
     expect(response.status).toBe(201);
     expect(db.practiceOrganizationGroup.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ content_refs: content }) }));
-    for (const model of [db.practiceCaseChain, db.practiceCatalogEntry, db.practiceOrganizationBlock]) {
-      expect(model.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ practice_id: "practice-1" }) }));
-    }
+    expect(db.practiceCatalogEntry.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ practice_id: "practice-1" }) }));
+    expect(db.practiceCaseChain.findMany).not.toHaveBeenCalled();
   });
 
   it.each([processRef, chainRef, blockRef])("weist nicht zur Praxis gehörenden Inhalt $kind ab", async (ref) => {
@@ -357,7 +348,7 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     expect(db.practiceOrganizationGroup.create).not.toHaveBeenCalled();
   });
 
-  it("ordnet zentrale Profile ohne Veröffentlichung zu und bietet nur markierte Tätigkeiten separat an", async () => {
+  it("bietet ausschließlich veröffentlichte Prozesse statt zentraler Profile oder delegierbarer Tätigkeiten an", async () => {
     db.libraryCaseProfile.findMany.mockResolvedValue([{ id: "profile-1", title: "Vorbereitung", description: null,
       checkpoint_refs: [{ checkpointId: "check-1" }, { checkpointId: "unmarked" }] }]);
     db.libraryCheckpoint.findMany.mockResolvedValue([
@@ -368,8 +359,7 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     const delegated = { kind: "delegated-task", id: "profile-1:check-1" };
     const unmarked = { kind: "delegated-task", id: "profile-1:unmarked" };
     const content = [profile, delegated];
-    expect((await POST(request("POST", { kind: "group", name: "Früh", content }))).status).toBe(201);
-    expect(db.practiceOrganizationGroup.create).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ content_refs: content }) }));
+    expect((await POST(request("POST", { kind: "group", name: "Früh", content }))).status).toBe(422);
     expect((await POST(request("POST", { kind: "group", name: "Früh", content: [unmarked] }))).status).toBe(422);
 
     const linked = { ...profile, standardEntryId: processEntry.id };
@@ -381,27 +371,22 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
       { ...processEntry, catalog_case_id: "series-a", source_case_profile_id: "profile-1" },
       { ...processEntry, id: "process-2", catalog_case_id: "series-b", source_case_profile_id: "profile-1" },
     ]);
-    expect((await requestLink()).status).toBe(201);
-    expect(db.practiceCatalogEntry.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: expect.objectContaining({ practice_id: "practice-1" }) }));
+    expect((await requestLink()).status).toBe(422);
     const { library } = await (await GET(request("GET"))).json();
-    expect(library).toEqual(expect.arrayContaining([
-      expect.objectContaining({ ...profile, notices: ["Kein veröffentlichter Praxisstandard verknüpft"] }),
-      expect.objectContaining({ ...delegated, description: null }),
-      expect.objectContaining({ ...linked, standards: [expect.objectContaining({ implementation: "Material bereitstellen" })] }),
-      expect.objectContaining({ kind: "process", id: processEntry.id, origin: "Praxiskatalog" }),
-      expect.objectContaining({ kind: "process", id: "process-2", origin: "Praxiskatalog" }),
-    ]));
-    expect(library.find((item: { id: string }) => item.id === delegated.id)).not.toHaveProperty("standards");
-    expect(library).not.toContainEqual(expect.objectContaining(unmarked));
+    expect(library).toEqual([
+      expect.objectContaining({ kind: "process", id: processEntry.id, origin: "Praxisbibliothek" }),
+      expect.objectContaining({ kind: "process", id: "process-2", origin: "Praxisbibliothek" }),
+    ]);
+    expect(db.libraryCaseProfile.findMany).not.toHaveBeenCalled();
+    expect(db.libraryCheckpoint.findMany).not.toHaveBeenCalled();
   });
 
   it("weist eine praxisfremde oder fehlende Prozessfassung innerhalb einer Kette ab", async () => {
     db.practiceCaseChain.findMany.mockResolvedValue([chainEntry]);
     const response = await POST(request("POST", { kind: "group", name: "Vormittag", content: [chainRef] }));
     expect(response.status).toBe(422);
-    expect(db.practiceCatalogEntry.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {
-      practice_id: "practice-1", OR: [{ id: { in: [processRef.id] } }],
-    } }));
+    expect(db.practiceCaseChain.findMany).not.toHaveBeenCalled();
+    expect(db.practiceCatalogEntry.findMany).not.toHaveBeenCalled();
     expect(db.practiceOrganizationGroup.create).not.toHaveBeenCalled();
   });
 
@@ -418,9 +403,8 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
       expect.objectContaining({ ...processRef, selectable: false, notices: ["Deaktiviert", "Durch neuere Fassung ersetzt"],
         standards: [expect.objectContaining({ decision: "OPTIONAL", implementation: "Material bereitstellen" })] }),
       expect.objectContaining({ id: "new-process", version: 3, selectable: true }),
-      expect.objectContaining({ ...chainRef, selectable: false, steps: [expect.objectContaining({ processId: processRef.id, version: 2 })],
-        notices: expect.arrayContaining(["Deaktiviert", "Durch neuere Kettenfassung ersetzt", "Enthält deaktivierte Prozessfassungen"]) }),
     ]));
+    expect(payload.library).toHaveLength(2);
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 
@@ -443,11 +427,11 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     expect(db.practiceOrganizationBlock.findMany).not.toHaveBeenCalled();
   });
 
-  it("speichert in V2 nur Ergänzungen und Auslassungen, keine Kopie der Gruppenstandards", async () => {
+  it("speichert Vorlagen mit Paketverweis statt kopierter Aufgabenlisten", async () => {
     db.practiceOrganizationGroup.findMany.mockResolvedValue([{ id: "group-1", content_refs: [chainRef] }]);
     db.practiceCatalogEntry.findMany.mockResolvedValue([processEntry]);
     const structure = { version: 2, groups: [{ groupId: "group-1", sortOrder: 0, sharedBlockIds: [],
-      functions: [], additionalContent: [processRef], omittedContent: [chainRef] }], ungroupedFunctions: [] };
+      functions: [], additionalContent: [], omittedContent: [] }], ungroupedFunctions: [] };
     const response = await POST(request("POST", { kind: "template", title: "Vormittag", structure }));
     expect(response.status).toBe(201);
     expect(db.practiceOrganizationTemplate.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ structure }) }));
@@ -546,23 +530,22 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
   });
 
   it("speichert Gruppenvorgaben und entfernt sie zusammen mit der Aufgabenzuordnung", async () => {
-    db.practiceOrganizationBlock.findMany.mockResolvedValue([{ id: blockRef.id, title: "Material", archived_at: null }]);
-    const taskTimings = [{ ref: blockRef, timing: { mode: "period", start: 480, end: 540, minimum: 2 } }];
-    const response = await POST(request("POST", { kind: "group", name: "Früh", content: [blockRef], taskTimings }));
+    db.practiceCatalogEntry.findMany.mockResolvedValue([processEntry]);
+    const taskTimings = [{ ref: processRef, timing: { mode: "period", start: 480, end: 540, minimum: 2 } }];
+    const response = await POST(request("POST", { kind: "group", name: "Früh", content: [processRef], taskTimings }));
     expect(response.status).toBe(201);
     expect(db.practiceOrganizationGroup.create).toHaveBeenCalledWith({ data: expect.objectContaining({ task_timings: taskTimings }) });
 
-    db.practiceOrganizationGroup.findFirst.mockResolvedValue({ archived_at: null, content_refs: [blockRef], task_timings: taskTimings, replacement_rules: [], area_memberships: [], person_memberships: [] });
+    db.practiceOrganizationGroup.findFirst.mockResolvedValue({ archived_at: null, content_refs: [processRef], task_timings: taskTimings, replacement_rules: [], area_memberships: [], person_memberships: [] });
     const patched = await PATCH(request("PATCH", { name: "Früh", sortOrder: 0, archived: false, content: [] }), params("group", "group-1"));
     expect(patched.status).toBe(200);
     expect(db.practiceOrganizationGroup.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ content_refs: [], task_timings: [] }) }));
   });
 
-  it("speichert gemeinsame Gruppenbausteine und individuelle Funktionsplätze in einer Vorlage", async () => {
+  it("speichert Sollbesetzung an Funktionsplätzen ohne separate Blockaufgaben", async () => {
     db.practiceOrganizationGroup.findMany.mockResolvedValue([{ id: "group-1" }]);
     db.practiceOrganizationBlock.findMany.mockResolvedValue([{ id: "block-shared" }, { id: "block-individual" }]);
     db.practicePlanningPerson.findMany.mockResolvedValue([{ id: "person-1" }]);
-    const taskTimings = [{ ref: { kind: "block", id: "block-individual" }, timing: { mode: "point", minute: 480, minimum: 1 } }];
     const staffingRequirement = { count: 2, startMinuteOfDay: 480, endMinuteOfDay: 720 };
     const response = await POST(request("POST", {
       kind: "template",
@@ -573,8 +556,8 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
         groups: [{
           groupId: "group-1",
           sortOrder: 0,
-          sharedBlockIds: ["block-shared"],
-          functions: [{ id: "slot-1", title: "Labor", blockIds: ["block-individual"], suggestedPersonId: "person-1", sortOrder: 0, taskTimings, staffingRequirement }],
+          sharedBlockIds: [],
+          functions: [{ id: "slot-1", title: "Labor", blockIds: [], suggestedPersonId: "person-1", sortOrder: 0, staffingRequirement }],
         }],
         ungroupedFunctions: [],
       },
@@ -583,7 +566,7 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     expect(response.status).toBe(201);
     expect(db.practiceOrganizationTemplate.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ practice_id: "practice-1", title: "Standard-Montag", structure: expect.objectContaining({
-        groups: [expect.objectContaining({ functions: [expect.objectContaining({ taskTimings, staffingRequirement })] })],
+        groups: [expect.objectContaining({ functions: [expect.objectContaining({ staffingRequirement })] })],
       }) }),
     }));
     expect(db.practiceOrganizationTemplateGroup.createMany).toHaveBeenCalledWith({
@@ -766,8 +749,8 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
         groups: [{
           groupId: "group-1",
           sortOrder: 0,
-          sharedBlockIds: ["block-1"],
-          functions: [{ id: "slot-original", title: "Labor", blockIds: ["block-1"], suggestedPersonId: null, assignedPersonId: "person-1", sortOrder: 0 }],
+          sharedBlockIds: [],
+          functions: [{ id: "slot-original", title: "Labor", blockIds: [], suggestedPersonId: null, assignedPersonId: "person-1", sortOrder: 0 }],
         }],
         ungroupedFunctions: [],
       },

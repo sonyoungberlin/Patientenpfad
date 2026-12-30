@@ -3,8 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requirePracticeOrganizationOwner } from "@/lib/practiceOrganization/access";
-import { canAddOrganizationContent, readOrganizationLibrary, validateTemplateContent } from "@/lib/practiceOrganization/library";
-import { collectTaskStandards, confirmTaskStandard, emptyTaskProfile, parseTaskProfile, sameConfirmation } from "@/lib/practiceOrganization/taskProfile";
+import { canAddOrganizationContent, readOrganizationLibrary, validatePackageProfile, validateTemplateContent } from "@/lib/practiceOrganization/library";
+import { parseTaskProfile } from "@/lib/practiceOrganization/taskProfile";
 import { templateReplacements, validateReplacementReferences } from "@/lib/practiceOrganization/replacements";
 import {
   contentKey,
@@ -55,18 +55,6 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       }
       case "group":
         return await updateGroup(practiceId, id, body);
-      case "block": {
-        const title = parseLabel(body.title);
-        const description = parseDescription(body.description);
-        const sortOrder = parseSortOrder(body.sortOrder);
-        const archivedAt = parseArchivedAt(body.archived);
-        if (!title || description === undefined || sortOrder === null || archivedAt === undefined) return invalidInput();
-        const result = await prisma.practiceOrganizationBlock.updateMany({
-          where: { id, practice_id: practiceId },
-          data: { title, description, sort_order: sortOrder, archived_at: archivedAt },
-        });
-        return result.count ? NextResponse.json({ ok: true }) : notFound();
-      }
       case "template":
         return await updateTemplate(practiceId, id, body);
       case "rule":
@@ -131,7 +119,7 @@ async function validateOrganizationRuleReferences(
       return Boolean(group) && (!mustBeSelectable || group?.archived_at === null);
     }
     const item = isOrganizationContentRef(ref) ? libraryByKey.get(contentVersionKey(ref)) : undefined;
-    return Boolean(item) && (!mustBeSelectable || item?.selectable === true);
+    return !mustBeSelectable || item?.selectable === true;
   });
 }
 
@@ -149,25 +137,11 @@ export async function POST(request: NextRequest, context: RouteContext) {
   if (auth.error) return auth.error;
   const practiceId = auth.account.current_practice!.id;
   const { kind, id } = await context.params;
-  if (kind !== "block" && kind !== "template") {
+  if (kind !== "template") {
     return NextResponse.json({ ok: false, error: "Dieser Eintrag kann nicht dupliziert werden." }, { status: 400 });
   }
 
   try {
-    if (kind === "block") {
-      const original = await prisma.practiceOrganizationBlock.findFirst({ where: { id, practice_id: practiceId } });
-      if (!original) return notFound();
-      const block = await prisma.practiceOrganizationBlock.create({
-        data: {
-          practice_id: practiceId,
-          title: copyName(original.title),
-          description: original.description,
-          sort_order: original.sort_order,
-        },
-      });
-      return NextResponse.json({ ok: true, block }, { status: 201 });
-    }
-
     const original = await prisma.practiceOrganizationTemplate.findFirst({
       where: { id, practice_id: practiceId },
       include: { groups: true },
@@ -175,6 +149,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     if (!original) return notFound();
     const structure = validateTemplateStructure(original.structure);
     if (!structure) return NextResponse.json({ ok: false, error: "Vorlagenstruktur ist ungültig." }, { status: 409 });
+    if (!validateTemplateContent(structure) || !(await validateReplacementReferences(practiceId, templateReplacements(structure)))) return invalidReferences();
     const clonedStructure = cloneTemplateStructure(structure);
     const template = await prisma.$transaction(async (tx) => {
       const created = await tx.practiceOrganizationTemplate.create({
@@ -392,53 +367,10 @@ function jsonReferencesOrganizationEntity(value: unknown, kind: OrganizationFoun
 
 async function updateTaskProfile(practiceId: string, id: string, body: Record<string, unknown>) {
   const profile = parseTaskProfile(body);
-  if (!profile) return invalidInput();
-  const person = await prisma.practicePlanningPerson.findFirst({
-    where: { id, practice_id: practiceId }, select: { task_profile: true },
-  });
-  if (!person) return notFound();
-  const previous = parseTaskProfile(person.task_profile) ?? emptyTaskProfile();
-  const templates = profile.templateIds.length ? await prisma.practiceOrganizationTemplate.findMany({
-    where: { practice_id: practiceId, id: { in: profile.templateIds } },
-    select: { id: true, title: true, archived_at: true, structure: true },
-  }) : [];
-  const basisGroupIds = [...new Set([...profile.groupIds, ...templates.flatMap((template) =>
-    validateTemplateStructure(template.structure)?.groups.map((group) => group.groupId) ?? [])])];
-  const groups = basisGroupIds.length ? await prisma.practiceOrganizationGroup.findMany({
-    where: { practice_id: practiceId, id: { in: basisGroupIds } },
-    select: { id: true, name: true, archived_at: true, content_refs: true },
-  }) : [];
-  const newlySelectedTemplates = templates.filter((template) => !previous.templateIds.includes(template.id));
-  const newTemplateReferencesAreActive = (await Promise.all(newlySelectedTemplates.map(async (template) => {
-    const structure = validateTemplateStructure(template.structure);
-    return Boolean(structure && await hasTemplateReferences(practiceId, structure));
-  }))).every(Boolean);
-  if (profile.groupIds.some((groupId) => !groups.some((group) => group.id === groupId &&
-    (!group.archived_at || previous.groupIds.includes(groupId)))) ||
-    profile.templateIds.some((templateId) => !templates.some((template) => template.id === templateId &&
-      (!template.archived_at || previous.templateIds.includes(templateId)) && validateTemplateStructure(template.structure))) || !newTemplateReferencesAreActive) {
-    return invalidReferences();
-  }
-
-  const standards = collectTaskStandards(profile, groups, templates);
-  const newConfirmed = profile.confirmed.filter((confirmation) => !previous.confirmed.some((entry) => sameConfirmation(entry, confirmation)));
-  const newExcluded = profile.excluded.filter((ref) => !previous.excluded.some((entry) => contentKey(entry) === contentKey(ref)));
-  const newAdded = profile.added.filter((ref) => !previous.added.some((entry) => contentKey(entry) === contentKey(ref)));
-  for (const confirmation of newConfirmed) {
-    const standard = standards.get(contentKey(confirmation.ref));
-    if (!standard || !sameConfirmation(confirmation, confirmTaskStandard(standard))) {
-      return NextResponse.json({ ok: false, error: "Die Standardgrundlagen haben sich geändert. Bitte die Seite neu laden und die Aufgaben erneut prüfen." }, { status: 409 });
-    }
-  }
-  if (newExcluded.some((ref) => !standards.has(contentKey(ref)) &&
-    !previous.confirmed.some((entry) => contentKey(entry.ref) === contentKey(ref)))) return invalidReferences();
-  const newRefs = [...newConfirmed.map(({ ref }) => ref), ...newAdded];
-  const items = new Map((newRefs.length ? await readOrganizationLibrary(practiceId, newRefs) : []).map((item) => [contentKey(item), item]));
-  if (newRefs.some((ref) => !items.get(contentKey(ref))?.selectable)) {
-    return invalidReferences();
-  }
+  if (!profile || profile.version !== 2) return invalidInput();
+  if (!await validatePackageProfile(practiceId, profile)) return invalidReferences();
   const result = await prisma.practicePlanningPerson.updateMany({
-    where: { id, practice_id: practiceId }, data: { task_profile: profile as Prisma.InputJsonValue },
+    where: { id, practice_id: practiceId, archived_at: null }, data: { task_profile: profile as Prisma.InputJsonValue },
   });
   return result.count ? NextResponse.json({ ok: true }) : notFound();
 }
@@ -540,7 +472,7 @@ async function updateTemplate(practiceId: string, id: string, body: Record<strin
   if (!(await hasTemplateReferences(practiceId, structure, previousStructure))) return invalidReferences();
   if (!(await validateReplacementReferences(practiceId, templateReplacements(structure),
     templateReplacements(previousStructure)))) return invalidReferences();
-  if (!(await validateTemplateContent(practiceId, structure, previousStructure))) return invalidReferences();
+  if (!validateTemplateContent(structure, previousStructure)) return invalidReferences();
 
   await prisma.$transaction(async (tx) => {
     await tx.practiceOrganizationTemplate.updateMany({

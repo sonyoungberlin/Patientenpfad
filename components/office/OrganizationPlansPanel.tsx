@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { addDays, formatPlanningDate, PLANNING_TIME_ZONE } from "@/lib/office/planning/dates";
 import type { PlanningDataResult } from "@/lib/office/planning/types";
 import { contentKey, contentReference, contentVersionKey, formatClockTime, parseReplacements, resolveGroupContent, type OrganizationContentRef, type OrganizationTemplateStructure, type OrganizationWorkTimeFrame } from "@/lib/practiceOrganization/validation";
-import { organizationContentLabel, OrganizationStandardSelect } from "@/components/practice/OrganizationContentPicker";
+import { organizationContentLabel } from "@/components/practice/OrganizationContentPicker";
 import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
 import { createOrganizationPlanAssignmentBaseline, ORGANIZATION_PLAN_SNAPSHOT_VERSION, planTaskSuitability, validDateKey, type OrganizationPlanBaselineAction, type OrganizationPlanDraft, type OrganizationPlanDraftFunctionInput, type OrganizationPlanSnapshot, type OrganizationPlanStrategicVariant, type OrganizationPlanTask, type OrganizationPlanTaskInput, type OrganizationPlanTaskProfile, type OrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanSnapshot";
 import OrganizationPlanTasks, { type PlanReplacementOption } from "./OrganizationPlanTasks";
@@ -1348,8 +1348,6 @@ function ContentPicker({ items, selected, tasks, onChange, label }: { items: Lib
     const selectedRef = selectedByKey.get(key);
     return <div className="organization-content-option" key={key}>
       <label title={item.notices.join(" · ")}><input type="checkbox" checked={!!selectedRef} onChange={() => onChange(selectedRef ? selected.filter((ref) => contentKey(ref) !== key) : [...selected, contentReference(item)])} />{organizationContentLabel(item, items)}{item.notices.length > 0 && <small>{item.notices.join(", ")}</small>}</label>
-      {selectedRef && <OrganizationStandardSelect reference={selectedRef} library={items}
-        onChange={(next) => onChange(selected.map((ref) => contentKey(ref) === key ? next : ref))} />}
       {(item.description || item.standards?.length || item.steps?.length) && <details><summary>Inhalt ansehen</summary>
         {item.description && <p>{item.description}</p>}
         {item.standards?.map((standard, index) => <article key={`${item.id}-standard-${index}`}><strong>{standard.title}</strong>{standard.decision && <span> · {standard.decision}</span>}{standard.criteria.length > 0 && <p>{standard.criteria.join(" · ")}</p>}{standard.implementation && <p>{standard.implementation}</p>}</article>)}

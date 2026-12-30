@@ -4,7 +4,7 @@ type TaskConfirmation = { ref: OrganizationContentRef; sourceIds: string[] };
 export type TaskStandard = { ref: OrganizationContentRef; origins: { id: string; label: string }[] };
 
 export type TaskProfile = {
-  version: 1;
+  version: 1 | 2;
   groupIds: string[];
   templateIds: string[];
   confirmed: TaskConfirmation[];
@@ -20,7 +20,7 @@ export function emptyTaskProfile(): TaskProfile {
 }
 
 export function parseTaskProfile(value: unknown): TaskProfile | null {
-  if (!isRecord(value) || value.version !== 1) return null;
+  if (!isRecord(value) || (value.version !== 1 && value.version !== 2)) return null;
   const groupIds = parseIdList(value.groupIds);
   const templateIds = parseIdList(value.templateIds);
   const excluded = parseContentRefs(value.excluded, 500);
@@ -29,7 +29,8 @@ export function parseTaskProfile(value: unknown): TaskProfile | null {
   if (!groupIds || !templateIds || !confirmed || !excluded || !added) return null;
   const excludedKeys = new Set(excluded.map(contentKey));
   if ([...confirmed.map(({ ref }) => ref), ...added].some((ref) => excludedKeys.has(contentKey(ref)))) return null;
-  return { version: 1, groupIds, templateIds, confirmed, excluded, added };
+  if (value.version === 2 && (templateIds.length || confirmed.length || [...added, ...excluded].some((ref) => ref.kind !== "process"))) return null;
+  return { version: value.version, groupIds, templateIds, confirmed, excluded, added };
 }
 
 function parseConfirmations(value: unknown): TaskConfirmation[] | null {
@@ -94,6 +95,7 @@ export function sameConfirmation(left: TaskConfirmation, right: TaskConfirmation
 export function taskProfileStatus(profile: TaskProfile, standard: TaskStandard) {
   const key = contentKey(standard.ref);
   if (profile.excluded.some((entry) => contentKey(entry) === key)) return "excluded";
+  if (profile.version === 2) return "confirmed";
   const confirmation = confirmTaskStandard(standard);
   if (profile.confirmed.some((entry) => sameConfirmation(entry, confirmation))) return "confirmed";
   if (profile.added.some((entry) => contentKey(entry) === key)) return "added";

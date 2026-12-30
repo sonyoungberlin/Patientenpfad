@@ -288,11 +288,6 @@ export default function CheckpointDetailClient({
           </p>
         )}
 
-        <label><input type="checkbox" name="organizationallyDelegable" checked={draft.organizationallyDelegable ?? false}
-          onChange={(event) => setDraft((current) => ({ ...current, organizationallyDelegable: event.target.checked }))} />
-          Als organisatorisch delegierbare Tätigkeit anbieten
-        </label>
-
         {/* Orientierungshinweis — kein fachlicher Definitionsbestandteil */}
         <div style={{ marginTop: "0.5rem" }}>
           <span className="text-small text-muted">Orientierungshinweis</span>

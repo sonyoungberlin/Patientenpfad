@@ -44,6 +44,7 @@ const settings = {
   rules: [] as RuleFixture[],
   library: [
     { id: "process-1", kind: "process", title: "Vorbereitung", version: 2, selectable: true, notices: [] },
+    { id: "process-2", kind: "process", title: "Material prüfen", version: 1, selectable: true, notices: [] },
     { id: "old-process", kind: "process", title: "Vorbereitung alt", version: 1, selectable: false, notices: ["Ersetzt"] },
     { id: "block-1", kind: "block", title: "Material", selectable: true, notices: [] },
     { id: "block-2", kind: "block", title: "Nachbereitung", selectable: true, notices: [] },
@@ -68,14 +69,12 @@ describe("Organisationsverwaltung im DOM", () => {
   let root: ReturnType<typeof createRoot>;
   let fetchMock: jest.Mock;
 
-  async function openTaskProfile() {
-    const summary = Array.from(container.querySelectorAll("summary")).find((entry) => entry.textContent?.startsWith("Individuelles Aufgabenprofil"))!;
-    const details = summary.parentElement as HTMLDetailsElement;
-    await act(async () => {
-      details.open = true;
-      details.dispatchEvent(new Event("toggle"));
-    });
-    return { summary, form: details.querySelector("form")! };
+  async function openSection(label: string) {
+    await act(async () => [...container.querySelectorAll<HTMLButtonElement>("nav button")].find((button) => button.textContent === label)!.click());
+  }
+
+  async function selectEmployee() {
+    await act(async () => select(container.querySelector<HTMLSelectElement>("section[aria-labelledby=planning-people-heading] select")!, "person-1"));
   }
 
   beforeEach(async () => {
@@ -107,6 +106,7 @@ describe("Organisationsverwaltung im DOM", () => {
   });
 
   it("blendet archivierte Gruppen standardmäßig aus und verlangt Bestätigung zum Löschen", async () => {
+    await openSection("Aufgabenpakete");
     const section = container.querySelector<HTMLElement>('[aria-labelledby="organization-groups-heading"]')!;
     const groupSummaries = () => [...section.querySelectorAll("details > summary")].map((summary) => summary.textContent ?? "");
     expect(groupSummaries().some((summary) => summary.includes("Alte Gruppe"))).toBe(false);
@@ -129,7 +129,8 @@ describe("Organisationsverwaltung im DOM", () => {
   });
 
   it("sendet eine geänderte Mehrfachauswahl aus dem Planpersonenformular", async () => {
-    const form = container.querySelector<HTMLFormElement>("section[aria-labelledby=planning-people-heading] details form")!;
+    await selectEmployee();
+    const form = container.querySelector<HTMLFormElement>("section[aria-labelledby=planning-people-heading] form")!;
     const areas = form.querySelector<HTMLSelectElement>("select[name=areaIds]")!;
     await act(async () => select(areas, "area-1"));
     await act(async () => form.requestSubmit());
@@ -139,7 +140,8 @@ describe("Organisationsverwaltung im DOM", () => {
   });
 
   it("sendet den optionalen Arbeitszeitrahmen mit Wochentag und Zeitfenster", async () => {
-    const form = container.querySelector<HTMLFormElement>("section[aria-labelledby=planning-people-heading] details form")!;
+    await selectEmployee();
+    const form = container.querySelector<HTMLFormElement>("section[aria-labelledby=planning-people-heading] form")!;
     const add = [...form.querySelectorAll("button")].find((button) => button.textContent === "Einsatzfenster hinzufügen")!;
     await act(async () => add.click());
     await act(async () => {
@@ -155,75 +157,32 @@ describe("Organisationsverwaltung im DOM", () => {
     }));
   });
 
-  it("vereinheitlicht nur Gruppen und Vorlagen und erhält persönliche Profileinträge", async () => {
-    profileOverride = {
-      "person-1": { version: 1, groupIds: [], templateIds: [], confirmed: [{ ref: { kind: "process", id: "process-1" }, sourceIds: ["old"] }], excluded: [{ kind: "block", id: "block-1" }], added: [{ kind: "block", id: "block-2" }] },
-      "person-2": { version: 1, groupIds: ["desk"], templateIds: [], confirmed: [], excluded: [], added: [] },
-    };
-    await act(async () => root.unmount());
-    root = createRoot(container);
-    await act(async () => root.render(<OrganizationSettingsClient />));
-    const confirm = jest.spyOn(window, "confirm").mockReturnValue(true);
-    try {
-      await act(async () => select(container.querySelector<HTMLSelectElement>('select[name="bulkProfilePeople"]')!, "person-1"));
-      const people = container.querySelector<HTMLSelectElement>('select[name="bulkProfilePeople"]')!;
-      await act(async () => {
-        people.options[0].selected = true;
-        people.options[1].selected = true;
-        people.dispatchEvent(new Event("change", { bubbles: true }));
-      });
-      await act(async () => select(container.querySelector<HTMLSelectElement>('select[name="bulkProfileGroups"]')!, "labor"));
-      await act(async () => select(container.querySelector<HTMLSelectElement>('select[name="bulkProfileTemplates"]')!, "template-1"));
-      expect(container.textContent).toContain("Standardbasis weicht ab und wird ersetzt.");
-      const apply = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Gemeinsame Basis übernehmen")!;
-      await act(async () => apply.click());
-    } finally { confirm.mockRestore(); }
-    const writes = fetchMock.mock.calls.filter(([path, options]) => path.includes("task-profile") && options.method === "PATCH");
-    expect(writes).toHaveLength(2);
-    for (const [, options] of writes) expect(JSON.parse(options.body)).toMatchObject({ groupIds: ["labor"], templateIds: ["template-1"] });
-    expect(JSON.parse(writes[0][1].body)).toMatchObject({ confirmed: [{ ref: { kind: "process", id: "process-1" }, sourceIds: ["old"] }], excluded: [{ kind: "block", id: "block-1" }], added: [{ kind: "block", id: "block-2" }] });
-    expect(container.textContent).toContain("Standardbasis für 2 Personen gespeichert.");
-  });
-
-  it("meldet einen Netzwerkfehler pro Person und fährt mit den übrigen Profilen fort", async () => {
-    const originalImplementation = fetchMock.getMockImplementation()!;
-    let failAlex = true;
-    fetchMock.mockImplementation(async (path, options) => {
-      if (failAlex && path.endsWith("/task-profile/person-1")) throw new Error("network unavailable");
-      return originalImplementation(path, options);
-    });
-    const confirm = jest.spyOn(window, "confirm").mockReturnValue(true);
-    try {
-      const people = container.querySelector<HTMLSelectElement>('select[name="bulkProfilePeople"]')!;
-      await act(async () => {
-        people.options[0].selected = true;
-        people.options[1].selected = true;
-        people.dispatchEvent(new Event("change", { bubbles: true }));
-      });
-      await act(async () => select(container.querySelector<HTMLSelectElement>('select[name="bulkProfileGroups"]')!, "labor"));
-      const apply = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Gemeinsame Basis übernehmen")!;
-      await act(async () => apply.click());
-      expect(profileOverride["person-2"]).toMatchObject({ groupIds: ["labor"] });
-      expect(container.textContent).toContain("Standardbasis für 1 von 2 Personen gespeichert. Nicht gespeichert: Alex.");
-      expect(container.textContent).toContain("Robin: Standardbasis bereits gleich.");
-      failAlex = false;
-      await act(async () => apply.click());
-    } finally { confirm.mockRestore(); }
-    expect(profileOverride["person-1"]).toMatchObject({ groupIds: ["labor"] });
-    expect(fetchMock.mock.calls.filter(([path]) => path.endsWith("/task-profile/person-2"))).toHaveLength(1);
+  it("öffnet vier getrennte Bearbeitungsbereiche", async () => {
+    expect([...container.querySelectorAll("nav button")].map((button) => button.textContent)).toEqual([
+      "Aufgabenpakete", "Mitarbeiter", "Schichtplanung", "Ausfallregelungen",
+    ]);
+    expect(container.querySelector('[aria-label="Neuen Mitarbeiter einrichten"]')).not.toBeNull();
+    await openSection("Schichtplanung");
+    expect(container.querySelector(".practice-organization-template-editor")).not.toBeNull();
+    expect(container.querySelector('[aria-label="Neuen Mitarbeiter einrichten"]')).toBeNull();
+    expect(container.textContent).not.toContain("Ersatz je Schichtfunktion");
+    await openSection("Ausfallregelungen");
+    expect(container.textContent).toContain("Ersatz je Schichtfunktion");
+    expect(container.textContent).not.toContain("Sollbesetzung hinterlegen");
   });
 
   it("sendet eine neue Mindestbesetzungsregel mit ihren Referenzen", async () => {
+    await openSection("Schichtplanung");
     const section = container.querySelector<HTMLElement>('[aria-labelledby="organization-rules-heading"]')!;
     const form = section.querySelector("form")!;
     const selects = form.querySelectorAll("select");
-    await act(async () => select(selects[1], "block:block-1"));
+    await act(async () => select(selects[1], "process:process-1"));
     await act(async () => select(selects[2], "area:area-1"));
     await act(async () => form.requestSubmit());
     const createCall = fetchMock.mock.calls.find(([path, options]) => path === "/api/practice/organization" && options.method === "POST");
     expect(JSON.parse(createCall![1].body)).toMatchObject({
       kind: "rule", isActive: true,
-      definition: { type: "minimum_count", trigger: { kind: "block", id: "block-1" }, target: { kind: "area", id: "area-1" }, triggerCount: 1, requiredCount: 1 },
+      definition: { type: "minimum_count", trigger: { kind: "process", id: "process-1" }, target: { kind: "area", id: "area-1" }, triggerCount: 1, requiredCount: 1 },
     });
   });
 
@@ -238,6 +197,7 @@ describe("Organisationsverwaltung im DOM", () => {
     root = createRoot(container);
     await act(async () => root.render(<OrganizationSettingsClient />));
 
+    await openSection("Schichtplanung");
     const section = container.querySelector<HTMLElement>('[aria-labelledby="organization-rules-heading"]')!;
     const options = Array.from(section.querySelectorAll("option"));
     expect(options.find((option) => option.value === "area:area-archived")).toMatchObject({ disabled: true, textContent: expect.stringContaining("archiviert") });
@@ -253,61 +213,27 @@ describe("Organisationsverwaltung im DOM", () => {
     expect(JSON.parse(updateCall![1].body)).toMatchObject({ isActive: false, definition: { scope: { kind: "process", id: "old-process" } } });
   });
 
-  it("speichert Abwahl und Ergänzung zu kombinierten Standards und lädt das Profil erneut", async () => {
-    const { summary, form } = await openTaskProfile();
-    const bases = form.querySelectorAll<HTMLInputElement>('fieldset:first-child input[type="checkbox"]');
-    await act(async () => bases[0].click());
-    await act(async () => bases[1].click());
-    expect(form.textContent).toContain("Laborteam · Anmeldung");
-    await act(async () => form.querySelector<HTMLButtonElement>('[aria-label="Vorbereitung ausschließen"]')!.click());
-    const [, source] = form.querySelectorAll("select");
-    await act(async () => select(source, "block:block-1"));
-    await act(async () => Array.from(form.querySelectorAll("button")).find((entry) => entry.textContent === "Inhalt hinzufügen")!.click());
-    await act(async () => form.requestSubmit());
-    expect(fetchMock).toHaveBeenCalledWith("/api/practice/organization/task-profile/person-1", expect.objectContaining({ method: "PATCH" }));
-    expect(summary.textContent).not.toContain("nicht eingerichtet");
-    expect(form.textContent).toContain("Persönlich ausgeschlossen (1)");
-    expect(form.textContent).toContain("Material");
-    await act(async () => bases[0].click());
-    expect(form.textContent).toContain("Persönlich ausgeschlossen (1)");
-    await act(async () => bases[1].click());
-    expect(form.textContent).toContain("Bisherige Ausschlüsse zur Prüfung (1)");
-  });
-
-  it("speichert Zusatzeignung für eine offene Standardaufgabe und zeigt sie nach erneutem Öffnen getrennt an", async () => {
-    const { form } = await openTaskProfile();
-    const template = [...form.querySelectorAll("label")].find((label) => label.textContent?.includes("MFA-Vorlage"))!;
-    await act(async () => template.querySelector("input")!.click());
-    const [, source] = form.querySelectorAll("select");
-    expect(source.querySelector<HTMLOptionElement>('option[value="block:block-1"]')?.disabled).toBe(false);
-    await act(async () => select(source, "block:block-1"));
+  it("richtet einen Mitarbeiter mit zwei Paketen, Abwahl und Ergänzung in einem Schritt ein", async () => {
+    const form = container.querySelector<HTMLFormElement>('[aria-label="Neuen Mitarbeiter einrichten"]')!;
+    const [labor, desk] = form.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    await act(async () => labor.click());
+    await act(async () => desk.click());
+    expect(form.textContent).toContain("Aus Paket: Laborteam, Anmeldung");
+    await act(async () => form.querySelector<HTMLInputElement>('li input[type="checkbox"]')!.click());
+    expect(form.textContent).toContain("Persönlich abgewählt");
+    await act(async () => select(form.querySelector("select")!, "process:process-2"));
     await act(async () => [...form.querySelectorAll("button")].find((button) => button.textContent === "Inhalt hinzufügen")!.click());
+    expect(form.textContent).toContain("Material prüfen");
+    await act(async () => setInput(form.querySelector<HTMLInputElement>('[name="name"]')!, "Sam"));
     await act(async () => form.requestSubmit());
-    expect(profileOverride["person-1"]).toMatchObject({ added: [{ kind: "block", id: "block-1" }], confirmed: [] });
-
-    await act(async () => root.unmount());
-    root = createRoot(container);
-    await act(async () => root.render(<OrganizationSettingsClient />));
-    const reopened = (await openTaskProfile()).form;
-    expect(reopened.textContent).toContain("Eignung für Zusatzaufgaben");
-    expect(reopened.textContent).toContain("Eignung als Zusatzaufgabe hinterlegt");
-    expect(reopened.textContent).toContain("Zu prüfen (3)");
-    expect(reopened.textContent).not.toContain("Übernommene Standardaufgaben");
-  });
-
-  it("übernimmt geprüfte Vorlagenaufgaben gemeinsam, ohne einen Ausschluss aufzuheben", async () => {
-    const { form } = await openTaskProfile();
-    const template = Array.from(form.querySelectorAll("label")).find((label) => label.textContent?.includes("MFA-Vorlage"))!;
-    await act(async () => template.querySelector("input")!.click());
-    expect(form.textContent).toContain("Zu prüfen (3)");
-    await act(async () => form.querySelector<HTMLButtonElement>('[aria-label="Vorbereitung ausschließen"]')!.click());
-    const accept = Array.from(form.querySelectorAll("button")).find((button) => button.textContent === "Alle Aufgaben dieser Liste übernehmen")!;
-    await act(async () => accept.click());
-    expect(form.textContent).toContain("Übernommene Standardaufgaben (2)");
-    expect(form.textContent).toContain("Persönlich ausgeschlossen (1)");
+    const [, options] = fetchMock.mock.calls.find(([, entry]) => entry.method === "POST")!;
+    expect(JSON.parse(options.body)).toMatchObject({ kind: "person", name: "Sam", taskProfile: {
+      version: 2, groupIds: ["labor", "desk"], excluded: [{ kind: "process", id: "process-1" }], added: [{ kind: "process", id: "process-2" }],
+    } });
   });
 
   it("speichert eine Vorlage nach Hinzufügen eines Funktionsplatzes trotz leerem Entwurfsfeld", async () => {
+    await openSection("Schichtplanung");
     const form = container.querySelector<HTMLFormElement>(".practice-organization-template-editor")!;
     const title = form.querySelector<HTMLInputElement>("input[name=title]")!;
     const draft = Array.from(form.querySelectorAll("label")).find((label) => label.textContent === "Funktionsplatz ")!.querySelector("input")!;
@@ -342,24 +268,23 @@ describe("Organisationsverwaltung im DOM", () => {
   });
 
   it("filtert verfügbare Quellen und sendet die geänderte Reihenfolge ohne entfernten Inhalt", async () => {
+    await openSection("Aufgabenpakete");
     const form = container.querySelector<HTMLFormElement>("section[aria-labelledby=organization-groups-heading] form")!;
     const picker = form.querySelector(".practice-organization-content")!;
-    const [kind, source] = picker.querySelectorAll("select");
+    const source = picker.querySelector("select")!;
     const add = () => Array.from(picker.querySelectorAll("button")).find((button) => button.textContent === "Inhalt hinzufügen")!;
-    await act(async () => select(kind, "process"));
-    expect(Array.from(source.options).map((option) => option.value)).toEqual(["", "process:process-1"]);
+    expect(Array.from(source.options).map((option) => option.value)).toEqual(["", "process:process-1", "process:process-2"]);
     await act(async () => select(source, "process:process-1"));
     await act(async () => add().click());
-    await act(async () => select(kind, "block"));
-    await act(async () => select(source, "block:block-1"));
+    await act(async () => select(source, "process:process-2"));
     await act(async () => add().click());
-    await act(async () => picker.querySelector<HTMLButtonElement>('button[aria-label="Material nach oben"]')!.click());
-    expect(picker.querySelector("ol > li:first-child summary")?.textContent).toContain("Material");
+    await act(async () => picker.querySelector<HTMLButtonElement>('button[aria-label="Material prüfen nach oben"]')!.click());
+    expect(picker.querySelector("ol > li:first-child summary")?.textContent).toContain("Material prüfen");
     await act(async () => picker.querySelector<HTMLButtonElement>('button[aria-label="Vorbereitung aus Zuordnung entfernen"]')!.click());
     await act(async () => setInput(form.querySelector<HTMLInputElement>("input[name=name]")!, "Vormittag"));
     await act(async () => form.requestSubmit());
     expect(fetchMock).toHaveBeenCalledWith("/api/practice/organization", expect.objectContaining({
-      method: "POST", body: expect.stringContaining('"content":[{"kind":"block","id":"block-1"}]'),
+      method: "POST", body: expect.stringContaining('"content":[{"kind":"process","id":"process-2"}]'),
     }));
   });
 });

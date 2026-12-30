@@ -13,6 +13,7 @@ import { readOrganizationPlanRuleSnapshots } from "@/lib/office/planning/organiz
 import { createOrganizationPlanAssignmentBaseline, isOrganizationPlanSnapshot, parseOrganizationPlanDraft, parseOrganizationPlanStrategicVariant, validDateKey, type OrganizationPlanDraft } from "@/lib/office/planning/organizationPlanSnapshot";
 import { createRegularStaffingSnapshot, isUsableTimeMonkeyWeek, regularStaffingAssignmentInput, timeMonkeyWeekSignature } from "@/lib/office/planning/regularStaffing";
 import { readOrganizationLibrary } from "@/lib/practiceOrganization/library";
+import { hasLegacyPlanContent } from "@/lib/office/planning/organizationPlanSnapshot";
 import { templateReplacements } from "@/lib/practiceOrganization/replacements";
 import { contentKey, parseContentRefs, parseReplacements, parseWorkTimeFrame, replacementActions, resolveGroupContent, validateTemplateStructure, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
 
@@ -65,7 +66,10 @@ export async function GET(request: NextRequest) {
           selectedRefs.push(...placement.functions.flatMap((fn) => fn.blockIds.map((id) => ({ kind: "block" as const, id }))));
         }
         selectedRefs.push(...structure.ungroupedFunctions.flatMap((fn) => fn.blockIds.map((id) => ({ kind: "block" as const, id }))));
+        const hasLegacyContent = selectedRefs.some((ref) => ref.kind !== "process");
+        if (hasLegacyContent) notices.add("Diese Vorlage enthält Altaufgaben. In der Organisationsplanung zuerst durch veröffentlichte Arbeitsprozesse ersetzen.");
         for (const ref of selectedRefs) {
+          if (ref.kind !== "process") continue;
           const item = libraryByKey.get(contentKey(ref));
           if (!item) notices.add(`Inhalt „${ref.id}“ ist nicht mehr auflösbar; vor dem Speichern manuell entfernen.`);
           else {
@@ -73,7 +77,7 @@ export async function GET(request: NextRequest) {
             if (!item.availableForPlan) notices.add(`${item.title} ist archiviert oder deaktiviert; vor dem Speichern manuell entfernen.`);
           }
         }
-        return [{ id: template.id, title: template.title, description: template.description, structure, selectable: !missingGroup, notices: [...notices] }];
+        return [{ id: template.id, title: template.title, description: template.description, structure, selectable: !missingGroup && !hasLegacyContent, notices: [...notices] }];
       });
       const isOwner = getCurrentPracticeRole(auth.account) === PracticeRole.OWNER;
       return NextResponse.json({
@@ -157,6 +161,7 @@ export async function POST(request: NextRequest) {
       const source = await prisma.practiceOrganizationPlan.findFirst({ where: { id: sourceWishPlanId, practice_id: practiceId } });
       if (!source || !isOrganizationPlanSnapshot(source.snapshot) || source.snapshot.regularStaffing ||
         source.snapshot.operationalPlan || source.snapshot.strategicVariant) return notFound();
+      if (hasLegacyPlanContent(source.snapshot)) return legacyCopyNotAllowed();
       const currentSchedule = await getPlanningDataForRange(practiceId, weekStart, weekDates[6]);
       if (!isUsableTimeMonkeyWeek(currentSchedule) || timeMonkeyWeekSignature(currentSchedule) !== timeMonkeyWeekSignature(expectedSchedule)) {
         return NextResponse.json({ ok: false, code: "SCHEDULE_CHANGED", error: "Der TimeMonkey-Abruf hat sich seit der Bestätigung geändert. Bitte laden und prüfen Sie die Woche erneut." }, { status: 409 });
@@ -212,6 +217,7 @@ export async function POST(request: NextRequest) {
         where: { id: body.operationalFromId, practice_id: practiceId },
       });
       if (!source || !isOrganizationPlanSnapshot(source.snapshot)) return notFound();
+      if (hasLegacyPlanContent(source.snapshot)) return legacyCopyNotAllowed();
       const title = parseTitle(body.title);
       const dates = parseRange(body.startDate, body.endDate);
       const note = parseNote(body.note);
@@ -263,6 +269,7 @@ export async function POST(request: NextRequest) {
       if (source.snapshot.regularStaffing && getCurrentPracticeRole(auth.account) !== PracticeRole.OWNER) {
         return NextResponse.json({ ok: false, error: "Nur die Praxisleitung kann reguläre Personalbesetzungen kopieren." }, { status: 403 });
       }
+      if (hasLegacyPlanContent(source.snapshot)) return legacyCopyNotAllowed();
       const sourceStart = source.start_date.toISOString().slice(0, 10);
       const targetRange = body.startDate === undefined && body.endDate === undefined
         ? { start: source.start_date, end: source.end_date }
@@ -351,5 +358,8 @@ function organizationPlanKind(snapshot: unknown): "wish" | "staffing" | "operati
 
 function invalidInput() { return NextResponse.json({ ok: false, error: "Eingaben sind ungültig oder unvollständig." }, { status: 422 }); }
 function invalidReferences() { return NextResponse.json({ ok: false, error: "Eine Zuordnung gehört nicht zu dieser Praxis oder ist nicht mehr verfügbar." }, { status: 422 }); }
+function legacyCopyNotAllowed() {
+  return NextResponse.json({ ok: false, error: "Dieser Plan enthält Altaufgaben und kann nicht kopiert werden. Der ursprüngliche Plan bleibt lesbar." }, { status: 422 });
+}
 function notFound() { return NextResponse.json({ ok: false, error: "Der Plan wurde nicht gefunden." }, { status: 404 }); }
 function unavailable() { return NextResponse.json({ ok: false, error: "Organisationspläne konnten nicht geladen oder gespeichert werden." }, { status: 503 }); }

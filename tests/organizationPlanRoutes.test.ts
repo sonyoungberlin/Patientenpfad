@@ -420,7 +420,7 @@ describe("Organisationsplan-Routen", () => {
   it("schützt USER-Ausgangspläne vor PATCH und erlaubt das separate Kopieren samt eingefrorenem Snapshot", async () => {
     mockState.role = "USER";
     const person = { id: "person-1", name: "Alex", initials: "A", color: "#246b8e" };
-    const action = { id: "block-1", kind: "block" };
+    const action = { id: "process-1", kind: "process" };
     const content = { ...action, title: "Termine umorganisieren", description: null, version: null, notices: [] };
     const task = { id: "task-1", ref: action, context: "Anmeldung", startMinuteOfDay: null, endMinuteOfDay: null, assignedPersonId: person.id, replacementId: "rule-1" };
     const prepared = { id: "rule-1", action, task: null, groupId: null, areaId: null, groupName: null, areaName: null, content };
@@ -456,11 +456,11 @@ describe("Organisationsplan-Routen", () => {
   it("behält Ersatzaufgabe, Aufgabenübernahme und Zusatzeignung nach Speicherung und erneutem Öffnen einer operativen Variante", async () => {
     const url = "https://patientenpfad.teamwork.contact/api/office/organization-plans";
     const day = "2026-12-28";
-    const regular = { kind: "block", id: "regular" } as const;
-    const moved = { kind: "block", id: "moved" } as const;
-    const original = { kind: "block", id: "original" } as const;
-    const replacement = { kind: "block", id: "replacement" } as const;
-    const unavailable = { kind: "block", id: "unconfirmed" } as const;
+    const regular = { kind: "process", id: "regular" } as const;
+    const moved = { kind: "process", id: "moved" } as const;
+    const original = { kind: "process", id: "original" } as const;
+    const replacement = { kind: "process", id: "replacement" } as const;
+    const unavailable = { kind: "process", id: "unconfirmed" } as const;
     const makePerson = (id: string, name: string) => ({ id, name, initials: name[0], color: "#246b8e" });
     const alex = makePerson("alex", "Alex");
     const sam = makePerson("sam", "Sam");
@@ -506,12 +506,12 @@ describe("Organisationsplan-Routen", () => {
     expect(member.additionalTasks.map(({ title }) => title)).toEqual([moved.id, replacement.id]);
     const printed = renderToStaticMarkup(createElement(OrganizationPlanTeamShare, { view }));
     const tables = printed.match(/<table\b.*?<\/table>/g) ?? [];
-    const regularTable = tables.find((table) => table.includes("Reguläre Aufgaben") && table.includes("<strong>regular</strong>"));
+    const regularTable = tables.find((table) => table.includes("Reguläre Aufgaben") && table.includes(">regular</a>"));
     expect(regularTable).toBeDefined();
-    expect(regularTable).not.toContain("<strong>replacement</strong>");
-    expect(regularTable).not.toContain("<strong>moved</strong>");
-    const additionalTable = tables.find((table) => table.includes("Zusätzliche Aufgaben – Operativ") && table.includes("<strong>replacement</strong>"));
-    expect(additionalTable).toContain("<strong>moved</strong>");
+    expect(regularTable).not.toContain(">replacement</a>");
+    expect(regularTable).not.toContain(">moved</a>");
+    const additionalTable = tables.find((table) => table.includes("Zusätzliche Aufgaben – Operativ") && table.includes(">replacement</a>"));
+    expect(additionalTable).toContain(">moved</a>");
     expect(planTaskSuitability(snapshot.taskProfiles, sam.id, replacement)).toBe("pending");
     expect(planTaskSuitability(snapshot.taskProfiles, sam.id, replacement, "additional")).toBe("included");
     expect(planTaskSuitability(snapshot.taskProfiles, sam.id, unavailable, "additional")).toBe("unknown");
@@ -530,7 +530,7 @@ describe("Organisationsplan-Routen", () => {
   it("speichert operative USER-Änderungen als neuen Plan und lehnt Strukturänderungen ohne Schreibzugriff ab", async () => {
     mockState.role = "USER";
     const person = { id: "person-1", name: "Alex", initials: "A", color: "#246b8e", task_profile: null };
-    const ref = { kind: "block", id: "block-1" };
+    const ref = { kind: "process", id: "process-1" };
     const content = { ...ref, title: "Telefonannahme", description: null, version: null, notices: [] };
     const task = { id: "task-1", content, context: "", startMinuteOfDay: 480, endMinuteOfDay: 540,
       flexible: true, fromPackage: true, assignedPerson: person };
@@ -555,7 +555,7 @@ describe("Organisationsplan-Routen", () => {
     expect(mockPlanCreate).toHaveBeenCalledTimes(1);
     expect(mockPlanCreate.mock.calls[0][0].data).toMatchObject({ title: body.title, snapshot: {
       operationalPlan: { sourcePlanId: source.id, assignmentBaseline: { version: 1, assignments: [
-        { taskKey: "function-1:package:block:block-1", personId: person.id, personName: person.name, startMinuteOfDay: 480, endMinuteOfDay: 540 },
+        { taskKey: "function-1:package:process:process-1", personId: person.id, personName: person.name, startMinuteOfDay: 480, endMinuteOfDay: 540 },
       ] } },
       ungroupedFunctions: [{ tasks: [{ assignedPerson: { id: person.id, name: person.name, initials: person.initials, color: person.color } }] }],
     } });
@@ -566,6 +566,12 @@ describe("Organisationsplan-Routen", () => {
     changedStructure.ungroupedFunctions[0].title = "Andere Funktion";
     const denied = await createPlan(request(url, "POST", { ...body, snapshot: changedStructure }));
     expect(denied.status).toBe(403);
+    expect(mockPlanCreate).toHaveBeenCalledTimes(1);
+
+    const legacy = structuredClone(source);
+    legacy.snapshot.ungroupedFunctions[0].content[0].kind = "block";
+    mockPlanFindFirst.mockResolvedValue(legacy);
+    expect((await createPlan(request(url, "POST", body))).status).toBe(422);
     expect(mockPlanCreate).toHaveBeenCalledTimes(1);
   });
 
@@ -675,19 +681,29 @@ describe("Organisationsplan-Routen", () => {
       snapshot: expect.objectContaining({ workloadBaseline: null, groups: [expect.objectContaining({ date: "2027-01-13" })] }),
     }) });
     expect(mockCaptureBaseline).not.toHaveBeenCalled();
+    const legacy = { ...source, snapshot: { ...snapshot, groups: snapshot.groups.map((group) => ({
+      ...group, content: [{ kind: "block", id: "legacy", title: "Altaufgabe", description: null, version: null, notices: [] }],
+    })) } };
+    mockPlanFindFirst.mockResolvedValue(legacy);
+    const denied = await createPlan(request("https://patientenpfad.teamwork.contact/api/office/organization-plans", "POST", { copyFromId: source.id }));
+    expect(denied.status).toBe(422);
+    expect((await denied.json()).error).toContain("ursprüngliche Plan bleibt lesbar");
+    expect(mockPlanCreate).toHaveBeenCalledTimes(1);
   });
 
-  it("lässt Vorlagen mit einzelnen archivierten Inhalten offen und kennzeichnet die manuelle Bereinigung", async () => {
-    mockGroupsFindMany.mockResolvedValue([{ id: "group-1", name: "Team", archived_at: null, content_refs: [], area_memberships: [], person_memberships: [] }]);
+  it.each([["process", true, "manuell entfernen"], ["block", false, "enthält Altaufgaben"]])(
+    "unterscheidet archivierte Prozesse und Altbausteine in Vorlagen (%s)", async (kind, selectable, notice) => {
+    const ref = { kind, id: "archived" };
+    mockGroupsFindMany.mockResolvedValue([{ id: "group-1", name: "Team", archived_at: null, content_refs: [ref], area_memberships: [], person_memberships: [] }]);
     mockTemplatesFindMany.mockResolvedValue([{ id: "template-1", title: "Tagesstart", description: null, structure: {
-      version: 1, groups: [{ groupId: "group-1", sortOrder: 0, sharedBlockIds: ["archived-block"], functions: [] }], ungroupedFunctions: [],
+      version: 1, groups: [{ groupId: "group-1", sortOrder: 0, sharedBlockIds: [], functions: [] }], ungroupedFunctions: [],
     } }]);
-    mockReadLibrary.mockResolvedValue([{ kind: "block", id: "archived-block", title: "Archivierter Hinweis", description: null,
+    mockReadLibrary.mockResolvedValue([{ ...ref, title: "Archivierter Hinweis", description: null,
       selectable: false, availableForPlan: false, notices: ["Archiviert"] }]);
     const response = await listPlans(request("https://patientenpfad.teamwork.contact/api/office/organization-plans?catalog=1"));
     const result = await response.json();
     expect(response.status).toBe(200);
-    expect(result.templates[0].selectable).toBe(true);
-    expect(result.templates[0].notices.join(" ")).toContain("manuell entfernen");
+    expect(result.templates[0].selectable).toBe(selectable);
+    expect(result.templates[0].notices.join(" ")).toContain(notice);
   });
 });

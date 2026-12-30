@@ -5,7 +5,7 @@ import { requirePracticeOrganizationOwner } from "@/lib/practiceOrganization/acc
 import { parseTaskProfile } from "@/lib/practiceOrganization/taskProfile";
 import { templateReplacements, validateReplacementReferences } from "@/lib/practiceOrganization/replacements";
 import { contentKey, isOrganizationContentRef, parseOrganizationRuleDefinition, parseReplacements, parseTaskTimingAssignments, replacementActions } from "@/lib/practiceOrganization/validation";
-import { canAddOrganizationContent, readOrganizationLibrary, templateContentRefs, validateTemplateContent } from "@/lib/practiceOrganization/library";
+import { canAddOrganizationContent, readOrganizationLibrary, templateContentRefs, validatePackageProfile, validateTemplateContent } from "@/lib/practiceOrganization/library";
 import {
   parseContentRefs,
   parseIdList,
@@ -25,7 +25,7 @@ export async function GET(request: NextRequest) {
   const practiceId = auth.account.current_practice!.id;
 
   try {
-    const [people, areas, groups, blocks, templates, rules] = await Promise.all([
+    const [people, areas, groups, templates, rules] = await Promise.all([
       prisma.practicePlanningPerson.findMany({
         where: { practice_id: practiceId },
         orderBy: [{ position: "asc" }, { name: "asc" }],
@@ -48,7 +48,6 @@ export async function GET(request: NextRequest) {
         orderBy: [{ sort_order: "asc" }, { name: "asc" }],
         include: { area_memberships: true, person_memberships: true },
       }),
-      prisma.practiceOrganizationBlock.findMany({ where: { practice_id: practiceId }, orderBy: [{ sort_order: "asc" }, { title: "asc" }] }),
       prisma.practiceOrganizationTemplate.findMany({
         where: { practice_id: practiceId },
         orderBy: [{ sort_order: "asc" }, { title: "asc" }],
@@ -90,7 +89,6 @@ export async function GET(request: NextRequest) {
         area_memberships: undefined,
         person_memberships: undefined,
       })),
-      blocks,
       templates: templates.map((template) => ({
         ...template,
         groupIds: template.groups.map((membership) => membership.group_id),
@@ -119,7 +117,9 @@ export async function POST(request: NextRequest) {
         const areaIds = parseIdList(body.areaIds ?? []);
         const groupIds = parseIdList(body.groupIds ?? []);
         const workTimeFrame = parseWorkTimeFrame(body.workTimeFrame ?? null);
+        const profile = parseTaskProfile(body.taskProfile);
         if (!name || !areaIds || !groupIds || workTimeFrame === undefined) return invalidInput();
+        if (body.taskProfile !== undefined && (!profile || !await validatePackageProfile(practiceId, profile))) return invalidReferences();
         if (!(await hasAreas(practiceId, areaIds)) || !(await hasGroups(practiceId, groupIds))) return invalidReferences();
         const position = await prisma.practicePlanningPerson.count({ where: { practice_id: practiceId } });
         const person = await prisma.$transaction(async (tx) => {
@@ -130,6 +130,7 @@ export async function POST(request: NextRequest) {
               initials: getInitials(name),
               color: PERSON_COLORS[position % PERSON_COLORS.length],
               position,
+              ...(profile ? { task_profile: profile as Prisma.InputJsonValue } : {}),
               ...(workTimeFrame ? { work_time_frame: workTimeFrame } : {}),
             },
           });
@@ -178,14 +179,6 @@ export async function POST(request: NextRequest) {
         });
         return NextResponse.json({ ok: true, group }, { status: 201 });
       }
-      case "block": {
-        const title = parseLabel(body.title);
-        const description = parseDescription(body.description);
-        const sortOrder = parseSortOrder(body.sortOrder ?? 0);
-        if (!title || description === undefined || sortOrder === null) return invalidInput();
-        const block = await prisma.practiceOrganizationBlock.create({ data: { practice_id: practiceId, title, description, sort_order: sortOrder } });
-        return NextResponse.json({ ok: true, block }, { status: 201 });
-      }
       case "template": {
         const title = parseLabel(body.title);
         const description = parseDescription(body.description);
@@ -193,7 +186,7 @@ export async function POST(request: NextRequest) {
         const structure = validateTemplateStructure(body.structure);
         if (!title || description === undefined || sortOrder === null || !structure) return invalidInput();
         if (!(await validateReplacementReferences(practiceId, templateReplacements(structure)))) return invalidReferences();
-        if (!(await hasTemplateReferences(practiceId, structure)) || !(await validateTemplateContent(practiceId, structure))) return invalidReferences();
+        if (!validateTemplateContent(structure) || !(await hasTemplateReferences(practiceId, structure))) return invalidReferences();
         const template = await prisma.$transaction(async (tx) => {
           const created = await tx.practiceOrganizationTemplate.create({
             data: { practice_id: practiceId, title, description, sort_order: sortOrder, structure: structure as Prisma.InputJsonValue },

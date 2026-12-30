@@ -162,6 +162,12 @@ export type OrganizationPlanRuleSnapshot = {
   referenceLabels: { trigger?: string; target?: string; scope?: string | null };
 };
 
+export function hasLegacyPlanContent(snapshot: OrganizationPlanSnapshot): boolean {
+  return [...snapshot.groups, ...snapshot.groups.flatMap((group) => group.functions), ...snapshot.ungroupedFunctions].some((entry) =>
+    [...entry.content, ...(entry.tasks ?? []).map((task) => task.content),
+      ...(entry.replacements ?? []).flatMap(({ action, task }) => [action, task])].some((ref) => ref && ref.kind !== "process"));
+}
+
 export function planTaskSuitability(profiles: OrganizationPlanTaskProfile[] | undefined, personId: string, ref: OrganizationContentRef,
   category: "regular" | "additional" = "regular") {
   const profile = profiles?.find((entry) => entry.personId === personId);
