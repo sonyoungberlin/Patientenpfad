@@ -5,14 +5,15 @@ const mockPrisma = {
     findMany: jest.fn(), findFirst: jest.fn(), count: jest.fn(), create: jest.fn(), updateMany: jest.fn(), deleteMany: jest.fn(),
   },
   practicePlanningArea: { findMany: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
-  practiceOrganizationGroup: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
+  practiceOrganizationGroup: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), updateMany: jest.fn(), deleteMany: jest.fn() },
   practiceOrganizationBlock: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
   practiceOrganizationTemplate: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
   practiceOrganizationRule: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
   practicePlanningPersonArea: { createMany: jest.fn(), deleteMany: jest.fn() },
-  practicePlanningPersonGroup: { createMany: jest.fn(), deleteMany: jest.fn() },
-  practiceOrganizationGroupArea: { createMany: jest.fn(), deleteMany: jest.fn() },
-  practiceOrganizationTemplateGroup: { createMany: jest.fn(), deleteMany: jest.fn() },
+  practicePlanningPersonGroup: { count: jest.fn(), createMany: jest.fn(), deleteMany: jest.fn() },
+  practiceOrganizationGroupArea: { count: jest.fn(), createMany: jest.fn(), deleteMany: jest.fn() },
+  practiceOrganizationTemplateGroup: { count: jest.fn(), createMany: jest.fn(), deleteMany: jest.fn() },
+  practiceOrganizationPlan: { findMany: jest.fn() },
   practicePlanningResourceMapping: { count: jest.fn() },
   googleCalendarSelection: { count: jest.fn() },
   practiceCatalogEntry: { findMany: jest.fn() },
@@ -95,6 +96,9 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     db.practicePlanningPerson.findFirst.mockResolvedValue({ id: "person-1" });
     db.practicePlanningPerson.updateMany.mockResolvedValue({ count: 1 });
     db.practicePlanningPerson.deleteMany.mockResolvedValue({ count: 1 });
+    db.practicePlanningPersonGroup.count.mockResolvedValue(0);
+    db.practiceOrganizationGroupArea.count.mockResolvedValue(0);
+    db.practiceOrganizationTemplateGroup.count.mockResolvedValue(0);
     db.practicePlanningArea.findMany.mockResolvedValue([]);
     db.practicePlanningArea.create.mockResolvedValue({ id: "area-new" });
     db.practicePlanningArea.updateMany.mockResolvedValue({ count: 1 });
@@ -102,10 +106,12 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     db.practiceOrganizationGroup.findFirst.mockResolvedValue({ id: "group-1" });
     db.practiceOrganizationGroup.create.mockResolvedValue({ id: "group-new" });
     db.practiceOrganizationGroup.updateMany.mockResolvedValue({ count: 1 });
+    db.practiceOrganizationGroup.deleteMany.mockResolvedValue({ count: 1 });
     db.practiceOrganizationBlock.findMany.mockResolvedValue([]);
     db.practiceOrganizationBlock.create.mockResolvedValue({ id: "block-new" });
     db.practiceOrganizationTemplate.findMany.mockResolvedValue([]);
     db.practiceOrganizationTemplate.create.mockResolvedValue({ id: "template-new" });
+    db.practiceOrganizationPlan.findMany.mockResolvedValue([]);
     db.practiceOrganizationRule.findMany.mockResolvedValue([]);
     db.practiceOrganizationRule.findFirst.mockResolvedValue({
       definition: { type: "prerequisite_check", instruction: "Gerät freigegeben", scope: null }, is_active: true,
@@ -589,6 +595,59 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
 
     expect(response.status).toBe(409);
     expect(db.practicePlanningPerson.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("löscht nur archivierte Gruppen ohne Referenzen und ausschließlich praxisgebunden", async () => {
+    db.practiceOrganizationGroup.findFirst.mockResolvedValueOnce({ id: "group-1", archived_at: new Date() });
+    const response = await DELETE(request("DELETE"), params("group", "group-1"));
+
+    expect(response.status).toBe(200);
+    expect(db.practiceOrganizationGroup.deleteMany).toHaveBeenCalledWith({
+      where: { id: "group-1", practice_id: "practice-1", archived_at: { not: null } },
+    });
+    expect(db.practicePlanningResourceMapping.count).not.toHaveBeenCalled();
+    expect(db.googleCalendarSelection.count).not.toHaveBeenCalled();
+  });
+
+  it("blockiert Gruppenlöschung bei bestehenden Verweisen und Plansnapshots", async () => {
+    db.practiceOrganizationGroup.findFirst.mockResolvedValueOnce({ id: "group-1", archived_at: new Date() });
+    db.practicePlanningPersonGroup.count.mockResolvedValueOnce(1);
+    db.practiceOrganizationGroupArea.count.mockResolvedValueOnce(1);
+    db.practiceOrganizationTemplateGroup.count.mockResolvedValueOnce(1);
+    db.practiceOrganizationTemplate.findMany.mockResolvedValueOnce([{ structure: { groups: [{ groupId: "group-1" }] } }]);
+    db.practicePlanningPerson.findMany.mockResolvedValueOnce([{ task_profile: { groupIds: ["group-1"] } }]);
+    db.practiceOrganizationRule.findMany.mockResolvedValueOnce([{ definition: { scope: { kind: "group", id: "group-1" } } }]);
+    db.practiceOrganizationGroup.findMany.mockResolvedValueOnce([{ replacement_rules: [{ groupId: "group-1" }] }]);
+    const snapshot = { groups: [{ sourceGroupId: "group-1" }] };
+    db.practiceOrganizationPlan.findMany.mockResolvedValueOnce([{ snapshot }]);
+
+    const response = await DELETE(request("DELETE"), params("group", "group-1"));
+    const payload = await response.json();
+
+    expect(response.status).toBe(409);
+    expect(payload.error).toContain("Planpersonen-Zuordnungen");
+    expect(payload.error).toContain("Organisationsvorlagen");
+    expect(payload.error).toContain("Aufgabenprofile");
+    expect(payload.error).toContain("Organisationsregeln");
+    expect(payload.error).toContain("Ersatzregeln anderer Gruppen");
+    expect(payload.error).toContain("gespeicherte Organisationspläne");
+    expect(db.practiceOrganizationGroup.deleteMany).not.toHaveBeenCalled();
+    expect(db.practiceOrganizationPlan.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { practice_id: "practice-1" }, select: { snapshot: true },
+    }));
+    expect(snapshot.groups[0].sourceGroupId).toBe("group-1");
+  });
+
+  it("verweigert Gruppenlöschungen für Nicht-OWNER und für nicht archivierte Gruppen", async () => {
+    mockState.role = "ADMIN";
+    expect((await DELETE(request("DELETE"), params("group", "group-1"))).status).toBe(403);
+    expect(db.practiceOrganizationGroup.findFirst).not.toHaveBeenCalled();
+
+    mockState.role = "OWNER";
+    db.practiceOrganizationGroup.findFirst.mockResolvedValueOnce({ id: "group-1", archived_at: null });
+    const response = await DELETE(request("DELETE"), params("group", "group-1"));
+    expect(response.status).toBe(409);
+    expect(db.practiceOrganizationGroup.deleteMany).not.toHaveBeenCalled();
   });
 
   it("archiviert einen Bereich praxisgebunden und kann ihn wieder aktivieren", async () => {

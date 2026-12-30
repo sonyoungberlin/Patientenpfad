@@ -106,6 +106,28 @@ describe("Organisationsverwaltung im DOM", () => {
     delete actEnvironment.IS_REACT_ACT_ENVIRONMENT;
   });
 
+  it("blendet archivierte Gruppen standardmäßig aus und verlangt Bestätigung zum Löschen", async () => {
+    const section = container.querySelector<HTMLElement>('[aria-labelledby="organization-groups-heading"]')!;
+    const groupSummaries = () => [...section.querySelectorAll("details > summary")].map((summary) => summary.textContent ?? "");
+    expect(groupSummaries().some((summary) => summary.includes("Alte Gruppe"))).toBe(false);
+    const showArchived = section.querySelector<HTMLInputElement>('input[name="showArchivedGroups"]')!;
+    expect(showArchived.checked).toBe(false);
+
+    await act(async () => showArchived.click());
+    expect(groupSummaries().some((summary) => summary.includes("Alte Gruppe"))).toBe(true);
+    const deleteButton = [...section.querySelectorAll("button")].find((button) => button.textContent === "Endgültig löschen")!;
+    const confirm = jest.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      await act(async () => deleteButton.click());
+      expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/group/group-archived"), expect.objectContaining({ method: "DELETE" }));
+      confirm.mockReturnValue(true);
+      await act(async () => deleteButton.click());
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining("endgültig löschen"));
+    } finally { confirm.mockRestore(); }
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/practice/organization/group/group-archived", expect.objectContaining({ method: "DELETE" }));
+  });
+
   it("sendet eine geänderte Mehrfachauswahl aus dem Planpersonenformular", async () => {
     const form = container.querySelector<HTMLFormElement>("section[aria-labelledby=planning-people-heading] details form")!;
     const areas = form.querySelector<HTMLSelectElement>("select[name=areaIds]")!;

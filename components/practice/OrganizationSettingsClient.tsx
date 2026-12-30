@@ -66,6 +66,7 @@ export default function OrganizationSettingsClient() {
   const [message, setMessage] = useState("");
   const [blockSearch, setBlockSearch] = useState("");
   const [templateSearch, setTemplateSearch] = useState("");
+  const [showArchivedGroups, setShowArchivedGroups] = useState(false);
   const [newGroupContent, setNewGroupContent] = useState<OrganizationContentRef[]>([]);
   const [groupContentEdits, setGroupContentEdits] = useState<Record<string, OrganizationContentRef[]>>({});
   const [newGroupReplacements, setNewGroupReplacements] = useState<OrganizationReplacement[]>([]);
@@ -101,7 +102,7 @@ export default function OrganizationSettingsClient() {
     return () => { active = false; };
   }, []);
 
-  async function mutate(path: string, method: "POST" | "PATCH" | "DELETE", body?: unknown, resetForm?: HTMLFormElement) {
+  async function mutate(path: string, method: "POST" | "PATCH" | "DELETE", body?: unknown, resetForm?: HTMLFormElement, successMessage = "Änderungen gespeichert.") {
     setBusy(true);
     setMessage("");
     try {
@@ -118,7 +119,7 @@ export default function OrganizationSettingsClient() {
       }
       await loadSettings();
       resetForm?.reset();
-      setMessage("Änderungen gespeichert.");
+      setMessage(successMessage);
       return true;
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Änderung konnte nicht gespeichert werden.");
@@ -140,6 +141,11 @@ export default function OrganizationSettingsClient() {
 
   function archiveEntity(kind: string, item: { id: string }, data: Record<string, unknown>, archived: boolean) {
     updateEntity(kind, item, { ...data, archived });
+  }
+
+  function deleteArchivedGroup(group: Group) {
+    if (!window.confirm(`Organisationsgruppe „${group.name}“ endgültig löschen? Das kann nicht rückgängig gemacht werden. Bestehende Zuordnungen und Plansnapshots können die Löschung blockieren.`)) return;
+    void mutate(`/api/practice/organization/group/${encodeURIComponent(group.id)}`, "DELETE", undefined, undefined, "Organisationsgruppe endgültig gelöscht.");
   }
 
   const selectedProfiles = (settings?.people ?? [])
@@ -193,6 +199,8 @@ export default function OrganizationSettingsClient() {
 
   const activeAreas = settings.areas.filter((area) => !area.archived_at);
   const activeGroups = settings.groups.filter((group) => !group.archived_at);
+  const archivedGroupCount = settings.groups.filter((group) => Boolean(group.archived_at)).length;
+  const visibleGroups = settings.groups.filter((group) => showArchivedGroups || !group.archived_at);
   const library = settings.library;
   const visibleBlocks = settings.blocks.filter((block) =>
     `${block.title} ${block.description ?? ""}`.toLocaleLowerCase("de").includes(blockSearch.toLocaleLowerCase("de")),
@@ -303,6 +311,7 @@ export default function OrganizationSettingsClient() {
       <section aria-labelledby="organization-groups-heading">
         <h2 id="organization-groups-heading">Organisationsgruppen</h2>
         <p className="text-muted">Ein Endzeitpunkt vor dem Startzeitpunkt bezeichnet ein Zeitfenster über Mitternacht.</p>
+        <label><input name="showArchivedGroups" type="checkbox" checked={showArchivedGroups} onChange={(event) => setShowArchivedGroups(event.target.checked)} disabled={busy} /> Archivierte Gruppen anzeigen ({archivedGroupCount})</label>
         <form onSubmit={async (event) => {
           event.preventDefault();
           const form = event.currentTarget;
@@ -326,7 +335,7 @@ export default function OrganizationSettingsClient() {
           <button type="submit" disabled={busy}>Gruppe hinzufügen</button>
         </form>
         <div className="practice-organization-list">
-          {settings.groups.map((group) => (
+          {visibleGroups.map((group) => (
             <details key={group.id}>
               <summary>{group.name}{group.archived_at ? " · archiviert" : ""}</summary>
               <form onSubmit={(event) => {
@@ -369,6 +378,7 @@ export default function OrganizationSettingsClient() {
                   personIds: group.personIds,
                 }, !group.archived_at)}>{group.archived_at ? "Reaktivieren" : "Archivieren"}</button>
               </form>
+              {group.archived_at && <button type="button" disabled={busy} onClick={() => deleteArchivedGroup(group)}>Endgültig löschen</button>}
             </details>
           ))}
         </div>

@@ -206,6 +206,7 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
   if (auth.error) return auth.error;
   const practiceId = auth.account.current_practice!.id;
   const { kind, id } = await context.params;
+  if (kind === "group") return await deleteArchivedOrganizationGroup(practiceId, id);
   if (kind !== "person") {
     return NextResponse.json({ ok: false, error: "Stammdaten bitte archivieren statt löschen." }, { status: 409 });
   }
@@ -226,6 +227,67 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
   } catch {
     return NextResponse.json({ ok: false, error: "Planperson konnte nicht entfernt werden." }, { status: 503 });
   }
+}
+
+async function deleteArchivedOrganizationGroup(practiceId: string, id: string) {
+  try {
+    const result = await prisma.$transaction(async (tx) => {
+      const group = await tx.practiceOrganizationGroup.findFirst({
+        where: { id, practice_id: practiceId }, select: { id: true, archived_at: true },
+      });
+      if (!group) return { kind: "not-found" as const };
+      if (!group.archived_at) return { kind: "not-archived" as const };
+
+      const [personMemberships, areaMemberships, templatePlacements, templates, people, rules, otherGroups, plans] = await Promise.all([
+        tx.practicePlanningPersonGroup.count({ where: { practice_id: practiceId, group_id: id } }),
+        tx.practiceOrganizationGroupArea.count({ where: { practice_id: practiceId, group_id: id } }),
+        tx.practiceOrganizationTemplateGroup.count({ where: { practice_id: practiceId, group_id: id } }),
+        tx.practiceOrganizationTemplate.findMany({ where: { practice_id: practiceId }, select: { structure: true } }),
+        tx.practicePlanningPerson.findMany({ where: { practice_id: practiceId }, select: { task_profile: true } }),
+        tx.practiceOrganizationRule.findMany({ where: { practice_id: practiceId }, select: { definition: true } }),
+        tx.practiceOrganizationGroup.findMany({ where: { practice_id: practiceId, id: { not: id } }, select: { replacement_rules: true } }),
+        tx.practiceOrganizationPlan.findMany({ where: { practice_id: practiceId }, select: { snapshot: true } }),
+      ]);
+      const dependencies = [
+        personMemberships > 0 && "Planpersonen-Zuordnungen",
+        areaMemberships > 0 && "Bereichszuordnungen",
+        (templatePlacements > 0 || templates.some(({ structure }) => jsonReferencesGroup(structure, id))) && "Organisationsvorlagen",
+        people.some(({ task_profile }) => jsonReferencesGroup(task_profile, id)) && "Aufgabenprofile",
+        rules.some(({ definition }) => jsonReferencesGroup(definition, id)) && "Organisationsregeln",
+        otherGroups.some(({ replacement_rules }) => jsonReferencesGroup(replacement_rules, id)) && "Ersatzregeln anderer Gruppen",
+        plans.some(({ snapshot }) => jsonReferencesGroup(snapshot, id)) && "gespeicherte Organisationspläne",
+      ].filter((dependency): dependency is string => Boolean(dependency));
+
+      if (dependencies.length) return { kind: "blocked" as const, dependencies };
+      const deleted = await tx.practiceOrganizationGroup.deleteMany({
+        where: { id, practice_id: practiceId, archived_at: { not: null } },
+      });
+      return deleted.count ? { kind: "deleted" as const } : { kind: "not-archived" as const };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+    if (result.kind === "not-found") return notFound();
+    if (result.kind === "not-archived") {
+      return NextResponse.json({ ok: false, error: "Nur archivierte Organisationsgruppen können endgültig gelöscht werden." }, { status: 409 });
+    }
+    if (result.kind === "blocked") {
+      return NextResponse.json({
+        ok: false,
+        error: `Die Gruppe wird noch verwendet (${result.dependencies.join(", ")}). Entfernen Sie zuerst diese Zuordnungen oder Verweise; gespeicherte Plansnapshots bleiben unverändert.`,
+      }, { status: 409 });
+    }
+    return NextResponse.json({ ok: true });
+  } catch {
+    return NextResponse.json({ ok: false, error: "Organisationsgruppe konnte nicht endgültig gelöscht werden." }, { status: 503 });
+  }
+}
+
+function jsonReferencesGroup(value: unknown, groupId: string): boolean {
+  if (Array.isArray(value)) return value.some((entry) => jsonReferencesGroup(entry, groupId));
+  if (!isRecord(value)) return false;
+  if (value.groupId === groupId || value.sourceGroupId === groupId ||
+    (Array.isArray(value.groupIds) && value.groupIds.includes(groupId)) ||
+    (value.kind === "group" && value.id === groupId)) return true;
+  return Object.values(value).some((entry) => jsonReferencesGroup(entry, groupId));
 }
 
 async function updateTaskProfile(practiceId: string, id: string, body: Record<string, unknown>) {
