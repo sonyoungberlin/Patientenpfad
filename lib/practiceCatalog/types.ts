@@ -18,7 +18,7 @@ export type CatalogEntryRow = Pick<
   | "published_at"
   | "createdAt"
   | "updatedAt"
->;
+> & { archived_at?: Date | null };
 
 export type CatalogEntryDetail = CatalogEntryRow & {
   snapshot: PracticeWorkflowSnapshot;

@@ -178,7 +178,7 @@ export default function CaseProfileDetailClient({
       <section style={{ display: "grid", gap: "0.5rem" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <Link href="/admin/practice-processes" className="text-small text-muted">
-            ← Praxisfälle
+            ← Arbeitsprozessvorlagen
           </Link>
           {fixedId && (
             <Link
@@ -197,7 +197,7 @@ export default function CaseProfileDetailClient({
             setDraft((prev) => ({ ...prev, title: e.target.value }));
             setSaveState("idle");
           }}
-          placeholder="Titel des Praxisfalls"
+                  placeholder="Titel der Arbeitsprozessvorlage"
           style={{
             fontSize: "1.5rem",
             fontWeight: 700,
@@ -205,17 +205,9 @@ export default function CaseProfileDetailClient({
           }}
         />
 
-        {/* ID */}
-        <p className="text-small text-muted" style={{ margin: 0 }}>
-          ID: <code>{displayId}</code>
-        </p>
         {(isDuplicateId || isDuplicateTitle) && (
           <p className="text-small text-error" style={{ margin: 0 }}>
-            {isDuplicateId && isDuplicateTitle
-              ? "Titel und ID existieren bereits in der Bibliothek."
-              : isDuplicateId
-              ? "Diese ID existiert bereits in der Bibliothek."
-              : "Dieser Titel existiert bereits in der Bibliothek."}
+            Eine ähnliche Arbeitsprozessvorlage existiert bereits. Bitte wählen Sie einen eindeutigen Titel.
           </p>
         )}
 
@@ -230,7 +222,7 @@ export default function CaseProfileDetailClient({
               setSaveState("idle");
             }}
             rows={3}
-            placeholder="Kurze Beschreibung des Praxisfalls"
+                  placeholder="Kurze Beschreibung der Arbeitsprozessvorlage"
             style={{ ...textareaStyle, marginTop: "0.25rem" }}
           />
         </div>

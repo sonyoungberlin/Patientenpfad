@@ -113,20 +113,14 @@ describe("zentrale Bereichsdefinition", () => {
     expect(sections[4].items.map((item) => item.label)).toEqual([
       "Arbeitsprozesse",
       "Neue Sitzung",
+      "Prozessketten",
+      "Prozessbibliothek",
     ]);
     expect(sections[5].title).toBe("Praxisverwaltung");
     expect(sections[5].items.slice(0, 5).map(({ label, href }) => ({ label, href }))).toEqual([
       {
         label: "Übersicht",
         href: "/practice",
-      },
-      {
-        label: "Praxisfälle",
-        href: "/workflow-cases/internal-protocol/new",
-      },
-      {
-        label: "Praxisfall-Ketten",
-        href: "/practice/chains",
       },
       {
         label: "Dokumentationsbibliothek",
@@ -136,6 +130,8 @@ describe("zentrale Bereichsdefinition", () => {
         label: "Dokumentationsvorlagen",
         href: "/practice/documentation-templates",
       },
+      { label: "Organisationsgrundlagen", href: "/practice/organization" },
+      { label: "Mitglieder", href: "/practice/members" },
     ]);
   });
 
@@ -236,10 +232,10 @@ describe("zentrale Bereichsdefinition", () => {
     ["/office-cases/questionnaire/abc", "inbox", "applicant-questionnaire-inbox"],
     ["/office-cases/questionnaire/new", "inbox", "applicant-questionnaire-inbox"],
     ["/workflow-cases/abc", "workflow-path", "workflow-cases"],
-    ["/workflow-cases/internal-protocol/new", "practice-management", "practice-cases"],
-    ["/workflow-cases/internal-protocol/draft/m2", "practice-management", "practice-cases"],
-    ["/workflow-cases/internal-protocol/draft/m3", "practice-management", "practice-cases"],
-    ["/workflow-cases/internal-protocol/draft/m4", "practice-management", "practice-cases"],
+    ["/workflow-cases/internal-protocol/new", "workflow-path", "workflow-cases"],
+    ["/workflow-cases/internal-protocol/draft/m2", "workflow-path", "workflow-cases"],
+    ["/workflow-cases/internal-protocol/draft/m3", "workflow-path", "workflow-cases"],
+    ["/workflow-cases/internal-protocol/draft/m4", "workflow-path", "workflow-cases"],
   ])("ordnet Detailroute %s dem richtigen Menüpunkt zu", (pathname, sectionId, itemId) => {
     const sections = getVisibleNavigationSections(account());
     const section = getNavigationSectionForPath(sections, pathname);
@@ -311,7 +307,7 @@ describe("AppShell Bereichsmenüs", () => {
     ["/workflow-cases", ["Arbeitsprozesse", "Neue Sitzung"]],
     ["/workflow-cases/new", ["Arbeitsprozesse", "Neue Sitzung"]],
     ["/cases/internal-documentation", ["Fallliste", "Neuer Fall", "Interne Dokumentation"]],
-    ["/practice/signature", ["Dokumentationsbibliothek", "Dokumentationsvorlagen", "Praxiskatalog", "Mitglieder", "Signatur", "Website-Formulare"]],
+    ["/practice/signature", ["Dokumentationsbibliothek", "Dokumentationsvorlagen", "Mitglieder", "Signatur", "Website-Formulare"]],
   ])("zeigt auf %s das vollständige Bereichsmenü", (pathname, labels) => {
     mockedPathname = pathname;
     const html = renderToStaticMarkup(<AppShell account={account()} />);

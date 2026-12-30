@@ -4,7 +4,7 @@ import { useState } from "react";
 import { contentKey, contentReference, contentVersionKey, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
 import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
 
-const KIND_LABELS = { process: "Arbeitsprozess", chain: "Prozesskette", block: "Organisationsbaustein", "case-profile": "Zentrales Fallprofil", "delegated-task": "Delegierbare Tätigkeit" };
+const KIND_LABELS = { process: "Arbeitsprozess", chain: "Prozesskette", block: "Organisationsbaustein", "case-profile": "Zentrale Arbeitsprozessvorlage", "delegated-task": "Delegierbare Tätigkeit" };
 
 export function organizationContentLabel(item: OrganizationLibraryItem, relatedItems: readonly OrganizationLibraryItem[] = []): string {
   const version = item.version !== undefined ? `Fassung ${item.version}` : null;
@@ -16,7 +16,7 @@ export function organizationContentLabel(item: OrganizationLibraryItem, relatedI
 }
 
 export function OrganizationContentPreview({ item, reference, library = [] }: { item?: OrganizationLibraryItem; reference: OrganizationContentRef; library?: readonly OrganizationLibraryItem[] }) {
-  if (!item) return <span>{KIND_LABELS[reference.kind]}: Quelle {reference.id} nicht verfügbar</span>;
+  if (!item) return <span>{KIND_LABELS[reference.kind]}: Quelle nicht verfügbar</span>;
   return <details>
     <summary>{organizationContentLabel(item, library)}
       {item.notices.length ? ` · ${item.notices.join(", ")}` : ""}
@@ -52,12 +52,16 @@ export default function OrganizationContentPicker({ label, library, selected, ex
   onChange: (refs: OrganizationContentRef[]) => void;
 }) {
   const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
   const [choice, setChoice] = useState("");
   const byKey = new Map(library.map((item) => [contentVersionKey(item), item]));
   const occupied = new Set([...selected, ...excluded].map(contentKey));
   const search = query.trim().toLocaleLowerCase("de");
-  const options = library.filter((item) => item.kind === "process" && item.selectable && !occupied.has(contentKey(item)) &&
-    `${organizationContentLabel(item, library)} ${item.description ?? ""}`.toLocaleLowerCase("de").includes(search));
+  const available = library.filter((item) => item.kind === "process" && item.selectable && !occupied.has(contentKey(item)));
+  const categories = [...new Set(available.flatMap((item) => item.categories ?? []))].sort((left, right) => left.localeCompare(right, "de"));
+  const effectiveCategory = category === "__none__" || categories.includes(category) ? category : "";
+  const options = available.filter((item) => (!effectiveCategory || (effectiveCategory === "__none__" ? !item.categories?.length : item.categories?.includes(effectiveCategory))) &&
+    [organizationContentLabel(item, library), item.description, ...item.categories ?? []].some((value) => value?.toLocaleLowerCase("de").includes(search)));
   const current = options.find((item) => contentKey(item) === choice);
 
   function move(index: number, offset: number) {
@@ -82,7 +86,12 @@ export default function OrganizationContentPicker({ label, library, selected, ex
         </div>
       </li>;
     })}</ol>}
-    <label>Praxisbibliothek durchsuchen <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} disabled={disabled} /></label>
+    <label>Prozessbibliothek durchsuchen <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} disabled={disabled} /></label>
+    {categories.length > 0 && <label>Kategorie <select value={effectiveCategory} onChange={(event) => setCategory(event.target.value)} disabled={disabled}>
+      <option value="">Alle Kategorien</option>
+      {categories.map((name) => <option key={name}>{name}</option>)}
+      <option value="__none__">Ohne Zuordnung</option>
+    </select></label>}
     <label>Bibliotheksinhalt <select value={current ? choice : ""} onChange={(event) => setChoice(event.target.value)} disabled={disabled}>
       <option value="">{options.length ? "Inhalt auswählen" : "Keine passenden Inhalte"}</option>
       {options.map((item) => <option key={contentKey(item)} value={contentKey(item)}>

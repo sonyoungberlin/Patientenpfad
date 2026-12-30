@@ -18,6 +18,7 @@ const mockPrisma = {
   googleCalendarSelection: { count: jest.fn() },
   practiceCatalogEntry: { findMany: jest.fn() },
   libraryCaseProfile: { findMany: jest.fn() },
+  deletedLibraryCaseProfile: { findMany: jest.fn().mockResolvedValue([]) },
   libraryCheckpoint: { findMany: jest.fn() },
   practiceCaseChain: { findMany: jest.fn() },
 };
@@ -374,10 +375,10 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     expect((await requestLink()).status).toBe(422);
     const { library } = await (await GET(request("GET"))).json();
     expect(library).toEqual([
-      expect.objectContaining({ kind: "process", id: processEntry.id, origin: "Praxisbibliothek" }),
-      expect.objectContaining({ kind: "process", id: "process-2", origin: "Praxisbibliothek" }),
+      expect.objectContaining({ kind: "process", id: processEntry.id, origin: "Prozessbibliothek" }),
+      expect.objectContaining({ kind: "process", id: "process-2", origin: "Prozessbibliothek" }),
     ]);
-    expect(db.libraryCaseProfile.findMany).not.toHaveBeenCalled();
+    expect(db.libraryCaseProfile.findMany).toHaveBeenCalledWith({ where: { id: { in: [processEntry.source_case_profile_id] } } });
     expect(db.libraryCheckpoint.findMany).not.toHaveBeenCalled();
   });
 

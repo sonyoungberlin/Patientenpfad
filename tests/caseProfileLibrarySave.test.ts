@@ -30,6 +30,7 @@ import { PracticeRole } from "@prisma/client";
 // ---------------------------------------------------------------------------
 jest.mock("@/lib/prisma", () => ({
   prisma: {
+    deletedLibraryCaseProfile: { findUnique: jest.fn(), findMany: jest.fn() },
     libraryCaseProfile: {
       findUnique: jest.fn(),
       findMany: jest.fn(),
@@ -60,6 +61,7 @@ import { getSessionAccount } from "@/lib/auth";
 import { isPracticeWorkflowSnapshot } from "@/lib/practiceProcesses/workflowSnapshot";
 
 type PrismaMock = {
+  deletedLibraryCaseProfile: { findUnique: jest.Mock; findMany: jest.Mock };
   libraryCaseProfile: { findUnique: jest.Mock; findMany: jest.Mock; upsert: jest.Mock };
   libraryCheckpoint: { findUnique: jest.Mock; findMany: jest.Mock; upsert: jest.Mock };
   workflowSession: { create: jest.Mock; findFirst: jest.Mock };
@@ -126,6 +128,8 @@ function makeStartRequest(caseProfileId: string) {
 }
 
 beforeEach(() => {
+  pm.deletedLibraryCaseProfile.findUnique.mockReset().mockResolvedValue(null);
+  pm.deletedLibraryCaseProfile.findMany.mockReset().mockResolvedValue([]);
   pm.libraryCaseProfile.findUnique.mockReset();
   pm.libraryCaseProfile.findMany.mockReset();
   pm.libraryCaseProfile.upsert.mockReset();
@@ -147,6 +151,16 @@ beforeEach(() => {
 // 1–2. DB-first Lesen
 // ---------------------------------------------------------------------------
 describe("getCaseProfileFromLib", () => {
+  it("reaktiviert eine gelöschte statische Vorlage weder direkt noch in der Liste", async () => {
+    const id = "rezeptanfrage-ohne-arzt";
+    pm.libraryCaseProfile.findUnique.mockResolvedValue(null);
+    pm.libraryCaseProfile.findMany.mockResolvedValue([]);
+    pm.deletedLibraryCaseProfile.findUnique.mockResolvedValue({ id });
+    pm.deletedLibraryCaseProfile.findMany.mockResolvedValue([{ id }]);
+    expect(await getCaseProfileFromLib(id, { includeArchived: true })).toBeUndefined();
+    expect(await listCaseProfilesFromLib()).not.toContainEqual(expect.objectContaining({ id }));
+  });
+
   it("1. fällt auf Katalog zurück wenn kein DB-Eintrag (statischer Praxisfall)", async () => {
     pm.libraryCaseProfile.findUnique.mockResolvedValue(null);
     const profile = await getCaseProfileFromLib("rezeptanfrage-ohne-arzt");

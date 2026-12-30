@@ -50,26 +50,50 @@ function dbRowToProfile(row: {
 /** Lädt einen Praxisfall aus der DB; fällt auf den statischen Katalog zurück. */
 export async function getCaseProfileFromLib(
   id: string,
+  { includeArchived = false } = {},
 ): Promise<PracticeCaseProfile | undefined> {
   const row = await prisma.libraryCaseProfile.findUnique({ where: { id } });
-  if (row) return dbRowToProfile(row);
-  return getCatalogProfile(id);
+  if (row) return row.archived_at && !includeArchived ? undefined : dbRowToProfile(row);
+  const profile = getCatalogProfile(id);
+  if (!profile || await prisma.deletedLibraryCaseProfile.findUnique({ where: { id } })) return undefined;
+  return profile;
+}
+
+export async function readCaseProfilesById(ids: readonly (string | null)[]): Promise<Map<string, PracticeCaseProfile>> {
+  const keys = [...new Set(ids.filter((id): id is string => Boolean(id)))];
+  if (!keys.length) return new Map();
+  const [rows, deleted] = await Promise.all([
+    prisma.libraryCaseProfile.findMany({ where: { id: { in: keys } } }),
+    prisma.deletedLibraryCaseProfile.findMany({ where: { id: { in: keys } } }),
+  ]);
+  const deletedIds = new Set(deleted.map(({ id }) => id));
+  const byId = new Map(rows.map((row) => [row.id, dbRowToProfile(row)]));
+  for (const id of keys) {
+    const profile = byId.has(id) || deletedIds.has(id) ? undefined : getCatalogProfile(id);
+    if (profile) byId.set(id, profile);
+  }
+  return byId;
 }
 
 /**
  * Liefert alle Praxisfälle: DB-Einträge überschreiben Katalogeinträge bei gleicher ID.
  * Reihenfolge: Katalog-Reihenfolge bleibt erhalten; DB-only-Einträge werden hinten angehängt.
  */
-export async function listCaseProfilesFromLib(): Promise<PracticeCaseProfile[]> {
-  const rows = await prisma.libraryCaseProfile.findMany({ orderBy: { updatedAt: "desc" } });
-  const dbMap = new Map(rows.map((r) => [r.id, dbRowToProfile(r)]));
+export async function listCaseProfilesFromLib({ includeArchived = false } = {}): Promise<PracticeCaseProfile[]> {
+  const [rows, deleted] = await Promise.all([
+    prisma.libraryCaseProfile.findMany({ orderBy: { updatedAt: "desc" } }),
+    prisma.deletedLibraryCaseProfile.findMany({ select: { id: true } }),
+  ]);
+  const dbMap = new Map(rows.map((row) => [row.id, row]));
+  const deletedIds = new Set(deleted.map(({ id }) => id));
   const catalog = listCatalogProfiles();
-  const merged = catalog.map((cp) => dbMap.get(cp.id) ?? cp);
-  // DB-only entries (neue Praxisfälle, die nicht im Katalog stehen)
-  for (const [id, cp] of dbMap) {
-    if (!merged.find((c) => c.id === id)) merged.push(cp);
-  }
-  return merged;
+  const ids = new Set([...catalog.map(({ id }) => id), ...dbMap.keys()]);
+  return [...ids].flatMap((id) => {
+    const row = dbMap.get(id);
+    if (deletedIds.has(id) || (row?.archived_at && !includeArchived)) return [];
+    const profile = row ? dbRowToProfile(row) : getCatalogProfile(id);
+    return profile ? [profile] : [];
+  });
 }
 
 // ---------------------------------------------------------------------------

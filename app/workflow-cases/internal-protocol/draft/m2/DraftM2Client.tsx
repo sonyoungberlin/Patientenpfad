@@ -149,8 +149,7 @@ export default function DraftM2Client() {
             </label>
             {unresolvedAnchorIds.length > 0 && (
               <div role="alert" className="text-small" style={{ color: "var(--destructive)" }}>
-                Nicht mehr aktuelle Anchor-ID(s): {unresolvedAnchorIds.join(", ")}. Sie werden nicht auf statische
-                Anker abgebildet.
+                Mindestens ein gespeicherter Orientierungspunkt ist nicht mehr verfügbar. Die Auswahl wird nicht automatisch ersetzt.
                 <button
                   type="button"
                   onClick={() => updateDefinition(checkpoint.checkpointId, {

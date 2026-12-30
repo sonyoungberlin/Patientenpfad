@@ -19,25 +19,25 @@ function account(role: "OWNER" | "ADMIN" | "USER") {
   };
 }
 
-describe("Praxisfall-Ketten-Navigation", () => {
-  it.each(["OWNER", "ADMIN"] as const)("ordnet %s dem Verwaltungsbereich zu", (role) => {
+describe("Navigation für Prozessketten", () => {
+  it.each(["OWNER", "ADMIN"] as const)("zeigt %s die Verwaltung unter Arbeitsprozesse", (role) => {
     const sections = getVisibleNavigationSections(account(role));
-    const management = sections.find((section) => section.id === "practice-management");
+    const workflow = sections.find((section) => section.id === "workflow-path");
 
-    expect(management?.items).toEqual(expect.arrayContaining([
+    expect(workflow?.items).toEqual(expect.arrayContaining([
       expect.objectContaining({
-        id: "practice-cases",
-        href: "/workflow-cases/internal-protocol/new",
+        label: "Prozessbibliothek",
+        href: "/practice/catalog",
       }),
       expect.objectContaining({
-        id: "practice-case-chains-management",
+        id: "process-chains",
         href: "/practice/chains",
       }),
     ]));
     expect(getNavigationSectionForPath(sections, "/practice/chains")?.id).toBe(
-      "practice-management",
+      "workflow-path",
     );
-    expect(sections.flatMap((section) => section.items).some((entry) => entry.id === "practice-case-chains-runner")).toBe(false);
+    expect(sections.flatMap((section) => section.items).filter((entry) => entry.href === "/practice/chains")).toHaveLength(1);
     expect(sections.flatMap((section) => section.items).some((entry) => entry.id === "practice-library")).toBe(false);
   });
 
@@ -47,7 +47,7 @@ describe("Praxisfall-Ketten-Navigation", () => {
 
     expect(workflow?.items).toEqual(expect.arrayContaining([
       expect.objectContaining({
-        id: "practice-case-chains-runner",
+        id: "process-chains",
         href: "/practice/chains",
       }),
       expect.objectContaining({

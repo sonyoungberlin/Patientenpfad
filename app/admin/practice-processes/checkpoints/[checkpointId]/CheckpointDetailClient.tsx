@@ -274,17 +274,9 @@ export default function CheckpointDetailClient({
           }}
         />
 
-        {/* ID */}
-        <p className="text-small text-muted" style={{ margin: 0 }}>
-          ID: <code>{displayId}</code>
-        </p>
         {(isDuplicateId || isDuplicateTitle) && (
           <p className="text-small text-error" style={{ margin: 0 }}>
-            {isDuplicateId && isDuplicateTitle
-              ? "Titel und ID existieren bereits in der Bibliothek."
-              : isDuplicateId
-              ? "Diese ID existiert bereits in der Bibliothek."
-              : "Dieser Titel existiert bereits in der Bibliothek."}
+            Ein ähnlicher Checkpoint existiert bereits. Bitte wählen Sie einen eindeutigen Titel.
           </p>
         )}
 
@@ -415,7 +407,6 @@ export default function CheckpointDetailClient({
                 Löschen
               </button>
             </div>
-            <span className="text-small text-muted">ID: {anchor.id}</span>
           </div>
         ))}
         {draft.orientationAnchors.length === 0 && (

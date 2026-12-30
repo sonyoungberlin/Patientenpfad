@@ -17,6 +17,9 @@ export async function POST(
     const chain = await createPracticeChainRevision(id, filter.practice_id);
     return NextResponse.json({ ok: true, chain }, { status: 201 });
   } catch (error: unknown) {
+    if (error instanceof Error && error.message.includes("work_process_unavailable")) {
+      return NextResponse.json({ ok: false, error: "Die Kette enthält archivierte Arbeitsprozesse und kann nicht als neue Fassung übernommen werden." }, { status: 409 });
+    }
     const statusCode = (error as { statusCode?: number }).statusCode;
     return NextResponse.json(
       { ok: false, error: error instanceof Error ? error.message : "Revision konnte nicht angelegt werden." },

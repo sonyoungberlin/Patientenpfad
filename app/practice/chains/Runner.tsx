@@ -68,7 +68,7 @@ export default function Runner({ runner }: { runner: RunnerChain }) {
         <p className="text-muted">Dieser Lauf wurde nicht gespeichert und enthält keine Patientendaten.</p>
         <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
           <button type="button" onClick={restart}>Von vorn beginnen</button>
-          <Link href="/practice/chains">Zur Praxisfall-Ketten</Link>
+          <Link href="/practice/chains">Zu den Prozessketten</Link>
         </div>
       </main>
     );
@@ -77,7 +77,7 @@ export default function Runner({ runner }: { runner: RunnerChain }) {
   return (
     <main style={{ padding: "2rem", maxWidth: "64rem", margin: "0 auto", display: "grid", gap: "1.25rem" }}>
       <header>
-        <Link href="/practice/chains" className="text-small text-muted">← Praxisfall-Ketten</Link>
+        <Link href="/practice/chains" className="text-small text-muted">← Prozessketten</Link>
         <h1 style={{ marginBottom: "0.35rem" }}>{runner.name}</h1>
         <p className="text-small text-muted" style={{ margin: 0 }}>Version {runner.version} · Flüchtiger Lauf ohne Patientendaten</p>
       </header>
@@ -86,7 +86,7 @@ export default function Runner({ runner }: { runner: RunnerChain }) {
         <strong>Verlauf</strong>
         <ol style={{ marginBottom: 0 }}>
           {[...state.history.map((stepId, index) => ({ stepId, meta: historyMeta[index] })), ...(state.currentStepId ? [{ stepId: state.currentStepId, meta: { chainId: currentChainId, catalogEntryId: "" } }] : [])].map((item, index) => (
-            <li key={`${item.meta?.chainId ?? ""}-${item.stepId}-${index}`}>{chainById.get(item.meta?.chainId ?? runner.id)?.steps.find((step) => step.id === item.stepId)?.title ?? "Unbekannter Praxisfall"}</li>
+            <li key={`${item.meta?.chainId ?? ""}-${item.stepId}-${index}`}>{chainById.get(item.meta?.chainId ?? runner.id)?.steps.find((step) => step.id === item.stepId)?.title ?? "Arbeitsprozess nicht verfügbar"}</li>
           ))}
         </ol>
       </section>
@@ -102,13 +102,13 @@ export default function Runner({ runner }: { runner: RunnerChain }) {
       ) : current && transition ? (
         <section className="card" style={{ padding: "1.25rem", display: "grid", gap: "1rem" }}>
           <div>
-            <p className="text-small text-muted" style={{ margin: 0 }}>Aktueller Praxisfall</p>
+            <p className="text-small text-muted" style={{ margin: 0 }}>Aktueller Arbeitsprozess</p>
             <h2 style={{ margin: "0.25rem 0" }}>{current.title}</h2>
             {current.description && <p>{current.description}</p>}
           </div>
           <div>
             <h3>Gespeicherter Praxisstandard</h3>
-            {current.standards.length === 0 ? <p className="text-muted">Für diesen Praxisfall ist kein Standard gespeichert.</p> : (
+            {current.standards.length === 0 ? <p className="text-muted">Für diesen Arbeitsprozess ist kein Standard gespeichert.</p> : (
               <div style={{ display: "grid", gap: "0.75rem" }}>
                 {current.standards.map((standard) => (
                   <section key={standard.title}>
@@ -131,7 +131,7 @@ export default function Runner({ runner }: { runner: RunnerChain }) {
             <p role="alert" style={{ color: "#a00", margin: 0 }}>{state.error}</p>
           ) : transition.kind === "DIRECT" ? (
               <button type="button" onClick={() => { setHistoryMeta((value) => [...value, { chainId: currentChain.id, catalogEntryId: stepById.get(current.id)?.catalogEntryId ?? current.id }]); setState((value) => followRunnerTarget(value, transition.targetStepId, transition.id)); }}>
-              {transition.targetStepId ? "Zum nächsten Praxisfall" : "Kette beenden"}
+              {transition.targetStepId ? "Zum nächsten Arbeitsprozess" : "Kette beenden"}
             </button>
           ) : (
             <div style={{ display: "grid", gap: "0.75rem" }}>

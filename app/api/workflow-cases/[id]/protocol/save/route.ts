@@ -28,7 +28,7 @@ export async function GET(
 
   const { id } = await params;
   const session = await prisma.workflowSession.findFirst({
-    where: { id, ...getWorkflowOwnershipFilter(account) },
+    where: { id, ...getWorkflowOwnershipFilter(account), archived_at: null },
     select: { id: true, title: true, process_snapshot: true },
   });
   if (!session || !isPracticeWorkflowDraftSnapshot(session.process_snapshot)) {
@@ -82,7 +82,7 @@ export async function PATCH(
   const { id } = await params;
 
   const session = await prisma.workflowSession.findFirst({
-    where: { id, ...getWorkflowOwnershipFilter(account) },
+    where: { id, ...getWorkflowOwnershipFilter(account), archived_at: null },
     select: { id: true, process_snapshot: true },
   });
 

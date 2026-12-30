@@ -59,8 +59,8 @@ export default async function PracticeHomePage() {
 
   const visiblePracticeLinks = new Set(
     getVisibleNavigationSections(appShellAccount)
-      .find((section) => section.id === "practice-management")
-      ?.items.map((item) => item.href) ?? [],
+      .filter((section) => section.id === "practice-management" || section.id === "workflow-path")
+      .flatMap((section) => section.items.map((item) => item.href)),
   );
   const visibleOfficeLinks = new Set(
     getVisibleNavigationSections(appShellAccount)
@@ -197,27 +197,27 @@ export default async function PracticeHomePage() {
       ],
     },
     {
-      title: "Praxisfälle und Arbeitsabläufe",
+      title: "Arbeitsprozesse",
       cards: [
         {
-          title: "Praxisfälle vorbereiten",
+          title: "Arbeitsprozesse",
           description:
-            "Wählen Sie einen Praxisfall, konfigurieren Sie die Standards Ihrer Praxis und bereiten Sie die Veröffentlichung vor.",
+            "Erstellen und bearbeiten Sie die Arbeitsprozesse Ihrer Praxis.",
           actions: [
-            { label: "Praxisfall vorbereiten", href: "/workflow-cases/internal-protocol/new" },
+            { label: "Arbeitsprozesse öffnen", href: "/workflow-cases" },
           ],
         },
         {
-          title: "Praxisfall-Ketten",
+          title: "Prozessketten",
           description:
-            "Verbinden Sie veröffentlichte Praxisfall-Versionen mit Übergängen. Speichern Sie Entwürfe, markieren Sie Ketten als einsatzbereit oder deaktivieren Sie sie.",
-          actions: [{ label: "Praxisfall-Ketten verwalten", href: "/practice/chains" }],
+            "Verbinden Sie veröffentlichte Arbeitsprozesse zu situationsbezogenen Abläufen.",
+          actions: [{ label: "Prozessketten verwalten", href: "/practice/chains" }],
         },
         {
-          title: "Veröffentlichte Praxisfälle",
+          title: "Prozessbibliothek",
           description:
-            "Lesen Sie veröffentlichte Praxisfälle und Versionen. Starten Sie eine neue Version oder deaktivieren beziehungsweise reaktivieren Sie einen Katalogeintrag. Bestehende Versionen werden nicht direkt bearbeitet.",
-          actions: [{ label: "Praxiskatalog öffnen", href: "/practice/catalog" }],
+            "Veröffentlichte Arbeitsprozesse und ihre Fassungen.",
+          actions: [{ label: "Prozessbibliothek öffnen", href: "/practice/catalog" }],
         },
         {
           title: "Checkpoint-Definitionen",

@@ -1,8 +1,10 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { PracticeCaseProfile } from "@/lib/practiceProcesses";
+import { processCategories } from "@/lib/practiceProcesses/processCategories";
+import ProcessListFilter from "@/components/practice/ProcessListFilter";
 
 export default function InternalProtocolNewClient({
   profiles,
@@ -10,19 +12,8 @@ export default function InternalProtocolNewClient({
   profiles: PracticeCaseProfile[];
 }) {
   const router = useRouter();
-  const [searchTerm, setSearchTerm] = useState("");
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
-
-  const filtered = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
-    if (!q) return profiles;
-    return profiles.filter(
-      (p) =>
-        p.title.toLowerCase().includes(q) ||
-        (p.description ?? "").toLowerCase().includes(q),
-    );
-  }, [profiles, searchTerm]);
 
   async function handleStart(profile: PracticeCaseProfile) {
     setStarting(true);
@@ -54,28 +45,15 @@ export default function InternalProtocolNewClient({
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div>
-        <h2 style={{ margin: 0 }}>Welchen Praxisfall möchten Sie konfigurieren?</h2>
+        <h2 style={{ margin: 0 }}>Zentrale Vorlage auswählen</h2>
         <p className="text-small text-muted" style={{ margin: "0.35rem 0 0" }}>
-          Wählen Sie den Praxisfall, für den Sie Praxisstandards festlegen und veröffentlichen möchten.
+          Die Vorlage ist der Ausgangspunkt für den Arbeitsprozess Ihrer Praxis.
         </p>
       </div>
 
-      <input
-        type="search"
-        value={searchTerm}
-        onChange={(e) => setSearchTerm(e.target.value)}
-        placeholder="Praxisfall suchen …"
-        aria-label="Praxisfall suchen"
-        style={{ width: "min(100%, 20rem)", maxWidth: "100%" }}
-      />
-
-      {filtered.length === 0 ? (
-        <p className="text-muted" style={{ margin: 0 }}>
-          Keine passenden Praxisfälle gefunden.
-        </p>
-      ) : (
-        <div style={{ display: "grid", gap: "0.75rem" }}>
-          {filtered.map((profile) => (
+      <ProcessListFilter empty="Keine zentralen Vorlagen verfügbar." rows={profiles.map((profile) => ({
+        id: profile.id, title: profile.title, description: profile.description, categories: processCategories(profile.checkpointRefs),
+        content: (
             <button
               key={profile.id}
               type="button"
@@ -97,9 +75,8 @@ export default function InternalProtocolNewClient({
                 </div>
               )}
             </button>
-          ))}
-        </div>
-      )}
+        ),
+      }))} />
       {startError && (
         <p className="text-small text-error" style={{ margin: 0 }}>
           {startError}

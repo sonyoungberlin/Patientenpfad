@@ -28,7 +28,7 @@ function issueLocation(path: string) {
   const transition = path.match(/^transitions\.(\d+)/);
   if (transition) return `Übergang ${Number(transition[1]) + 1}`;
   const step = path.match(/^steps\.(\d+)/);
-  if (step) return `Praxisfall ${Number(step[1]) + 1}`;
+  if (step) return `Arbeitsprozess ${Number(step[1]) + 1}`;
   if (path === "startStepId") return "Startschritt";
   return "Kettendefinition";
 }
@@ -47,10 +47,10 @@ export default function ChainEditor({ chain, entries, discovery, approvals }: Pr
   const [approvalError, setApprovalError] = useState<string | null>(null);
   const readOnly = chain.status !== "DRAFT";
 
-  const entryTitle = new Map(entries.map((entry) => [entry.id, `${entry.title} · Version ${entry.version}`]));
+  const entryTitle = new Map(entries.map((entry) => [entry.id, `${entry.title} · Fassung ${entry.version}${entry.archived_at ? " · Archiviert" : ""}`]));
   const stepTitle = (stepId: string) => {
     const step = definition.steps.find((item) => item.id === stepId);
-    return step ? entryTitle.get(step.catalogEntryId) ?? "Unbekannter Praxisfall" : "Kein Schritt";
+    return step ? entryTitle.get(step.catalogEntryId) ?? "Arbeitsprozess nicht verfügbar" : "Kein Schritt";
   };
 
   function updateDefinition(update: (current: PracticeCaseChainDefinition) => PracticeCaseChainDefinition) {
@@ -172,7 +172,7 @@ export default function ChainEditor({ chain, entries, discovery, approvals }: Pr
   }
 
   async function deactivate() {
-    if (!window.confirm("Diese Kette wird für die Nutzung durch Anwender deaktiviert. Ihre Historie und gepinnten Praxisfall-Versionen bleiben erhalten.")) return;
+    if (!window.confirm("Diese Kette wird deaktiviert. Ihre Historie und die verknüpften Fassungen bleiben erhalten.")) return;
     setSaving(true);
     setError(null);
     try {
@@ -217,7 +217,7 @@ export default function ChainEditor({ chain, entries, discovery, approvals }: Pr
   return (
     <main style={{ padding: "2rem", maxWidth: "72rem", margin: "0 auto", display: "grid", gap: "1.25rem" }}>
       <header>
-        <Link href="/practice/chains" className="text-small text-muted">← Praxisfall-Ketten</Link>
+        <Link href="/practice/chains" className="text-small text-muted">← Prozessketten</Link>
         <input value={name} disabled={readOnly} onChange={(event) => { setName(event.target.value); setStatus("DRAFT"); }} style={{ display: "block", fontSize: "1.7rem", fontWeight: 700, marginTop: "0.6rem", width: "100%" }} />
         <p className="text-small text-muted" style={{ marginBottom: 0 }}>
           Status: {status === "READY" ? "Einsatzbereit" : status === "DEACTIVATED" ? "Deaktiviert" : "Entwurf"}. Katalogeinträge bleiben auf die ausgewählte Version eingefroren.
@@ -225,12 +225,12 @@ export default function ChainEditor({ chain, entries, discovery, approvals }: Pr
       </header>
 
       <section className="card" style={{ padding: "1rem 1.25rem", display: "grid", gap: "0.8rem" }}>
-        <h2 style={{ margin: 0 }}>1. Praxisfälle auswählen</h2>
+        <h2 style={{ margin: 0 }}>1. Arbeitsprozesse auswählen</h2>
         <p className="text-small text-muted" style={{ margin: 0 }}>Nur veröffentlichte Versionen dieser Praxis können als konkrete Schritte verwendet werden.</p>
         <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap" }}>
           <select value={selectedEntry} disabled={readOnly} onChange={(event) => setSelectedEntry(event.target.value)}>
-            <option value="">Praxisfall-Version auswählen</option>
-            {entries.filter((entry) => !definition.steps.some((step) => step.catalogEntryId === entry.id)).map((entry) => (
+            <option value="">Fassung auswählen</option>
+            {entries.filter((entry) => !entry.archived_at && !definition.steps.some((step) => step.catalogEntryId === entry.id)).map((entry) => (
               <option key={entry.id} value={entry.id}>{entry.title} · Version {entry.version}</option>
             ))}
           </select>

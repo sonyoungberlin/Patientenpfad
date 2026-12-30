@@ -21,7 +21,7 @@ export async function startRevision(
 
   // A — Katalogeintrag laden + Ownership prüfen
   const entry = await prisma.practiceCatalogEntry.findFirst({
-    where: { id: entryId, practice_id: practiceId },
+    where: { id: entryId, practice_id: practiceId, archived_at: null },
   });
 
   if (!entry) {

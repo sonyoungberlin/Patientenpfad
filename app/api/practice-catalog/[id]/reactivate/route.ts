@@ -18,7 +18,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   }
 
   const existing = await prisma.practiceCatalogEntry.findFirst({
-    where: { id, practice_id: filter.practice_id },
+    where: { id, practice_id: filter.practice_id, archived_at: null },
     select: { id: true },
   });
   if (!existing) {

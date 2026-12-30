@@ -165,8 +165,8 @@ describe("M2 zentrale Checkpoint-Definitionen", () => {
     });
 
     expect(container.textContent).toContain("DB-Anker statt statischem Text");
-    expect(container.textContent).toContain("old-static-anchor");
-    expect(container.textContent).toContain("Sie werden nicht auf statische Anker abgebildet.");
+    expect(container.textContent).not.toContain("old-static-anchor");
+    expect(container.textContent).toContain("Die Auswahl wird nicht automatisch ersetzt.");
     expect(container.textContent).not.toContain("Identität geprüft");
 
     root.unmount();

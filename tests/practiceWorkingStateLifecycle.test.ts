@@ -15,6 +15,7 @@ jest.mock("@/lib/prisma", () => ({
       updateMany: jest.fn(),
     },
     $transaction: jest.fn(),
+    $executeRaw: jest.fn(),
   },
 }));
 
@@ -243,7 +244,7 @@ describe("practice working-state lifecycle", () => {
     await expect(publishToCatalog(params)).resolves.toEqual({ ok: false,
       existingSeries: [{ id: "entry-1", title: "Fall A", version: 2, seriesId: "series-1", active: true }] });
     expect(pm.practiceCatalogEntry.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {
-      practice_id: "practice-1", is_current_version: true,
+      practice_id: "practice-1", is_current_version: true, archived_at: null,
       OR: [{ title: { equals: "Fall A", mode: "insensitive" } }, { source_case_profile_id: "case-a" }],
     } }));
     expect(pm.practiceCatalogEntry.create).not.toHaveBeenCalled();
@@ -256,7 +257,7 @@ describe("practice working-state lifecycle", () => {
   });
 
   it("publiziert einen Revisionsentwurf weiterhin in seiner bestehenden Reihe", async () => {
-    pm.practiceCatalogEntry.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ catalog_case_id: "series-1" });
+    pm.practiceCatalogEntry.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ catalog_case_id: "series-1" }).mockResolvedValueOnce({ id: "entry-1" });
     pm.workflowSession.findFirst.mockResolvedValue({ id: "session-1", source_catalog_entry_id: "entry-1",
       process_snapshot: { ...snapshot, checkpoints: [{ ...snapshot.checkpoints[0], decision: "PFLICHT" }] } });
 
@@ -282,7 +283,7 @@ describe("practice working-state lifecycle", () => {
     expect(pm.practiceCatalogEntry.create).not.toHaveBeenCalled();
   });
 
-  it("10. Verwerfen löscht nur die Working Session", async () => {
+  it("10. Verwerfen über die generische Route umgeht das Archiv nicht", async () => {
     pm.workflowSession.findFirst.mockResolvedValue({
       id: "session-1",
       case_profile_id: "case-a",
@@ -293,8 +294,8 @@ describe("practice working-state lifecycle", () => {
       params: Promise.resolve({ id: "session-1" }),
     });
 
-    expect(result.status).toBe(200);
-    expect(pm.workflowSession.delete).toHaveBeenCalledWith({ where: { id: "session-1" } });
+    expect(result.status).toBe(409);
+    expect(pm.workflowSession.delete).not.toHaveBeenCalled();
     expect(pm.practiceCatalogEntry.create).not.toHaveBeenCalled();
   });
 

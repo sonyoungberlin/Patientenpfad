@@ -18,7 +18,7 @@ export default async function PracticeWorkflowResumePage({
   if (!scope || !sessionId) redirect("/workflow-cases");
 
   const session = await prisma.workflowSession.findFirst({
-    where: { id: sessionId, owner_practice_id: scope.practice_id },
+    where: { id: sessionId, owner_practice_id: scope.practice_id, archived_at: null },
     select: { process_snapshot: true },
   });
   if (!session || !isPracticeWorkflowDraftSnapshot(session.process_snapshot)) redirect("/workflow-cases");

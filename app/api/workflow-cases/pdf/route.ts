@@ -145,7 +145,7 @@ export async function POST(request: NextRequest) {
 
   const profileReferences = references.filter((reference) => reference.type === "practice-profile");
   if (profileReferences.length > 0 && (!canManagePracticeCases || !practiceId)) return unavailable();
-  const profiles = profileReferences.length > 0 ? await listCaseProfilesFromLib() : [];
+  const profiles = profileReferences.length > 0 ? await listCaseProfilesFromLib({ includeArchived: true }) : [];
   const profileById = new Map(profiles.map((profile) => [profile.id, profile]));
 
   const entries: WorkflowCasesPrintEntry[] = [];

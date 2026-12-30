@@ -62,13 +62,19 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Kein Praxiskontext vorhanden." }, { status: 403 });
   }
 
-  const session = await ensurePracticeWorkingSession({
-    accountId: account.id,
-    practiceId,
-    caseProfileId: profile.id,
-    title: profile.title,
-    snapshot: snapshot as unknown as Prisma.InputJsonValue,
-  });
-
-  return NextResponse.json({ ok: true, sessionId: session.id, snapshot, alreadyExists: session.alreadyExists });
+  try {
+    const session = await ensurePracticeWorkingSession({
+      accountId: account.id,
+      practiceId,
+      caseProfileId: profile.id,
+      title: profile.title,
+      snapshot: snapshot as unknown as Prisma.InputJsonValue,
+    });
+    return NextResponse.json({ ok: true, sessionId: session.id, snapshot, alreadyExists: session.alreadyExists });
+  } catch (error) {
+    if (error instanceof Error && "statusCode" in error && error.statusCode === 409) {
+      return NextResponse.json({ ok: false, error: error.message }, { status: 409 });
+    }
+    throw error;
+  }
 }

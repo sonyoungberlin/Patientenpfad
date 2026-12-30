@@ -14,7 +14,7 @@ export default async function PracticeLibraryEntryPage({ params }: { params: Pro
 
   const { id } = await params;
   const entry = await getCatalogEntry(id, scope.practice_id);
-  if (!entry || !entry.is_catalog_active || !entry.is_current_version || !isPublishedPracticeWorkflowSnapshot(entry.snapshot)) {
+  if (!entry || entry.archived_at || !entry.is_catalog_active || !entry.is_current_version || !isPublishedPracticeWorkflowSnapshot(entry.snapshot)) {
     notFound();
   }
 
@@ -23,7 +23,7 @@ export default async function PracticeLibraryEntryPage({ params }: { params: Pro
   return (
     <main style={{ padding: "2rem", maxWidth: "56rem", margin: "0 auto", display: "grid", gap: "1.25rem" }}>
       <header>
-        <Link href="/practice/library" className="text-small text-muted">← Praxisbibliothek</Link>
+        <Link href="/practice/library" className="text-small text-muted">← Prozessbibliothek</Link>
         <h1>{snapshot.caseProfileTitle}</h1>
         <p className="text-small text-muted">Veröffentlicht am {entry.published_at.toISOString().slice(0, 10)}</p>
       </header>
@@ -31,7 +31,7 @@ export default async function PracticeLibraryEntryPage({ params }: { params: Pro
       <section>
         <h2>Praxisstandards</h2>
         {snapshot.checkpoints.length === 0 ? (
-          <p className="text-muted">Für diesen Praxisfall sind keine Praxisstandards veröffentlicht.</p>
+          <p className="text-muted">Für diesen Arbeitsprozess sind keine Praxisstandards veröffentlicht.</p>
         ) : (
           <div style={{ display: "grid", gap: "0.75rem" }}>
             {snapshot.checkpoints.map((checkpoint) => {

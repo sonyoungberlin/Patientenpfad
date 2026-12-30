@@ -141,8 +141,8 @@ describe("M3 verwendet die aktuelle Builder-Projektion", () => {
       selectedAnchorIds: ["old-static-anchor"],
     });
 
-    expect(container.textContent).toContain("old-static-anchor");
-    expect(container.textContent).toContain("nicht durch statische Anker ersetzt");
+    expect(container.textContent).not.toContain("old-static-anchor");
+    expect(container.textContent).toContain("Die Auswahl wird nicht automatisch ersetzt.");
     expect(container.textContent).not.toContain("Identität geprüft");
 
     root.unmount();

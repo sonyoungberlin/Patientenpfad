@@ -14,9 +14,9 @@ export default async function InternalProtocolNewPage() {
   return (
     <main style={{ display: "grid", gap: "1.5rem" }}>
       <section>
-        <h1>Praxisfälle verwalten</h1>
+        <h1>Neuer Arbeitsprozess</h1>
         <p className="text-muted">
-          Praxisfall auswählen, Praxisstandards konfigurieren und zur Veröffentlichung vorbereiten.
+          Zentralen Ausgangspunkt wählen und einen Entwurf für Ihre Praxis anlegen.
         </p>
       </section>
       <InternalProtocolNewClient profiles={profiles} />

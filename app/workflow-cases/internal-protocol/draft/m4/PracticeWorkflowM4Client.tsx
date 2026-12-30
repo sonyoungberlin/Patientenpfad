@@ -143,7 +143,7 @@ export default function PracticeWorkflowM4Client() {
       <div>
         <h2 style={{ margin: 0 }}>Dokumentation</h2>
         <p className="text-small text-muted" style={{ margin: "0.35rem 0 0" }}>
-          Praxisfall: {snapshot.caseProfileTitle}
+          Arbeitsprozess: {snapshot.caseProfileTitle}
         </p>
       </div>
 
@@ -175,17 +175,17 @@ export default function PracticeWorkflowM4Client() {
 
       {error && <p style={{ color: "red" }}>{error}</p>}
 
-      {!alreadyPublished && existingSeries.length > 0 && <section aria-label="Vorhandene Versionsreihen">
-        <p>Im Praxiskatalog gibt es bereits passende Versionsreihen. Eine Überarbeitung starten Sie beim vorhandenen Katalogeintrag. Ihr aktueller Entwurf bleibt erhalten.</p>
+      {!alreadyPublished && existingSeries.length > 0 && <section aria-label="Bereits veröffentlichte Arbeitsprozesse">
+        <p>In der Prozessbibliothek gibt es bereits passende Arbeitsprozesse. Öffnen Sie eine Fassung, um sie zu überarbeiten. Ihr Entwurf bleibt erhalten.</p>
         <ul>{existingSeries.map((series) => <li key={series.seriesId}>
           <Link href={`/practice/catalog/${series.id}`}>{series.title} · Fassung {series.version}{series.active ? "" : " · Deaktiviert"}</Link>
         </li>)}</ul>
-        <button type="button" disabled={finishing} onClick={() => void handlePublishToCatalog(true)}>Bewusst neue Reihe als Fassung 1 anlegen</button>
+        <button type="button" disabled={finishing} onClick={() => void handlePublishToCatalog(true)}>Als eigenen Arbeitsprozess veröffentlichen</button>
       </section>}
 
       {alreadyPublished && (
         <p style={{ color: "#555", fontStyle: "italic", margin: 0 }}>
-          Dieser Prozess wurde bereits in Ihren Praxiskatalog aufgenommen.
+          Dieser Arbeitsprozess ist bereits in Ihrer Prozessbibliothek veröffentlicht.
         </p>
       )}
 
@@ -194,7 +194,7 @@ export default function PracticeWorkflowM4Client() {
           type="button"
           onClick={() => router.push(`/workflow-cases/internal-protocol/draft/m3?sessionId=${encodeURIComponent(sessionId ?? "")}`)}
         >
-          ← Zurück zu M3
+          ← Zurück zu den Checkpoints
         </button>
 
         {!alreadyPublished && existingSeries.length === 0 && (
@@ -204,7 +204,7 @@ export default function PracticeWorkflowM4Client() {
             disabled={finishing}
             style={{ marginLeft: "auto", fontWeight: 700 }}
           >
-            {finishing ? "Wird veröffentlicht…" : "In Praxiskatalog aufnehmen"}
+            {finishing ? "Wird veröffentlicht…" : "In Prozessbibliothek veröffentlichen"}
           </button>
         )}
       </div>

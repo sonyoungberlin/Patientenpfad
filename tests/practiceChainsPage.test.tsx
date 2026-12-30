@@ -66,10 +66,10 @@ describe("Praxisfall-Ketten-Seite nach Rolle", () => {
 
     const html = renderToStaticMarkup(await PracticeChainsPage());
 
-    expect(html).toContain("Praxisbibliothek");
+    expect(html).toContain("Prozessbibliothek");
     expect(html).toContain('href="/practice/library"');
-    expect(html).toContain("Nutzen Sie die für Ihre Praxis freigegebenen Ketten");
-    expect(html).toContain("Freigegeben");
+    expect(html).toContain("Einsatzbereite Prozessketten Ihrer Praxis");
+    expect(html).toContain("Einsatzbereit");
     expect(html).toContain('href="/practice/chains/ready-chain/run"');
     expect(html).not.toContain("Historischer Ablauf");
     expect(html).not.toContain("inactive-chain");
@@ -84,7 +84,7 @@ describe("Praxisfall-Ketten-Seite nach Rolle", () => {
 
     const html = renderToStaticMarkup(await PracticeChainsPage());
 
-    expect(html).toContain("Praxiskatalog");
+    expect(html).toContain("Prozessbibliothek");
     expect(html).toContain("Management: Kette anlegen");
     expect(html).toContain("Entwürfe dürfen offene Stellen enthalten.");
     expect(html).toContain("Interner Entwurf");

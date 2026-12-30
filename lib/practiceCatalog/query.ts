@@ -1,6 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import type { CatalogEntryRow, CatalogEntryDetail } from "./types";
 import { isPublishedPracticeWorkflowSnapshot } from "@/lib/practiceProcesses/workflowSnapshot";
+import { readCaseProfilesById } from "@/lib/practiceProcesses/caseProfileLibrary";
+import { processCategories } from "@/lib/practiceProcesses/processCategories";
 
 const ROW_SELECT = {
   id: true,
@@ -13,6 +15,7 @@ const ROW_SELECT = {
   version: true,
   is_current_version: true,
   is_catalog_active: true,
+  archived_at: true,
   published_at: true,
   createdAt: true,
   updatedAt: true,
@@ -30,6 +33,7 @@ export async function listActiveCatalogEntries(
       practice_id: practiceId,
       is_catalog_active: true,
       is_current_version: true,
+      archived_at: null,
     },
     select: ROW_SELECT,
     orderBy: { title: "asc" },
@@ -44,6 +48,7 @@ export async function listActivePublishedCatalogEntries(
       practice_id: practiceId,
       is_catalog_active: true,
       is_current_version: true,
+      archived_at: null,
     },
     select: { ...ROW_SELECT, snapshot: true },
     orderBy: { title: "asc" },
@@ -61,12 +66,23 @@ export async function listActivePublishedCatalogEntries(
 /** Gibt alle veröffentlichten Versionen einer Praxis für die Kettenverwaltung zurück. */
 export async function listPublishedCatalogEntries(
   practiceId: string,
+  retainedEntryIds: string[] = [],
 ): Promise<CatalogEntryRow[]> {
   return prisma.practiceCatalogEntry.findMany({
-    where: { practice_id: practiceId },
+    where: { practice_id: practiceId, OR: [{ archived_at: null }, { id: { in: retainedEntryIds } }] },
     select: ROW_SELECT,
     orderBy: [{ title: "asc" }, { version: "desc" }],
   });
+}
+
+export async function readProcessListSources(practiceId: string, ids: string[]) {
+  if (!ids.length) return new Map<string, { title: string; version: number; categories: string[] }>();
+  const entries = await prisma.practiceCatalogEntry.findMany({ where: { practice_id: practiceId, id: { in: ids } }, select: { id: true, title: true, version: true, snapshot: true } });
+  const published = entries.flatMap(({ snapshot, ...entry }) => isPublishedPracticeWorkflowSnapshot(snapshot) ? [{ ...entry, snapshot }] : []);
+  const byId = await readCaseProfilesById(published.map(({ snapshot }) => snapshot.caseProfileId));
+  return new Map(published.map(({ id, title, version, snapshot }) => [id, {
+    title, version, categories: processCategories(byId.get(snapshot.caseProfileId)?.checkpointRefs ?? [], snapshot.checkpoints.map(({ checkpointId }) => checkpointId)),
+  }] as const));
 }
 
 /**

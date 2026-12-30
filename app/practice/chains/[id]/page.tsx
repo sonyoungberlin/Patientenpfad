@@ -8,12 +8,10 @@ export default async function PracticeChainDetailPage({ params }: { params: Prom
   const account = await requirePracticeCatalogAccessFromCookies();
   if (!account || !account.current_practice) redirect("/dashboard");
   const { id } = await params;
-  const [chain, entries] = await Promise.all([
-    getPracticeChain(id, account.current_practice.id),
-    listPublishedCatalogEntries(account.current_practice.id),
-  ]);
+  const chain = await getPracticeChain(id, account.current_practice.id);
   if (!chain) notFound();
-  const [discovery, approvals] = await Promise.all([
+  const [entries, discovery, approvals] = await Promise.all([
+    listPublishedCatalogEntries(account.current_practice.id, chain.definition.steps.map(({ catalogEntryId }) => catalogEntryId)),
     discoverPracticeChainConnections(account.current_practice.id, chain.id),
     listPracticeChainApprovals(account.current_practice.id, chain.id),
   ]);

@@ -7,6 +7,7 @@ import {
 } from "@/lib/practiceProcesses/workflowSnapshot";
 import { resolveDefinitionsForPublish } from "@/lib/practiceProcesses/practiceDefinitionService";
 import type { PublishToCatalogInput, PublishToCatalogResult } from "./types";
+import { lockWorkProcesses } from "@/lib/practiceProcesses/archive";
 
 /**
  * Publiziert eine abgeschlossene WorkflowSession als stabilen Praxiskatalog-Eintrag.
@@ -36,7 +37,7 @@ export async function publishToCatalog(
 
   // B — Session laden + Ownership prüfen
   const session = await prisma.workflowSession.findFirst({
-    where: { id: sessionId, owner_practice_id: practiceId },
+    where: { id: sessionId, owner_practice_id: practiceId, archived_at: null },
   });
 
   if (!session) {
@@ -89,7 +90,7 @@ export async function publishToCatalog(
   if (session.source_catalog_entry_id) {
     // Revision: parent-Eintrag laden
     const parent = await prisma.practiceCatalogEntry.findFirst({
-      where: { id: session.source_catalog_entry_id, practice_id: practiceId },
+      where: { id: session.source_catalog_entry_id, practice_id: practiceId, archived_at: null },
       select: { catalog_case_id: true },
     });
     if (!parent) {
@@ -116,9 +117,21 @@ export async function publishToCatalog(
 
   try {
     const result = await prisma.$transaction(async (tx) => {
+      await lockWorkProcesses(tx);
+      const current = await tx.workflowSession.findFirst({ where: { id: sessionId, owner_practice_id: practiceId, archived_at: null } });
+      if (!current) {
+        const published = await tx.practiceCatalogEntry.findFirst({ where: { source_session_id: sessionId, practice_id: practiceId }, select: { id: true } });
+        if (published) return { ok: true as const, id: published.id, alreadyPublished: true as const };
+      }
+      if (!current || current.updatedAt?.getTime() !== session.updatedAt?.getTime()) {
+        throw Object.assign(new Error("Der Entwurf ist nicht mehr verfügbar oder wurde geändert."), { statusCode: 409 });
+      }
+      if (session.source_catalog_entry_id && !await tx.practiceCatalogEntry.findFirst({
+        where: { id: session.source_catalog_entry_id, practice_id: practiceId, archived_at: null }, select: { id: true },
+      })) throw Object.assign(new Error("Die Ausgangsfassung ist nicht mehr verfügbar."), { statusCode: 409 });
       if (!session.source_catalog_entry_id && !input.confirmNewSeries) {
         const existing = await tx.practiceCatalogEntry.findMany({
-          where: { practice_id: practiceId, is_current_version: true, OR: [
+          where: { practice_id: practiceId, is_current_version: true, archived_at: null, OR: [
             { title: { equals: title, mode: "insensitive" } },
             { source_case_profile_id: rawSnapshot.caseProfileId },
           ] },
@@ -156,9 +169,9 @@ export async function publishToCatalog(
       await tx.workflowSession.delete({ where: { id: sessionId } });
 
       return { ok: true as const, id: entry.id };
-    }, !session.source_catalog_entry_id && !input.confirmNewSeries ? { isolationLevel: "Serializable" } : undefined);
+    }, { isolationLevel: "ReadCommitted" });
 
-    if (!result.ok) return result;
+    if (!result.ok || result.alreadyPublished) return result;
     newEntryId = result.id;
   } catch (err: unknown) {
     // @@unique([catalog_case_id, version]) Verletzung → Nebenläufigkeit
@@ -175,6 +188,9 @@ export async function publishToCatalog(
       throw Object.assign(new Error("Versionsnummern-Konflikt. Bitte erneut versuchen."), {
         statusCode: 409,
       });
+    }
+    if (err instanceof Error && err.message.includes("work_process_unavailable")) {
+      throw Object.assign(new Error("Der Entwurf oder seine Vorlage ist nicht mehr verfügbar."), { statusCode: 409 });
     }
     throw err;
   }

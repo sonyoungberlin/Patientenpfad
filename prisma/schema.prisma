@@ -346,6 +346,7 @@ model WorkflowSession {
 
   /// Gesetzt beim ersten Speichern. Null = Sitzung noch nicht gespeichert.
   internal_saved_at DateTime?
+  archived_at       DateTime?
 
   /// Ersteller-/Owner-Account (immer gesetzt).
   owner_account_id String
@@ -1509,8 +1510,18 @@ model LibraryCaseProfile {
   description     String?
   /// Array<{ checkpointId: string; group?: string }>
   checkpoint_refs Json
+  archived_at     DateTime?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
+}
+
+model DeletedLibraryCaseProfile {
+  id String @id
+}
+
+model WorkProcessArchiveFence {
+  id       Boolean @id @default(true)
+  revision BigInt  @default(0)
 }
 
 /// Aktueller praxisweiter Standard je Checkpoint-Vorlage.
@@ -1569,6 +1580,7 @@ model PracticeCatalogEntry {
 
   /// Steuert ob der Eintrag im Praxiskatalog sichtbar ist.
   is_catalog_active Boolean @default(true)
+  archived_at       DateTime?
 
   /// Zeitpunkt der Publikation.
   published_at DateTime

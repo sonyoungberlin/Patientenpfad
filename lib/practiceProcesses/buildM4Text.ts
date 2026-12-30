@@ -21,7 +21,7 @@ export function buildM4Text(
   const definitionById = new Map(definitions.map((definition) => [definition.checkpointId, definition]));
   const builderCheckpointById = new Map(builderCheckpoints.map((checkpoint) => [checkpoint.checkpointId, checkpoint]));
   const lines: string[] = [];
-  lines.push(`Praxisfall: ${snapshot.caseProfileTitle}`);
+  lines.push(`Arbeitsprozess: ${snapshot.caseProfileTitle}`);
   lines.push("");
 
   const pflicht = snapshot.checkpoints.filter((cp) => cp.decision === "PFLICHT");

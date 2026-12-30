@@ -28,6 +28,7 @@ export async function ensurePracticeWorkingSession(
     where: {
       owner_practice_id: input.practiceId,
       case_profile_id: input.caseProfileId,
+      archived_at: null,
     },
     select: { id: true, source_catalog_entry_id: true },
   });
@@ -51,6 +52,9 @@ export async function ensurePracticeWorkingSession(
     });
     return { id: created.id, alreadyExists: false };
   } catch (error) {
+    if (error instanceof Error && error.message.includes("work_process_unavailable")) {
+      throw Object.assign(new Error("Diese Vorlage oder Ausgangsfassung ist nicht mehr verfügbar."), { statusCode: 409 });
+    }
     if (!(error instanceof Error) || !error.message.includes("Unique constraint failed")) {
       throw error;
     }
@@ -59,10 +63,16 @@ export async function ensurePracticeWorkingSession(
       where: {
         owner_practice_id: input.practiceId,
         case_profile_id: input.caseProfileId,
+        archived_at: null,
       },
       select: { id: true, source_catalog_entry_id: true },
     });
-    if (!concurrent) throw error;
+    if (!concurrent) {
+      if (input.sourceCatalogEntryId) {
+        throw Object.assign(new Error("Zu dieser Fassung besteht bereits ein archivierter Entwurf. Stellen Sie ihn im Archiv wieder her."), { statusCode: 409 });
+      }
+      throw error;
+    }
     return reuse(concurrent);
   }
 }

@@ -138,7 +138,7 @@ export async function deleteLibraryCheckpoint(id: string): Promise<Configuration
   });
   if (!existing) return { status: "not_found" };
 
-  const profiles = await listCaseProfilesFromLib();
+  const profiles = await listCaseProfilesFromLib({ includeArchived: true });
   const dependencies = profiles
     .filter((profile) => profile.checkpointRefs.some((reference) => reference.checkpointId === id))
     .map((profile) => ({ id: profile.id, name: profile.title }));

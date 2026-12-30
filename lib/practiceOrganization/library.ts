@@ -1,4 +1,6 @@
 import { prisma } from "@/lib/prisma";
+import { readCaseProfilesById } from "@/lib/practiceProcesses/caseProfileLibrary";
+import { processCategories } from "@/lib/practiceProcesses/processCategories";
 import { collectTaskStandards, type TaskProfile } from "./taskProfile";
 import { isPublishedPracticeWorkflowSnapshot, type PublishedPracticeWorkflowSnapshot } from "@/lib/practiceProcesses/workflowSnapshot";
 import { contentKey, contentVersionKey, type OrganizationContentRef, type OrganizationTemplateStructure } from "./validation";
@@ -18,6 +20,7 @@ export type OrganizationLibraryItem = OrganizationContentRef & {
   selectable: boolean;
   availableForPlan: boolean;
   notices: string[];
+  categories?: string[];
   standards?: Standard[];
   steps?: { id: string; processId: string; title: string; version: number; standards: Standard[] }[];
 };
@@ -42,20 +45,23 @@ export function templateContentRefs(structure: OrganizationTemplateStructure | n
 export async function readOrganizationLibrary(practiceId: string, refs: OrganizationContentRef[], browse = false): Promise<OrganizationLibraryItem[]> {
   const entryIds = [...new Set(refs.filter((ref) => ref.kind === "process").map((ref) => ref.id))];
   const entries = browse || entryIds.length ? await prisma.practiceCatalogEntry.findMany({
-    where: { practice_id: practiceId, OR: [{ id: { in: entryIds } }, ...(browse ? [{ is_catalog_active: true, is_current_version: true }] : [])] },
-    select: { id: true, title: true, description: true, version: true, snapshot: true, is_catalog_active: true, is_current_version: true, catalog_case_id: true, source_case_profile_id: true },
+    where: { practice_id: practiceId, OR: [{ id: { in: entryIds } }, ...(browse ? [{ is_catalog_active: true, is_current_version: true, archived_at: null }] : [])] },
+    select: { id: true, title: true, description: true, version: true, snapshot: true, is_catalog_active: true, is_current_version: true, catalog_case_id: true, source_case_profile_id: true, archived_at: true },
   }) : [];
   const items: OrganizationLibraryItem[] = [];
+  const profiles = browse ? await readCaseProfilesById(entries.map((entry) => entry.source_case_profile_id)) : new Map();
 
   for (const entry of entries) {
     const snapshot = entry.snapshot;
     if (!isPublishedPracticeWorkflowSnapshot(snapshot) || !entry.source_case_profile_id || snapshot.caseProfileId !== entry.source_case_profile_id) continue;
     const notices = [
+      ...(entry.archived_at ? ["Archiviert"] : []),
       ...(!entry.is_catalog_active ? ["Deaktiviert"] : []),
       ...(!entry.is_current_version ? ["Durch neuere Fassung ersetzt"] : []),
     ];
     items.push({ kind: "process", id: entry.id, title: entry.title, description: entry.description,
-      version: entry.version, origin: "Praxisbibliothek", selectable: notices.length === 0, availableForPlan: notices.length === 0, notices, standards: projectStandards(snapshot) });
+      version: entry.version, origin: "Prozessbibliothek", selectable: notices.length === 0, availableForPlan: notices.length === 0, notices, standards: projectStandards(snapshot),
+      ...(browse ? { categories: processCategories(profiles.get(snapshot.caseProfileId)?.checkpointRefs ?? [], snapshot.checkpoints.map(({ checkpointId }) => checkpointId)) } : {}) });
   }
 
   return items.sort((left, right) => left.title.localeCompare(right.title, "de"));

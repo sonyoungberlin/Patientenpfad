@@ -9,7 +9,8 @@ import { isProcessPointStatus, isValidProcessSnapshot, type ProcessPointStatus }
 import { isPracticeWorkflowSnapshot } from "@/lib/practiceProcesses/workflowSnapshot";
 import { isPracticeWorkflowDraftSnapshot } from "@/lib/practiceProcesses/workflowSnapshot";
 import { listCaseProfilesFromLib } from "@/lib/practiceProcesses/caseProfileLibrary";
-import { listActiveCatalogEntries } from "@/lib/practiceCatalog/query";
+import { processCategories } from "@/lib/practiceProcesses/processCategories";
+import { listActiveCatalogEntries, readProcessListSources } from "@/lib/practiceCatalog/query";
 import { isInternalProtocolWorkflowSnapshot } from "@/lib/workflow/internalProtocol/workflowAdapter";
 import type { WorkflowCasesExportReference } from "@/lib/workflow/workflowCasesExportTypes";
 import {
@@ -35,6 +36,7 @@ export default async function WorkflowCasesPage() {
     where: {
       ...getWorkflowOwnershipFilter(account),
       internal_saved_at: { not: null },
+      archived_at: null,
     },
     orderBy: { createdAt: "desc" },
     select: {
@@ -45,6 +47,7 @@ export default async function WorkflowCasesPage() {
       process_snapshot: true,
       case_profile_id: true,
       owner_practice_id: true,
+      source_catalog_entry_id: true,
     },
   });
 
@@ -58,14 +61,22 @@ export default async function WorkflowCasesPage() {
       session.case_profile_id !== null &&
       isPracticeWorkflowDraftSnapshot(session.process_snapshot),
   ) : [];
-  const practiceSessionIds = new Set(practiceSessions.map((session) => session.id));
-  const sessionByProfile = new Map(practiceSessions.map((session) => [session.case_profile_id!, session]));
+  const sessionByProfile = new Map([...practiceSessions].reverse().map((session) => [session.case_profile_id!, session]));
+  const practiceSessionIds = new Set(profiles.flatMap((profile) => {
+    const session = sessionByProfile.get(profile.id);
+    return session ? [session.id] : [];
+  }));
+  const revisionSources = practiceId ? await readProcessListSources(practiceId, [...new Set(practiceSessions.flatMap((session) =>
+    session.source_catalog_entry_id ? [session.source_catalog_entry_id] : [],
+  ))]) : new Map();
   const catalogByProfile = new Map(
     catalogEntries.map((entry) => [entry.source_case_profile_id, entry]),
   );
   const practiceItems = profiles.map((profile) => {
     const workingSession = sessionByProfile.get(profile.id);
     const catalogEntry = catalogByProfile.get(profile.id);
+    const revisionId = workingSession?.source_catalog_entry_id;
+    const source = revisionId ? revisionSources.get(revisionId) : undefined;
     const latestDate = workingSession?.updatedAt ?? catalogEntry?.updatedAt ?? new Date(0);
     const exportRef: WorkflowCasesExportReference = workingSession
       ? { type: "practice-case-session", id: workingSession.id, profileId: profile.id }
@@ -84,7 +95,11 @@ export default async function WorkflowCasesPage() {
         : profile.checkpointRefs.length,
       href: null,
       kind: "practice-case" as const,
-      sessionStatus: workingSession ? "In Bearbeitung" : catalogEntry ? "Veröffentlicht" : "Noch nicht begonnen",
+      categories: processCategories(profile.checkpointRefs),
+      description: profile.description,
+      sessionStatus: workingSession ? revisionId ? "Überarbeitung läuft" : "Entwurf" : catalogEntry ? "Veröffentlicht" : "Noch nicht begonnen",
+      draftOrigin: workingSession ? source && revisionId ? { id: revisionId, label: `${source.title} · Fassung ${source.version}` } : { label: revisionId ? "Ausgangsfassung nicht verfügbar" : `Zentrale Vorlage: ${profile.title}` } : undefined,
+      publishedVersion: catalogEntry ? { id: catalogEntry.id, version: catalogEntry.version } : undefined,
       profileId: profile.id,
       workingSessionId: workingSession?.id ?? null,
       exportRef,
@@ -166,6 +181,8 @@ export default async function WorkflowCasesPage() {
     <main style={{ display: "grid", gap: "1rem" }}>
       <section>
         <h1>Arbeitsprozesse</h1>
+        {canManagePracticeCases && <Link href="/workflow-cases/internal-protocol/new">Neuer Arbeitsprozess</Link>}
+        {role === "OWNER" && <p><Link href="/practice/catalog/archive">Archiv</Link></p>}
         <p className="text-muted">
           Musterprozesse strukturiert dokumentieren.
         </p>
@@ -174,7 +191,7 @@ export default async function WorkflowCasesPage() {
       {items.length === 0 ? (
         <p className="text-muted">Noch keine Sitzungen gespeichert.</p>
       ) : (
-        <WorkflowCasesListClient items={items} />
+        <WorkflowCasesListClient items={items} canArchive={role === "OWNER"} />
       )}
     </main>
   );

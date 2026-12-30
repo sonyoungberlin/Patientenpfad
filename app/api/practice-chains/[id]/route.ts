@@ -50,6 +50,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     });
     return NextResponse.json({ ok: true, chain });
   } catch (error: unknown) {
+    if (error instanceof Error && error.message.includes("work_process_unavailable")) {
+      return NextResponse.json({ ok: false, error: "Ein neu zugeordneter Arbeitsprozess ist nicht mehr verfügbar." }, { status: 409 });
+    }
     const typed = error as { statusCode?: number; issues?: unknown };
     return NextResponse.json(
       { ok: false, error: error instanceof Error ? error.message : "Kette konnte nicht gespeichert werden.", issues: typed.issues },

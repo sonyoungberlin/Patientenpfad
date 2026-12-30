@@ -2,6 +2,9 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { getSessionAccountFromCookies } from "@/lib/auth";
 import { listCheckpointsFromLib, listCaseProfilesFromLib } from "@/lib/practiceProcesses";
+import { processCategories } from "@/lib/practiceProcesses/processCategories";
+import ProcessListFilter from "@/components/practice/ProcessListFilter";
+import ProcessArchiveActions from "@/components/practice/ProcessArchiveActions";
 
 export default async function AdminPracticeProcessesPage() {
   const account = await getSessionAccountFromCookies();
@@ -17,15 +20,14 @@ export default async function AdminPracticeProcessesPage() {
   return (
     <main style={{ display: "grid", gap: "2rem", maxWidth: "var(--main-max-width)" }}>
       <section>
-        <h1>Praxisprozesse</h1>
+        <h1>Arbeitsprozesse</h1>
         <p className="text-muted" style={{ marginTop: 0 }}>
-          Interne Redaktionsbibliothek. Checkpoints und Praxisfälle werden ausschließlich
-          redaktionell durch den Administrator gepflegt.
+          Zentrale Redaktion für Checkpoints und Arbeitsprozessvorlagen.
         </p>
       </section>
 
       <section style={{ display: "grid", gap: "0.75rem" }}>
-        <h2 style={{ marginBottom: 0 }}>Checkpoint-Bibliothek</h2>
+        <h2 style={{ marginBottom: 0 }}>Checkpoints</h2>
         <Link
           href="/admin/practice-processes/checkpoints"
           style={{ textDecoration: "none", color: "inherit" }}
@@ -41,12 +43,15 @@ export default async function AdminPracticeProcessesPage() {
 
       <section style={{ display: "grid", gap: "0.75rem" }}>
         <div style={{ display: "flex", alignItems: "baseline", gap: "1rem" }}>
-          <h2 style={{ marginBottom: 0 }}>Praxisfall-Bibliothek</h2>
+          <h2 style={{ marginBottom: 0 }}>Zentrale Arbeitsprozessvorlagen</h2>
           <Link href="/admin/practice-processes/new" className="text-small">
-            + Neuer Praxisfall
+            + Neue Arbeitsprozessvorlage
           </Link>
+          <Link href="/admin/practice-processes/archive" className="text-small">Archiv</Link>
         </div>
-        {profiles.map((profile) => (
+        <ProcessListFilter empty="Noch keine Arbeitsprozessvorlagen angelegt." rows={profiles.map((profile) => ({
+          id: profile.id, title: profile.title, description: profile.description, categories: processCategories(profile.checkpointRefs),
+          content: (
           <div key={profile.id} style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: "0.5rem", alignItems: "center" }}>
             <Link
               href={`/admin/practice-processes/${profile.id}`}
@@ -65,18 +70,15 @@ export default async function AdminPracticeProcessesPage() {
                 </span>
               </article>
             </Link>
-            <Link
+            <div style={{ display: "grid", gap: "0.5rem" }}><Link
               href={`/admin/practice-processes/new?copyFrom=${profile.id}`}
               className="text-small text-muted"
             >
               Duplizieren
-            </Link>
+            </Link><ProcessArchiveActions kind="template" id={profile.id} /></div>
           </div>
-        ))}
-
-        {profiles.length === 0 && (
-          <p className="text-muted">Noch keine Praxisfälle definiert.</p>
-        )}
+          ),
+        }))} />
       </section>
     </main>
   );

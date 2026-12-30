@@ -31,13 +31,10 @@ export async function DELETE(
     return NextResponse.json({ ok: false, error: "Sitzung nicht gefunden." }, { status: 404 });
   }
 
-  if (isPracticeWorkflowDraftSnapshot(existing.process_snapshot) && !existing.case_profile_id) {
-    return NextResponse.json({ ok: false, error: "Praxisfall ist nicht mehr bearbeitbar." }, { status: 409 });
-  }
-
-  if (isPracticeWorkflowDraftSnapshot(existing.process_snapshot)) {
-    const practiceAccess = await requirePracticeCatalogAccess(req);
-    if (practiceAccess.error) return practiceAccess.error;
+  if (existing.case_profile_id || isPracticeWorkflowDraftSnapshot(existing.process_snapshot)) {
+    const access = await requirePracticeCatalogAccess(req);
+    if (access.error) return access.error;
+    return NextResponse.json({ ok: false, error: "Arbeitsprozessentwürfe können nur über das Archiv endgültig gelöscht werden." }, { status: 409 });
   }
 
   await prisma.workflowSession.delete({ where: { id } });

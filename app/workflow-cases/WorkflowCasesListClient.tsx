@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import ProcessArchiveActions from "@/components/practice/ProcessArchiveActions";
 import type { WorkflowCasesExportReference } from "@/lib/workflow/workflowCasesExportTypes";
 
 type SessionItem = {
@@ -20,6 +21,10 @@ type SessionItem = {
   exportRef?: WorkflowCasesExportReference;
   profileId?: string;
   workingSessionId?: string | null;
+  description?: string | null;
+  categories?: string[];
+  publishedVersion?: { id: string; version: number };
+  draftOrigin?: { id?: string; label: string };
 };
 
 const CLINICAL_STATUS_LABELS = {
@@ -46,12 +51,14 @@ function statusOptionLabel(value: string): string {
   return value.slice("session:".length);
 }
 
-export default function WorkflowCasesListClient({ items: initialItems }: { items: SessionItem[] }) {
+export default function WorkflowCasesListClient({ items: initialItems, canArchive = false }: { items: SessionItem[]; canArchive?: boolean }) {
   const router = useRouter();
   const [items, setItems] = useState(initialItems);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
   const [selectedStatuses, setSelectedStatuses] = useState<string[]>([]);
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
   const [printMode, setPrintMode] = useState<"summary" | "detail">("summary");
   const [exportError, setExportError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -65,10 +72,15 @@ export default function WorkflowCasesListClient({ items: initialItems }: { items
     statusOptionLabel(left).localeCompare(statusOptionLabel(right), "de"),
   );
   const visibleItems = items.filter((item) => {
+    const categories = item.categories ?? [];
+    if (category && (category === "__none__" ? categories.length > 0 : !categories.includes(category))) return false;
+    const search = query.trim().toLocaleLowerCase("de");
+    if (search && ![item.title, item.topicTitle, item.description, ...categories].some((value) => value?.toLocaleLowerCase("de").includes(search))) return false;
     if (selectedStatuses.length === 0) return true;
     const values = itemStatusValues(item);
     return selectedStatuses.some((status) => values.includes(status));
   });
+  const categories = [...new Set(items.flatMap((item) => item.categories ?? []))].sort((left, right) => left.localeCompare(right, "de"));
   const visibleExportable = visibleItems.filter((item) => item.exportRef);
   const selectedReferences = items.flatMap((item) =>
     item.exportRef && selectedKeys.has(exportKey(item.exportRef)) ? [item.exportRef] : [],
@@ -171,7 +183,7 @@ export default function WorkflowCasesListClient({ items: initialItems }: { items
     });
     const data = (await response.json()) as { ok?: boolean; sessionId?: string; error?: string };
     if (!response.ok || !data.ok || !data.sessionId) {
-      alert(data.error ?? "Praxisfall konnte nicht gestartet werden.");
+      alert(data.error ?? "Arbeitsprozess konnte nicht gestartet werden.");
       return;
     }
     router.push(`/workflow-cases/internal-protocol/draft/m2?sessionId=${encodeURIComponent(data.sessionId)}`);
@@ -185,6 +197,13 @@ export default function WorkflowCasesListClient({ items: initialItems }: { items
     <section>
       <h2>Gespeicherte Sitzungen</h2>
       <div style={{ display: "flex", gap: "1rem", alignItems: "end", flexWrap: "wrap", marginBlock: "1rem" }}>
+        <label>Suche <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        {categories.length > 0 && <label>Kategorie <select value={category} onChange={(event) => setCategory(event.target.value)}>
+          <option value="">Alle Kategorien</option>
+          {categories.map((name) => <option key={name}>{name}</option>)}
+          <option value="__none__">Ohne Zuordnung</option>
+        </select></label>}
+        {(query || category || selectedStatuses.length > 0) && <button type="button" className="button-subtle" onClick={() => { setQuery(""); setCategory(""); setSelectedStatuses([]); }}>Filter zurücksetzen</button>}
         <label style={{ display: "grid", gap: "0.35rem" }}>
           Statusfilter
           <select
@@ -218,6 +237,7 @@ export default function WorkflowCasesListClient({ items: initialItems }: { items
         </button>
       </div>
       {exportError && <p role="alert">{exportError}</p>}
+      {visibleItems.length === 0 && <p role="status">Keine Treffer für diese Filter.</p>}
       <table>
         <thead>
           <tr>
@@ -248,7 +268,10 @@ export default function WorkflowCasesListClient({ items: initialItems }: { items
               <td>{item.topicTitle ?? "–"}</td>
               <td>{item.role ?? "–"}</td>
               <td>{item.title ?? "–"}</td>
-              <td>{item.sessionStatus ?? ((item.clinicalPointStatuses ?? []).map((status) => CLINICAL_STATUS_LABELS[status]).join(", ") || "–")}</td>
+              <td>{item.sessionStatus ?? ((item.clinicalPointStatuses ?? []).map((status) => CLINICAL_STATUS_LABELS[status]).join(", ") || "–")}
+                {item.publishedVersion && <><br /><Link href={`/practice/catalog/${item.publishedVersion.id}`}>Fassung {item.publishedVersion.version} veröffentlicht</Link></>}
+                {item.draftOrigin && <><br />{item.draftOrigin.id ? <Link href={`/practice/catalog/${item.draftOrigin.id}`}>Ausgangsfassung: {item.draftOrigin.label}</Link> : item.draftOrigin.label}</>}
+              </td>
               <td>{item.pointCount}</td>
               <td style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
                 {item.href && (
@@ -269,22 +292,15 @@ export default function WorkflowCasesListClient({ items: initialItems }: { items
                     {item.workingSessionId ? "Weiterbearbeiten" : "Bearbeiten"}
                   </button>
                 )}
-                {item.kind !== "practice-case" && <button
+                {item.kind !== "practice-case" && item.kind !== "practice-workflow" && <button
                   type="button"
                   onClick={() => void handleDelete(item.id, item.title)}
                   disabled={deletingId === item.id}
                 >
                   {deletingId === item.id ? "Löscht…" : "Löschen"}
                 </button>}
-                {item.kind === "practice-case" && item.workingSessionId && (
-                  <button
-                    type="button"
-                    onClick={() => void handleDelete(item.workingSessionId!, item.title)}
-                    disabled={deletingId === item.workingSessionId}
-                  >
-                    {deletingId === item.workingSessionId ? "Löscht…" : "Verwerfen"}
-                  </button>
-                )}
+                {canArchive && item.kind === "practice-case" && item.workingSessionId && <ProcessArchiveActions kind="draft" id={item.workingSessionId} />}
+                {canArchive && item.kind === "practice-workflow" && <ProcessArchiveActions kind="draft" id={item.id} />}
               </td>
             </tr>
           ))}

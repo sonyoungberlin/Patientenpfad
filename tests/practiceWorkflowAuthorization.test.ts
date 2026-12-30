@@ -271,12 +271,13 @@ describe("Gemischte Save-/Delete-APIs", () => {
     expect(pm.workflowSession.delete).not.toHaveBeenCalled();
   });
 
-  it.each(["OWNER", "ADMIN"] as const)("%s darf Practice-Draft speichern und löschen", async (role) => {
+  it.each(["OWNER", "ADMIN"] as const)("%s darf Practice-Draft speichern, aber nicht am Archiv vorbei löschen", async (role) => {
     currentRole.value = role;
     const patchResponse = await savePatch(request("/api/workflow-cases/session-1/protocol/save", "PATCH", { snapshot: practiceDraft, title: "Fall A" }), { params: Promise.resolve({ id: "session-1" }) });
     const deleteResponse = await deleteWorkflowSession(request("/api/workflow-cases/session-1", "DELETE"), { params: Promise.resolve({ id: "session-1" }) });
     expect(patchResponse.status).toBe(200);
-    expect(deleteResponse.status).toBe(200);
+    expect(deleteResponse.status).toBe(409);
+    expect(pm.workflowSession.delete).not.toHaveBeenCalled();
   });
 
   it("lässt USER den älteren InternalProtocol-Snapshot speichern und löschen", async () => {

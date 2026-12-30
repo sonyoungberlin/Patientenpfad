@@ -111,7 +111,7 @@ export default function DraftM3Client() {
       <div>
         <h2 style={{ margin: 0 }}>Entscheidungen</h2>
         <p className="text-small text-muted" style={{ margin: "0.35rem 0 0" }}>
-          Praxisfall: {snapshot.caseProfileTitle}
+          Arbeitsprozess: {snapshot.caseProfileTitle}
         </p>
       </div>
 
@@ -168,8 +168,7 @@ export default function DraftM3Client() {
           )}
           {unresolvedAnchorIds.length > 0 && (
             <p role="alert" className="text-small" style={{ color: "var(--destructive)", margin: 0 }}>
-              Gespeicherte Auswahl enthält nicht mehr aktuelle Anchor-ID(s): {unresolvedAnchorIds.join(", ")}.
-              Sie werden nicht durch statische Anker ersetzt.
+              Mindestens ein gespeicherter Orientierungspunkt ist nicht mehr verfügbar. Die Auswahl wird nicht automatisch ersetzt.
             </p>
           )}
 

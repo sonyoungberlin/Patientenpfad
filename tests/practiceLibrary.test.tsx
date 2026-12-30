@@ -32,6 +32,10 @@ jest.mock("@/lib/practiceProcesses/checkpointLibrary", () => ({
   listCheckpointsFromLib: jest.fn(),
 }));
 
+jest.mock("@/lib/practiceProcesses/caseProfileLibrary", () => ({
+  readCaseProfilesById: async () => new Map([["profile-1", { checkpointRefs: [{ checkpointId: "cp-1", group: "Organisation" }] }]]),
+}));
+
 jest.mock("@/lib/practiceProcesses/practiceDefinitionService", () => ({
   listPracticeCheckpointDefinitions: (...args: unknown[]) => mockListPracticeCheckpointDefinitions(...args),
 }));
@@ -111,7 +115,7 @@ describe("Praxisbibliothek", () => {
     const entries = await listActivePublishedCatalogEntries("practice-1");
 
     expect(mockFindMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { practice_id: "practice-1", is_catalog_active: true, is_current_version: true },
+      where: { practice_id: "practice-1", is_catalog_active: true, is_current_version: true, archived_at: null },
     }));
     expect(entries.map((entry) => entry.id)).toEqual(["entry-1"]);
   });
@@ -149,7 +153,7 @@ describe("Praxisbibliothek", () => {
 
     const html = renderToStaticMarkup(await PracticeLibraryPage());
 
-    expect(html).toContain("Praxisbibliothek");
+    expect(html).toContain("Prozessbibliothek");
     expect(html).toContain("Veröffentlichter Praxisfall");
     expect(html).toContain('href="/practice/library/entry-1"');
     expect(html).not.toContain("Historischer Fall");
@@ -158,7 +162,7 @@ describe("Praxisbibliothek", () => {
     expect(html).not.toContain("Fremde Praxis");
     expect(html).not.toContain("Nicht aus Live-Daten lesen");
     expect(html).not.toContain("<button");
-    expect(html).not.toContain("<input");
+    expect(html).toContain('type="search"');
   });
 
   it("verweigert direkten Zugriff auf historische, inaktive und nicht veröffentlichte Einträge", async () => {
