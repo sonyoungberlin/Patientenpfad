@@ -35,6 +35,7 @@ export async function GET(request: NextRequest) {
           initials: true,
           color: true,
           position: true,
+          archived_at: true,
           task_profile: true,
           work_time_frame: true,
           area_memberships: true,
@@ -75,6 +76,7 @@ export async function GET(request: NextRequest) {
         initials: person.initials,
         color: person.color,
         position: person.position,
+        archived_at: person.archived_at,
         taskProfile: profiles[index],
         workTimeFrame: parseWorkTimeFrame(person.work_time_frame) ?? null,
         areaIds: person.area_memberships.map((membership) => membership.area_id),
@@ -237,7 +239,7 @@ async function hasGroups(practiceId: string, ids: string[]): Promise<boolean> {
 
 async function hasPeople(practiceId: string, ids: string[]): Promise<boolean> {
   if (!ids.length) return true;
-  const found = await prisma.practicePlanningPerson.findMany({ where: { practice_id: practiceId, id: { in: ids } }, select: { id: true } });
+  const found = await prisma.practicePlanningPerson.findMany({ where: { practice_id: practiceId, id: { in: ids }, archived_at: null }, select: { id: true } });
   return found.length === ids.length;
 }
 
@@ -276,8 +278,8 @@ async function hasTemplateReferences(practiceId: string, structure: NonNullable<
   const personIds = [...new Set([...structure.groups.flatMap((group) => group.functions), ...structure.ungroupedFunctions]
     .flatMap((slot) => [slot.suggestedPersonId, slot.assignedPersonId].filter((id): id is string => Boolean(id))))];
   const [groups, blocks, people] = await Promise.all([
-    groupIds.length ? prisma.practiceOrganizationGroup.findMany({ where: { practice_id: practiceId, id: { in: groupIds } }, select: { id: true } }) : [],
-    blockIds.length ? prisma.practiceOrganizationBlock.findMany({ where: { practice_id: practiceId, id: { in: blockIds } }, select: { id: true } }) : [],
+    groupIds.length ? prisma.practiceOrganizationGroup.findMany({ where: { practice_id: practiceId, id: { in: groupIds }, archived_at: null }, select: { id: true } }) : [],
+    blockIds.length ? prisma.practiceOrganizationBlock.findMany({ where: { practice_id: practiceId, id: { in: blockIds }, archived_at: null }, select: { id: true } }) : [],
     hasPeople(practiceId, personIds),
   ]);
   return groups.length === groupIds.length && blocks.length === blockIds.length && people;

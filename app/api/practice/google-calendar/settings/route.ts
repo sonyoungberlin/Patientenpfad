@@ -53,7 +53,7 @@ export async function GET(req: NextRequest) {
       prisma.practicePlanningPerson.findMany({
         where: { practice_id: practice.id },
         orderBy: [{ position: "asc" }, { name: "asc" }],
-        select: { id: true, name: true, initials: true, color: true, position: true },
+        select: { id: true, name: true, initials: true, color: true, position: true, archived_at: true },
       }),
       prisma.practicePlanningResourceMapping.findMany({
         where: { practice_id: practice.id, source: { provider: PlanningProvider.GOOGLE_CALENDAR } },
@@ -112,13 +112,14 @@ export async function GET(req: NextRequest) {
     const selectionByCalendar = new Map(
       mappings.map((mapping) => [mapping.external_resource_id, mapping.person_id]),
     );
+    const mappedPersonIds = new Set(mappings.flatMap(({ person_id }) => person_id ? [person_id] : []));
     return NextResponse.json({
       ok: true,
       configured: Boolean(getGoogleOAuthConfig() && isGoogleCalendarSecretConfigured()),
       connection: connection
         ? { status, connectedAt: connection.connected_at, lastError: error }
         : null,
-      people,
+      people: people.filter((person) => !person.archived_at || mappedPersonIds.has(person.id)),
       calendars: calendars.map((calendar, index) => ({
         key: encryptGoogleCalendarSecret(calendar.id, "resource-handle"),
         label: maySeeCalendarNames && calendar.summary?.trim() ? calendar.summary : `Google-Kalender ${index + 1}`,
@@ -186,16 +187,19 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ ok: false, error: "Ein Kalender gehört nicht zu dieser Google-Verbindung." }, { status: 422 });
     }
 
-    const personIds = [...new Set(submitted.map((item) => item.personId))];
-    const people = await prisma.practicePlanningPerson.findMany({
-      where: { practice_id: practice.id, id: { in: personIds } },
-      select: { id: true },
-    });
-    if (people.length !== personIds.length) {
-      return NextResponse.json({ ok: false, error: "Eine Person gehört nicht zu dieser Praxis." }, { status: 422 });
-    }
-
-    await prisma.$transaction(async (tx) => {
+    const saveResult = await prisma.$transaction(async (tx) => {
+      const [existingMappings, people] = await Promise.all([
+        tx.practicePlanningResourceMapping.findMany({ where: { practice_id: practice.id, source_id: source.id }, select: { external_resource_id: true, person_id: true } }),
+        tx.practicePlanningPerson.findMany({
+          where: { practice_id: practice.id, id: { in: [...new Set(submitted.map((item) => item.personId))] } },
+          select: { id: true, archived_at: true },
+        }),
+      ]);
+      const personIds = [...new Set(submitted.map((item) => item.personId))];
+      if (people.length !== personIds.length) return "invalid-person";
+      const previousByCalendar = new Map(existingMappings.map(({ external_resource_id, person_id }) => [external_resource_id, person_id]));
+      if (submitted.some((item) => people.find((person) => person.id === item.personId)?.archived_at &&
+        previousByCalendar.get(item.calendarId) !== item.personId)) return "archived-person";
       await tx.practicePlanningResourceMapping.deleteMany({
         where: { practice_id: practice.id, source_id: source.id },
       });
@@ -225,7 +229,10 @@ export async function PUT(req: NextRequest) {
           last_error: null,
         },
       });
+      return "saved";
     }, { isolationLevel: "Serializable" });
+    if (saveResult === "invalid-person") return NextResponse.json({ ok: false, error: "Eine Person gehört nicht zu dieser Praxis." }, { status: 422 });
+    if (saveResult === "archived-person") return NextResponse.json({ ok: false, error: "Archivierte Planpersonen können nicht neu zugeordnet werden." }, { status: 422 });
     return NextResponse.json({ ok: true });
   } catch (error) {
     const message = error instanceof GoogleCalendarServiceError || error instanceof GoogleCalendarApiError

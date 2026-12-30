@@ -37,11 +37,12 @@ export async function GET(req: NextRequest) {
     const [source, google, people] = await Promise.all([
       loadSource(practice.id),
       prisma.practicePlanningSource.findUnique({ where: sourceKey(practice.id, PlanningProvider.GOOGLE_CALENDAR), select: { connection_status: true } }),
-      prisma.practicePlanningPerson.findMany({ where: { practice_id: practice.id }, orderBy: [{ position: "asc" }, { name: "asc" }], select: { id: true, name: true } }),
+      prisma.practicePlanningPerson.findMany({ where: { practice_id: practice.id }, orderBy: [{ position: "asc" }, { name: "asc" }], select: { id: true, name: true, archived_at: true } }),
     ]);
+    const mappedPersonIds = new Set(source?.resources.flatMap(({ person_id }) => person_id ? [person_id] : []) ?? []);
     return success({ configured: Boolean(source?.timemonkey_connection), leading: source?.is_active ?? false,
       verified: Boolean(source?.timemonkey_connection?.verified_at), googleReady: google?.connection_status === "CONNECTED",
-      mappings: source?.resources ?? [], people });
+      mappings: source?.resources ?? [], people: people.filter((person) => !person.archived_at || mappedPersonIds.has(person.id)) });
   } catch {
     return failure(503, "TimeMonkey-Einstellungen konnten nicht geladen werden.");
   }
@@ -123,8 +124,14 @@ export async function POST(req: NextRequest) {
       if ([...mappings.keys()].some((id) => !employees.has(id))) return failure(422, "Eine externe Person gehört nicht zum Standort.");
       const ids = [...new Set(mappings.values())];
       const saved = await prisma.$transaction(async (tx) => {
-        const count = await tx.practicePlanningPerson.count({ where: { practice_id: practiceId, id: { in: ids } } });
-        if (count !== ids.length) return "invalid";
+        const [existingMappings, people] = await Promise.all([
+          tx.practicePlanningResourceMapping.findMany({ where: { practice_id: practiceId, source_id: source.id }, select: { external_resource_id: true, person_id: true } }),
+          tx.practicePlanningPerson.findMany({ where: { practice_id: practiceId, id: { in: ids } }, select: { id: true, archived_at: true } }),
+        ]);
+        if (people.length !== ids.length) return "invalid";
+        const previousByEmployee = new Map(existingMappings.map(({ external_resource_id, person_id }) => [external_resource_id, person_id]));
+        if ([...mappings].some(([employeeId, personId]) => people.find((person) => person.id === personId)?.archived_at &&
+          previousByEmployee.get(employeeId) !== personId)) return "archived";
         const updated = await tx.timeMonkeyConnection.updateMany({ where: revision, data: { revision: randomUUID(), verified_at: null } });
         if (!updated.count) return "stale";
         await tx.practicePlanningResourceMapping.deleteMany({ where: { practice_id: practiceId, source_id: source.id } });
@@ -134,7 +141,9 @@ export async function POST(req: NextRequest) {
         })) });
         return "saved";
       }, serializable);
-      return saved === "saved" ? success() : saved === "invalid" ? failure(422, "Eine Planperson gehört nicht zu dieser Praxis.") : failure(409, "Die Konfiguration wurde geändert. Bitte neu laden.");
+      return saved === "saved" ? success() : saved === "invalid" ? failure(422, "Eine Planperson gehört nicht zu dieser Praxis.")
+        : saved === "archived" ? failure(422, "Archivierte Planpersonen können nicht neu zugeordnet werden.")
+          : failure(409, "Die Konfiguration wurde geändert. Bitte neu laden.");
     }
 
     if (typeof body.date !== "string" || !validDateKey(body.date) || (body.days !== 1 && body.days !== 7)) return failure(400, "Ungültiger Prüfzeitraum.");

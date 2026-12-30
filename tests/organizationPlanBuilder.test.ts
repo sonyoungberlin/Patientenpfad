@@ -226,6 +226,20 @@ describe("Organisationsplan-Snapshotbuilder", () => {
     expect(mockReadLibrary).not.toHaveBeenCalled();
   });
 
+  it("behält bestehende archivierte Personenzuordnungen und weist neue Planzuordnungen ab", async () => {
+    const previous = await build(draft);
+    db.practicePlanningPerson.findMany.mockResolvedValue([{ ...alex, archived_at: new Date() }]);
+
+    const unchanged = await build(draft, { previous: previous! });
+    expect(unchanged?.groups[0].people).toEqual(previous?.groups[0].people);
+    expect(unchanged?.groups[0].functions[0].suggestedPerson).toEqual(previous?.groups[0].functions[0].suggestedPerson);
+
+    const newAssignment = { ...draft, groups: [{ ...draft.groups[0], functions: [{
+      ...draft.groups[0].functions[0], id: "new-function", assignedPersonId: alex.id, suggestedPersonId: null,
+    }] }] };
+    expect(await build(newAssignment, { previous: previous! })).toBeNull();
+  });
+
   it("lehnt praxisfremde Quellgruppen ab", async () => {
     db.practiceOrganizationGroup.findMany.mockResolvedValue([]);
     const invalidDraft = { ...draft, groups: [{ ...draft.groups[0], sourceGroupId: "foreign-group" }] };

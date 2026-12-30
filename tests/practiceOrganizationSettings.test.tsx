@@ -110,7 +110,7 @@ describe("Organisationsverwaltung im DOM", () => {
     const section = container.querySelector<HTMLElement>('[aria-labelledby="organization-groups-heading"]')!;
     const groupSummaries = () => [...section.querySelectorAll("details > summary")].map((summary) => summary.textContent ?? "");
     expect(groupSummaries().some((summary) => summary.includes("Alte Gruppe"))).toBe(false);
-    const showArchived = section.querySelector<HTMLInputElement>('input[name="showArchivedGroups"]')!;
+    const showArchived = container.querySelector<HTMLInputElement>('input[name="showArchivedEntries"]')!;
     expect(showArchived.checked).toBe(false);
 
     await act(async () => showArchived.click());

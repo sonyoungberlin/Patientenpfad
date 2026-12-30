@@ -7,6 +7,7 @@ type Person = {
   name: string;
   initials: string;
   color: string;
+  archived_at: string | null;
 };
 
 type Calendar = {
@@ -184,14 +185,14 @@ export default function GoogleCalendarPlanningSettings({
                           })}
                         >
                           <option value="">Nicht verwenden</option>
-                          {settings.people.map((person) => (
-                            <option key={person.id} value={person.id}>{person.name}</option>
+                          {settings.people.filter((person) => !person.archived_at || person.id === calendar.personId).map((person) => (
+                            <option key={person.id} value={person.id}>{person.name}{person.archived_at ? " (archiviert)" : ""}</option>
                           ))}
                         </select>
                       </label>
                     ))}
                   </div>
-                  <button type="button" onClick={saveCalendars} disabled={busy || settings.people.length === 0}>
+                  <button type="button" onClick={saveCalendars} disabled={busy}>
                     Kalenderzuordnung speichern
                   </button>
                 </>

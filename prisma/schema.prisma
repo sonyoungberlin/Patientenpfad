@@ -986,6 +986,7 @@ model PracticePlanningPerson {
   position   Int                       @default(0)
   task_profile Json?
   work_time_frame Json?
+  archived_at DateTime?
   created_at DateTime                  @default(now())
   updated_at DateTime                  @updatedAt
   calendars  GoogleCalendarSelection[]
@@ -995,6 +996,7 @@ model PracticePlanningPerson {
 
   @@unique([id, practice_id])
   @@index([practice_id, position])
+  @@index([practice_id, archived_at, position])
 }
 
 model PracticePlanningSource {
@@ -1215,11 +1217,13 @@ model PracticeOrganizationRule {
 
   definition Json
   is_active  Boolean  @default(true)
+  archived_at DateTime?
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt
 
   @@unique([id, practice_id])
   @@index([practice_id, is_active, created_at])
+  @@index([practice_id, archived_at, created_at])
 }
 
 model PracticeOrganizationPlan {

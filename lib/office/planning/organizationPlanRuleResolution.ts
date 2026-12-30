@@ -11,7 +11,7 @@ export async function readOrganizationPlanRuleSnapshots(
   referenceKeys?: ReadonlySet<string>,
 ): Promise<OrganizationPlanRuleSnapshot[]> {
   const storedRules = await prisma.practiceOrganizationRule.findMany({
-    where: { practice_id: practiceId, is_active: true },
+    where: { practice_id: practiceId, is_active: true, archived_at: null },
     select: { id: true, definition: true },
   });
   const relevantRules = storedRules.flatMap(({ id, definition: storedDefinition }) => {

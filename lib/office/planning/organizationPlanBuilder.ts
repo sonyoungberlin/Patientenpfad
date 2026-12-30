@@ -65,6 +65,27 @@ export async function buildOrganizationPlanSnapshot(input: {
     if (task.assignedPerson) priorPeople.set(task.assignedPerson.id, task.assignedPerson);
   }
   for (const pkg of priorPackages) for (const rule of pkg.replacements ?? []) if (rule.content) priorContent.set(contentVersionKey(rule.content), rule.content);
+  const retainedPersonSelections = new Set<string>();
+  const retainPerson = (slot: string, personId: string | undefined) => {
+    if (personId) retainedPersonSelections.add(`${slot}:${personId}`);
+  };
+  for (const group of previous?.groups ?? []) {
+    for (const person of group.people) retainPerson(`group-member:${group.id}`, person.id);
+    if (group.packagePerson) retainPerson(`group-package:${group.id}`, group.packagePerson.id);
+    for (const fn of group.functions) {
+      if (fn.assignedPerson) retainPerson(`function-assigned:${fn.id}`, fn.assignedPerson.id);
+      if (fn.suggestedPerson) retainPerson(`function-suggested:${fn.id}`, fn.suggestedPerson.id);
+      for (const assignment of fn.assignments ?? []) retainPerson(`function-assignment:${fn.id}:${assignment.id}`, assignment.person.id);
+    }
+  }
+  for (const fn of previous?.ungroupedFunctions ?? []) {
+    if (fn.assignedPerson) retainPerson(`function-assigned:${fn.id}`, fn.assignedPerson.id);
+    if (fn.suggestedPerson) retainPerson(`function-suggested:${fn.id}`, fn.suggestedPerson.id);
+    for (const assignment of fn.assignments ?? []) retainPerson(`function-assignment:${fn.id}:${assignment.id}`, assignment.person.id);
+  }
+  for (const pkg of priorPackages) for (const task of pkg.tasks ?? []) {
+    if (task.assignedPerson) retainPerson(`task:${pkg.id}:${task.id}`, task.assignedPerson.id);
+  }
 
   const groupsInput = input.draft.groups;
   const groupIds = [...new Set(groupsInput.flatMap((group) => group.sourceGroupId ? [group.sourceGroupId] : []))];
@@ -95,7 +116,7 @@ export async function buildOrganizationPlanSnapshot(input: {
     }) : [],
     personIds.some((id) => !hypotheticalIds.has(id)) ? prisma.practicePlanningPerson.findMany({
       where: { practice_id: input.practiceId, id: { in: personIds.filter((id) => !hypotheticalIds.has(id)) } },
-      select: { id: true, name: true, initials: true, color: true, task_profile: true },
+      select: { id: true, name: true, initials: true, color: true, task_profile: true, archived_at: true },
     }) : [],
     !previous && templateIds.length > 0
       ? templateIds.length > 1 || templateIds[0] !== input.sourceTemplateId
@@ -142,16 +163,32 @@ export async function buildOrganizationPlanSnapshot(input: {
     alternativeGroupIds.length ? prisma.practiceOrganizationGroup.findMany({ where: { practice_id: input.practiceId, id: { in: alternativeGroupIds } }, select: { id: true, name: true } }) : [],
     alternativeAreaIds.length ? prisma.practicePlanningArea.findMany({ where: { practice_id: input.practiceId, id: { in: alternativeAreaIds } }, select: { id: true, name: true } }) : [],
   ]);
+  const archivedPersonIds = new Set(people.filter((person) => person.archived_at).map((person) => person.id));
+  const archivedSelectionIsRetained = (slot: string, personId: string | null | undefined) =>
+    !personId || !archivedPersonIds.has(personId) || retainedPersonSelections.has(`${slot}:${personId}`);
+  const hasOnlyRetainedArchivedPeople = groupsInput.every((group) =>
+    group.personIds.every((personId) => archivedSelectionIsRetained(`group-member:${group.id}`, personId)) &&
+    archivedSelectionIsRetained(`group-package:${group.id}`, group.packagePersonId) &&
+    [...group.functions, ...input.draft.ungroupedFunctions].every((fn) =>
+      archivedSelectionIsRetained(`function-assigned:${fn.id}`, fn.assignedPersonId) &&
+      archivedSelectionIsRetained(`function-suggested:${fn.id}`, fn.suggestedPersonId) &&
+      (fn.assignments ?? []).every(({ id, personId }) => archivedSelectionIsRetained(`function-assignment:${fn.id}:${id}`, personId))) &&
+    (group.tasks ?? []).every(({ id, assignedPersonId }) => archivedSelectionIsRetained(`task:${group.id}:${id}`, assignedPersonId))) &&
+    input.draft.ungroupedFunctions.every((fn) =>
+      archivedSelectionIsRetained(`function-assigned:${fn.id}`, fn.assignedPersonId) &&
+      archivedSelectionIsRetained(`function-suggested:${fn.id}`, fn.suggestedPersonId) &&
+      (fn.assignments ?? []).every(({ id, personId }) => archivedSelectionIsRetained(`function-assignment:${fn.id}:${id}`, personId)) &&
+      (fn.tasks ?? []).every(({ id, assignedPersonId }) => archivedSelectionIsRetained(`task:${fn.id}:${id}`, assignedPersonId)));
   const retainedSourceGroupIds = new Set(groupsInput.flatMap((group) => {
     const previousGroup = priorGroups.get(group.id);
     return previousGroup?.sourceGroupId === group.sourceGroupId && group.sourceGroupId ? [group.sourceGroupId] : [];
   }));
-  if (groups.length !== groupIds.length || areas.length !== newlySelectedAreaIds.length ||
+  if (groups.length !== groupIds.length || areas.length !== newlySelectedAreaIds.length || !hasOnlyRetainedArchivedPeople ||
     groups.some((group) => group.archived_at && !retainedSourceGroupIds.has(group.id))) return null;
   const groupIdSet = new Set(groups.map((group) => group.id));
   const areaById = new Map(areas.map((area) => [area.id, area.name]));
   const peopleById = new Map<string, OrganizationPlanPersonSnapshot>([
-    ...people.map(({ id, name, initials, color }) => [id, { id, name, initials, color }] as const),
+    ...people.filter(({ archived_at }) => !archived_at).map(({ id, name, initials, color }) => [id, { id, name, initials, color }] as const),
     ...priorPeople,
     ...(input.strategicVariant?.people.map(({ profile: _profile, areaIds: _areaIds, ...person }) => [person.id, person] as const) ?? []),
   ]);

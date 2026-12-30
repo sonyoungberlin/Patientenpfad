@@ -83,6 +83,7 @@ describe("Google-Kalender-Einstellungen mit generischen Ressourcenmappings", () 
     db.practicePlanningSource.findUnique.mockReset().mockImplementation(({ where }) => Promise.resolve(where.leading_practice_id ? null : { id: "source-1" }));
     db.practicePlanningSource.updateMany.mockResolvedValue({ count: 1 });
     db.practicePlanningResourceMapping.deleteMany.mockResolvedValue({ count: 0 });
+    db.practicePlanningResourceMapping.findMany.mockResolvedValue([]);
     db.practicePlanningResourceMapping.createMany.mockResolvedValue({ count: 1 });
   });
 
@@ -97,11 +98,11 @@ describe("Google-Kalender-Einstellungen mit generischen Ressourcenmappings", () 
     }));
 
     expect(response.status).toBe(422);
-    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
   });
 
   it("speichert eine gültige Zuordnung als generische praxisgebundene Ressource", async () => {
-    db.practicePlanningPerson.findMany.mockResolvedValue([{ id: "person-1" }]);
+    db.practicePlanningPerson.findMany.mockResolvedValue([{ id: "person-1", archived_at: null }]);
 
     const response = await PUT(request({
       calendars: [{
@@ -128,9 +129,27 @@ describe("Google-Kalender-Einstellungen mit generischen Ressourcenmappings", () 
     }));
   });
 
+  it("weist neue Zuordnungen zu archivierten Planpersonen zurück", async () => {
+    db.practicePlanningPerson.findMany.mockResolvedValue([{ id: "person-archived", archived_at: new Date() }]);
+    const response = await PUT(request({ calendars: [{ calendarKey: encryptGoogleCalendarSecret("calendar-1", "resource-handle"), personId: "person-archived" }] }));
+    expect(response.status).toBe(422);
+    expect(db.practicePlanningResourceMapping.deleteMany).not.toHaveBeenCalled();
+    expect(db.practicePlanningResourceMapping.createMany).not.toHaveBeenCalled();
+  });
+
+  it("behält eine bestehende Zuordnung zu einer inzwischen archivierten Planperson bei", async () => {
+    db.practicePlanningPerson.findMany.mockResolvedValue([{ id: "person-archived", archived_at: new Date() }]);
+    db.practicePlanningResourceMapping.findMany.mockResolvedValue([{ external_resource_id: "calendar-1", person_id: "person-archived" }]);
+    const response = await PUT(request({ calendars: [{ calendarKey: encryptGoogleCalendarSecret("calendar-1", "resource-handle"), personId: "person-archived" }] }));
+    expect(response.status).toBe(200);
+    expect(db.practicePlanningResourceMapping.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({
+      external_resource_id: "calendar-1", person_id: "person-archived",
+    })] });
+  });
+
   it("speichert Google-Zuordnungen, ohne TimeMonkey als führende Quelle abzulösen", async () => {
     db.practicePlanningSource.findUnique.mockResolvedValueOnce({ id: "source-1" }).mockResolvedValueOnce({ provider: "TIMEMONKEY" });
-    db.practicePlanningPerson.findMany.mockResolvedValue([{ id: "person-1" }]);
+    db.practicePlanningPerson.findMany.mockResolvedValue([{ id: "person-1", archived_at: null }]);
     const response = await PUT(request({ calendars: [{ calendarKey: encryptGoogleCalendarSecret("calendar-1", "resource-handle"), personId: "person-1" }] }));
     expect(response.status).toBe(200);
     expect(db.practicePlanningResourceMapping.createMany).toHaveBeenCalled();

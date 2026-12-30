@@ -42,7 +42,7 @@ type Group = {
   personIds: string[];
   content_refs: OrganizationContentRef[];
 };
-type Person = { id: string; name: string; initials: string; color: string; position: number; areaIds: string[]; groupIds: string[]; taskProfile: TaskProfile | null; workTimeFrame?: OrganizationWorkTimeFrame | null };
+type Person = { id: string; name: string; initials: string; color: string; position: number; archived_at: string | null; areaIds: string[]; groupIds: string[]; taskProfile: TaskProfile | null; workTimeFrame?: OrganizationWorkTimeFrame | null };
 type Block = { id: string; title: string; description: string | null; sort_order: number; archived_at: string | null };
 type Template = {
   id: string;
@@ -53,9 +53,14 @@ type Template = {
   groupIds: string[];
   archived_at: string | null;
 };
-type OrganizationRule = { id: string; is_active: boolean; definition: OrganizationRuleDefinition | null };
+type OrganizationRule = { id: string; is_active: boolean; archived_at: string | null; definition: OrganizationRuleDefinition | null };
 type RuleOption = { value: string; label: string; ref: OrganizationRuleRef; selectable: boolean };
 type Settings = { people: Person[]; areas: Area[]; groups: Group[]; blocks: Block[]; templates: Template[]; rules: OrganizationRule[]; library: OrganizationLibraryItem[] };
+
+function activeAndRetained<T extends { id: string; archived_at: string | null }>(items: T[], retainedIds: string[]): T[] {
+  const retained = new Set(retainedIds);
+  return items.filter((item) => !item.archived_at || retained.has(item.id));
+}
 
 const WEEKDAYS = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
 const EMPTY_STRUCTURE: OrganizationTemplateStructure = { version: 3, standardWeekdays: [], groups: [], ungroupedFunctions: [] };
@@ -66,7 +71,7 @@ export default function OrganizationSettingsClient() {
   const [message, setMessage] = useState("");
   const [blockSearch, setBlockSearch] = useState("");
   const [templateSearch, setTemplateSearch] = useState("");
-  const [showArchivedGroups, setShowArchivedGroups] = useState(false);
+  const [showArchivedEntries, setShowArchivedEntries] = useState(false);
   const [newGroupContent, setNewGroupContent] = useState<OrganizationContentRef[]>([]);
   const [groupContentEdits, setGroupContentEdits] = useState<Record<string, OrganizationContentRef[]>>({});
   const [newGroupReplacements, setNewGroupReplacements] = useState<OrganizationReplacement[]>([]);
@@ -143,9 +148,9 @@ export default function OrganizationSettingsClient() {
     updateEntity(kind, item, { ...data, archived });
   }
 
-  function deleteArchivedGroup(group: Group) {
-    if (!window.confirm(`Organisationsgruppe „${group.name}“ endgültig löschen? Das kann nicht rückgängig gemacht werden. Bestehende Zuordnungen und Plansnapshots können die Löschung blockieren.`)) return;
-    void mutate(`/api/practice/organization/group/${encodeURIComponent(group.id)}`, "DELETE", undefined, undefined, "Organisationsgruppe endgültig gelöscht.");
+  function deleteArchivedEntity(kind: string, item: { id: string }, label: string) {
+    if (!window.confirm(`${label} endgültig löschen? Das kann nicht rückgängig gemacht werden. Bestehende Zuordnungen und Plansnapshots können die Löschung blockieren.`)) return;
+    void mutate(`/api/practice/organization/${kind}/${encodeURIComponent(item.id)}`, "DELETE", undefined, undefined, `${label} endgültig gelöscht.`);
   }
 
   const selectedProfiles = (settings?.people ?? [])
@@ -199,15 +204,19 @@ export default function OrganizationSettingsClient() {
 
   const activeAreas = settings.areas.filter((area) => !area.archived_at);
   const activeGroups = settings.groups.filter((group) => !group.archived_at);
-  const archivedGroupCount = settings.groups.filter((group) => Boolean(group.archived_at)).length;
-  const visibleGroups = settings.groups.filter((group) => showArchivedGroups || !group.archived_at);
+  const activePeople = settings.people.filter((person) => !person.archived_at);
+  const activeTemplates = settings.templates.filter((template) => !template.archived_at);
+  const visiblePeople = settings.people.filter((person) => showArchivedEntries || !person.archived_at);
+  const visibleAreas = settings.areas.filter((area) => showArchivedEntries || !area.archived_at);
+  const visibleGroups = settings.groups.filter((group) => showArchivedEntries || !group.archived_at);
+  const visibleBlocks = settings.blocks.filter((block) => (showArchivedEntries || !block.archived_at) &&
+    `${block.title} ${block.description ?? ""}`.toLocaleLowerCase("de").includes(blockSearch.toLocaleLowerCase("de")));
+  const visibleTemplates = settings.templates.filter((template) => (showArchivedEntries || !template.archived_at) &&
+    `${template.title} ${template.description ?? ""}`.toLocaleLowerCase("de").includes(templateSearch.toLocaleLowerCase("de")));
+  const visibleRules = settings.rules.filter((rule) => showArchivedEntries || !rule.archived_at);
+  const archivedEntryCount = [...settings.people, ...settings.areas, ...settings.groups, ...settings.blocks, ...settings.templates, ...settings.rules]
+    .filter((entry) => Boolean(entry.archived_at)).length;
   const library = settings.library;
-  const visibleBlocks = settings.blocks.filter((block) =>
-    `${block.title} ${block.description ?? ""}`.toLocaleLowerCase("de").includes(blockSearch.toLocaleLowerCase("de")),
-  );
-  const visibleTemplates = settings.templates.filter((template) =>
-    `${template.title} ${template.description ?? ""}`.toLocaleLowerCase("de").includes(templateSearch.toLocaleLowerCase("de")),
-  );
 
   const teamSection = (
       <section aria-labelledby="planning-people-heading">
@@ -224,11 +233,11 @@ export default function OrganizationSettingsClient() {
         <details className="practice-organization-bulk-profile">
           <summary>Gemeinsame Standardbasis für mehrere Personen</summary>
           <p>Nur Gruppen und Vorlagen werden vereinheitlicht. Persönliche Bestätigungen, Ausschlüsse und Ergänzungen bleiben pro Person erhalten.</p>
-          <MultiSelect label="Personen auswählen" name="bulkProfilePeople" options={settings.people.map((person) => ({ id: person.id, label: person.name }))}
+          <MultiSelect label="Personen auswählen" name="bulkProfilePeople" options={activePeople.map((person) => ({ id: person.id, label: person.name }))}
             selected={bulkProfilePersonIds} disabled={busy} onChange={setBulkProfilePersonIds} />
-          <MultiSelect label="Gemeinsame Organisationsgruppen" name="bulkProfileGroups" options={settings.groups.map((group) => ({ id: group.id, label: `${group.name}${group.archived_at ? " (archiviert)" : ""}` }))}
+          <MultiSelect label="Gemeinsame Organisationsgruppen" name="bulkProfileGroups" options={activeGroups.map((group) => ({ id: group.id, label: group.name }))}
             selected={bulkProfileGroupIds} disabled={busy} onChange={setBulkProfileGroupIds} />
-          <MultiSelect label="Gemeinsame Organisationsvorlagen" name="bulkProfileTemplates" options={settings.templates.map((template) => ({ id: template.id, label: `${template.title}${template.archived_at ? " (archiviert)" : ""}` }))}
+          <MultiSelect label="Gemeinsame Organisationsvorlagen" name="bulkProfileTemplates" options={activeTemplates.map((template) => ({ id: template.id, label: template.title }))}
             selected={bulkProfileTemplateIds} disabled={busy} onChange={setBulkProfileTemplateIds} />
           {selectedProfiles.map(({ person, profile, groupsChanged, templatesChanged }) => {
             const groupNames = (ids: string[]) => ids.map((id) => settings.groups.find((group) => group.id === id)?.name ?? "Archivierte Gruppe").join(", ") || "keine";
@@ -241,9 +250,9 @@ export default function OrganizationSettingsClient() {
           <button type="button" onClick={() => void applySharedProfileBasis()} disabled={busy || !bulkProfilePersonIds.length}>Gemeinsame Basis übernehmen</button>
         </details>
         <div className="practice-organization-list">
-          {settings.people.map((person) => (
+          {visiblePeople.map((person) => (
             <details key={person.id}>
-              <summary>{person.name}</summary>
+              <summary>{person.name}{person.archived_at ? " · archiviert" : ""}</summary>
               <form onSubmit={(event) => {
                 event.preventDefault();
                 const form = event.currentTarget;
@@ -254,21 +263,23 @@ export default function OrganizationSettingsClient() {
                   position: number(data, "position"),
                   areaIds: values(data, "areaIds"),
                   groupIds: values(data, "groupIds"),
+                  archived: Boolean(person.archived_at),
                   workTimeFrame: readWorkTimeFrame(data),
                 });
               }}>
                 <label>Name <input name="name" defaultValue={person.name} maxLength={80} required disabled={busy} /></label>
                 <label>Farbe <input name="color" type="color" defaultValue={person.color} disabled={busy} /></label>
                 <label>Reihenfolge <input name="position" type="number" min={0} defaultValue={person.position} required disabled={busy} /></label>
-                <MultiSelect label="Berufs- und Funktionsbereiche" name="areaIds" options={settings.areas.map((area) => ({ id: area.id, label: `${area.name}${area.archived_at ? " (archiviert)" : ""}` }))} selected={person.areaIds} disabled={busy} />
-                <MultiSelect label="Organisationsgruppen" name="groupIds" options={settings.groups.map((group) => ({ id: group.id, label: `${group.name}${group.archived_at ? " (archiviert)" : ""}` }))} selected={person.groupIds} disabled={busy} />
+                <MultiSelect label="Berufs- und Funktionsbereiche" name="areaIds" options={activeAndRetained(settings.areas, person.areaIds).map((area) => ({ id: area.id, label: `${area.name}${area.archived_at ? " (archiviert)" : ""}` }))} selected={person.areaIds} disabled={busy} />
+                <MultiSelect label="Organisationsgruppen" name="groupIds" options={activeAndRetained(settings.groups, person.groupIds).map((group) => ({ id: group.id, label: `${group.name}${group.archived_at ? " (archiviert)" : ""}` }))} selected={person.groupIds} disabled={busy} />
                 <WorkTimeFrameFields key={JSON.stringify(person.workTimeFrame)} frame={person.workTimeFrame} busy={busy} />
                 <button type="submit" disabled={busy}>Speichern</button>
-                <button type="button" disabled={busy} onClick={() => {
-                  if (window.confirm(`Planperson ${person.name} entfernen?`)) {
-                    void mutate(`/api/practice/organization/person/${encodeURIComponent(person.id)}`, "DELETE");
-                  }
-                }}>Planperson entfernen</button>
+                {person.archived_at
+                  ? <button type="button" disabled={busy} onClick={() => deleteArchivedEntity("person", person, `Planperson „${person.name}“`)}>Endgültig löschen</button>
+                  : <button type="button" disabled={busy} onClick={() => archiveEntity("person", person, {
+                    name: person.name, color: person.color, position: person.position,
+                    areaIds: person.areaIds, groupIds: person.groupIds,
+                  }, true)}>Archivieren</button>}
               </form>
               <TaskProfileEditor saved={person.taskProfile} groups={settings.groups} templates={settings.templates} library={library} busy={busy}
                 onSave={(profile) => mutate(`/api/practice/organization/task-profile/${encodeURIComponent(person.id)}`, "PATCH", profile)} />
@@ -282,6 +293,7 @@ export default function OrganizationSettingsClient() {
     <div className="practice-organization-settings">
       {message && <p role="status">{message}</p>}
       <h2>Wunschorganisation</h2>
+      <label><input name="showArchivedEntries" type="checkbox" checked={showArchivedEntries} onChange={(event) => setShowArchivedEntries(event.target.checked)} disabled={busy} /> Archivierte Einträge anzeigen ({archivedEntryCount})</label>
       <section aria-labelledby="planning-areas-heading">
         <h2 id="planning-areas-heading">Berufs- und Funktionsbereiche</h2>
         <form onSubmit={(event) => createEntity(event, "area", (data) => ({ name: text(data, "name"), sortOrder: number(data, "sortOrder") }))}>
@@ -290,7 +302,7 @@ export default function OrganizationSettingsClient() {
           <button type="submit" disabled={busy}>Bereich hinzufügen</button>
         </form>
         <div className="practice-organization-list">
-          {settings.areas.map((area) => (
+          {visibleAreas.map((area) => (
             <details key={area.id}>
               <summary>{area.name}{area.archived_at ? " · archiviert" : ""}</summary>
               <form onSubmit={(event) => {
@@ -302,6 +314,7 @@ export default function OrganizationSettingsClient() {
                 <label>Reihenfolge <input name="sortOrder" type="number" min={0} defaultValue={area.sort_order} required disabled={busy} /></label>
                 <button type="submit" disabled={busy}>Speichern</button>
                 <button type="button" disabled={busy} onClick={() => archiveEntity("area", area, { name: area.name, sortOrder: area.sort_order }, !area.archived_at)}> {area.archived_at ? "Reaktivieren" : "Archivieren"}</button>
+                {area.archived_at && <button type="button" disabled={busy} onClick={() => deleteArchivedEntity("area", area, `Funktionsbereich „${area.name}“`)}>Endgültig löschen</button>}
               </form>
             </details>
           ))}
@@ -311,7 +324,6 @@ export default function OrganizationSettingsClient() {
       <section aria-labelledby="organization-groups-heading">
         <h2 id="organization-groups-heading">Organisationsgruppen</h2>
         <p className="text-muted">Ein Endzeitpunkt vor dem Startzeitpunkt bezeichnet ein Zeitfenster über Mitternacht.</p>
-        <label><input name="showArchivedGroups" type="checkbox" checked={showArchivedGroups} onChange={(event) => setShowArchivedGroups(event.target.checked)} disabled={busy} /> Archivierte Gruppen anzeigen ({archivedGroupCount})</label>
         <form onSubmit={async (event) => {
           event.preventDefault();
           const form = event.currentTarget;
@@ -328,7 +340,7 @@ export default function OrganizationSettingsClient() {
           <label>Ende <input name="endTime" type="time" disabled={busy} /></label>
           <label>Reihenfolge <input name="sortOrder" type="number" min={0} defaultValue={settings.groups.length} disabled={busy} /></label>
           <MultiSelect label="Bereiche (optional)" name="areaIds" options={activeAreas.map((area) => ({ id: area.id, label: area.name }))} selected={[]} disabled={busy} />
-          <MultiSelect label="Planpersonen (optional)" name="personIds" options={settings.people.map((person) => ({ id: person.id, label: person.name }))} selected={[]} disabled={busy} />
+          <MultiSelect label="Planpersonen (optional)" name="personIds" options={activePeople.map((person) => ({ id: person.id, label: person.name }))} selected={[]} disabled={busy} />
           <OrganizationContentPicker label="Standardinhalte" library={library} selected={newGroupContent} onChange={setNewGroupContent} disabled={busy} />
           <TaskTimingList content={newGroupContent} bindings={newGroupTimings} label={(ref) => library.find((item) => contentKey(item) === contentKey(ref))?.title ?? ref.id} disabled={busy} onChange={setNewGroupTimings} />
           <OrganizationReplacementEditor rules={newGroupReplacements} tasks={newGroupContent} groups={settings.groups} areas={settings.areas} library={library} busy={busy} onChange={setNewGroupReplacements} />
@@ -358,8 +370,8 @@ export default function OrganizationSettingsClient() {
                 <label>Start <input name="startTime" type="time" defaultValue={minuteToTime(group.start_minute_of_day)} disabled={busy} /></label>
                 <label>Ende <input name="endTime" type="time" defaultValue={minuteToTime(group.end_minute_of_day)} disabled={busy} /></label>
                 <label>Reihenfolge <input name="sortOrder" type="number" min={0} defaultValue={group.sort_order} required disabled={busy} /></label>
-                <MultiSelect label="Bereiche" name="areaIds" options={settings.areas.map((area) => ({ id: area.id, label: `${area.name}${area.archived_at ? " (archiviert)" : ""}` }))} selected={group.areaIds} disabled={busy} />
-                <MultiSelect label="Planpersonen" name="personIds" options={settings.people.map((person) => ({ id: person.id, label: person.name }))} selected={group.personIds} disabled={busy} />
+                <MultiSelect label="Bereiche" name="areaIds" options={activeAndRetained(settings.areas, group.areaIds).map((area) => ({ id: area.id, label: `${area.name}${area.archived_at ? " (archiviert)" : ""}` }))} selected={group.areaIds} disabled={busy} />
+                <MultiSelect label="Planpersonen" name="personIds" options={activeAndRetained(settings.people, group.personIds).map((person) => ({ id: person.id, label: `${person.name}${person.archived_at ? " (archiviert)" : ""}` }))} selected={group.personIds} disabled={busy} />
                 <OrganizationContentPicker label="Standardinhalte" library={library} selected={groupContentEdits[group.id] ?? group.content_refs} disabled={busy}
                   onChange={(content) => setGroupContentEdits((current) => ({ ...current, [group.id]: content }))} />
                 <TaskTimingList content={groupContentEdits[group.id] ?? group.content_refs} bindings={groupTimingEdits[group.id] ?? parseTaskTimingAssignments(group.task_timings, group.content_refs) ?? []}
@@ -378,7 +390,7 @@ export default function OrganizationSettingsClient() {
                   personIds: group.personIds,
                 }, !group.archived_at)}>{group.archived_at ? "Reaktivieren" : "Archivieren"}</button>
               </form>
-              {group.archived_at && <button type="button" disabled={busy} onClick={() => deleteArchivedGroup(group)}>Endgültig löschen</button>}
+              {group.archived_at && <button type="button" disabled={busy} onClick={() => deleteArchivedEntity("group", group, `Organisationsgruppe „${group.name}“`)}>Endgültig löschen</button>}
             </details>
           ))}
         </div>
@@ -414,6 +426,7 @@ export default function OrganizationSettingsClient() {
                 <button type="button" disabled={busy} onClick={() => archiveEntity("block", block, {
                   title: block.title, description: block.description, sortOrder: block.sort_order,
                 }, !block.archived_at)}>{block.archived_at ? "Reaktivieren" : "Archivieren"}</button>
+                {block.archived_at && <button type="button" disabled={busy} onClick={() => deleteArchivedEntity("block", block, `Organisationsbaustein „${block.title}“`)}>Endgültig löschen</button>}
               </form>
             </details>
           ))}
@@ -452,6 +465,7 @@ export default function OrganizationSettingsClient() {
                 onArchive={() => archiveEntity("template", template, {
                   title: template.title, description: template.description, sortOrder: template.sort_order, structure: template.structure,
                 }, !template.archived_at)}
+                onDelete={() => deleteArchivedEntity("template", template, `Organisationsvorlage „${template.title}“`)}
               />
             </details>
           ))}
@@ -470,11 +484,13 @@ export default function OrganizationSettingsClient() {
             <OrganizationRuleEditor options={ruleOptions} busy={busy} submitLabel="Regel hinzufügen"
               onSave={(definition, isActive, form) => mutate("/api/practice/organization", "POST", { kind: "rule", definition, isActive }, form)} />
             <div className="practice-organization-list">
-              {settings.rules.map((rule) => <details key={rule.id}>
-                <summary>{rule.definition ? organizationRuleSummary(rule.definition, organizationRuleOptions(rule.definition, ruleOptions, settings.areas, settings.groups, library)) : "Ungültige Regeldefinition"}{rule.is_active ? " · aktiv" : " · inaktiv"}</summary>
+              {visibleRules.map((rule) => <details key={rule.id}>
+                <summary>{rule.definition ? organizationRuleSummary(rule.definition, organizationRuleOptions(rule.definition, ruleOptions, settings.areas, settings.groups, library)) : "Ungültige Regeldefinition"}{rule.is_active ? " · aktiv" : " · inaktiv"}{rule.archived_at ? " · archiviert" : ""}</summary>
                 {rule.definition && <OrganizationRuleEditor key={`${rule.id}:${JSON.stringify(rule.definition)}:${rule.is_active}`} initial={rule.definition}
                   initialActive={rule.is_active} options={organizationRuleOptions(rule.definition, ruleOptions, settings.areas, settings.groups, library)} busy={busy} submitLabel="Regel speichern"
                   onSave={(definition, isActive) => mutate(`/api/practice/organization/rule/${encodeURIComponent(rule.id)}`, "PATCH", { definition, isActive })} />}
+                {rule.definition && <button type="button" disabled={busy} onClick={() => archiveEntity("rule", rule, { definition: rule.definition, isActive: rule.is_active }, !rule.archived_at)}>{rule.archived_at ? "Reaktivieren" : "Archivieren"}</button>}
+                {rule.archived_at && <button type="button" disabled={busy} onClick={() => deleteArchivedEntity("rule", rule, "Organisationsregel")}>Endgültig löschen</button>}
               </details>)}
             </div>
           </>;
@@ -626,17 +642,22 @@ type TemplateEditorProps = {
   onSave: (data: { title: string; description: string; sortOrder: number; structure: OrganizationTemplateStructure }, form?: HTMLFormElement) => Promise<boolean>;
   onDuplicate?: () => void;
   onArchive?: () => void;
+  onDelete?: () => void;
 };
 
-function TemplateEditor({ template, groups, areas, library, blocks, people, busy, submitLabel, onSave, onDuplicate, onArchive }: TemplateEditorProps) {
+function TemplateEditor({ template, groups, areas, library, blocks, people, busy, submitLabel, onSave, onDuplicate, onArchive, onDelete }: TemplateEditorProps) {
   const [structure, setStructure] = useState(template?.structure ?? EMPTY_STRUCTURE);
   const [targetGroupId, setTargetGroupId] = useState("");
   const [newFunctionTitle, setNewFunctionTitle] = useState("");
   const [newFunctionBlockIds, setNewFunctionBlockIds] = useState<string[]>([]);
   const [newSuggestedPersonId, setNewSuggestedPersonId] = useState("");
   const [newAssignedPersonId, setNewAssignedPersonId] = useState("");
-  const availableGroups = groups.filter((group) => !group.archived_at);
-  const blockOptions = blocks.map((block) => ({ id: block.id, label: `${block.title}${block.archived_at ? " (archiviert)" : ""}` }));
+  const availableGroups = activeAndRetained(groups, structure.groups.map((group) => group.groupId));
+  const activeBlockOptions = activeAndRetained(blocks, []).map((block) => ({ id: block.id, label: block.title }));
+  const blockOptionsFor = (ids: string[]) => activeAndRetained(blocks, ids).map((block) => ({
+    id: block.id, label: `${block.title}${block.archived_at ? " (archiviert)" : ""}`,
+  }));
+  const activePeople = activeAndRetained(people, []);
   const libraryByKey = new Map(library.map((item) => [contentVersionKey(item), item]));
 
   function changeContent(groupId: string, update: Pick<OrganizationTemplateGroup, "additionalContent" | "omittedContent">) {
@@ -710,6 +731,8 @@ function TemplateEditor({ template, groups, areas, library, blocks, people, busy
 
   function renderSlot(slot: OrganizationFunctionSlot, groupId: string | null) {
     const staffing = slot.staffingRequirement;
+    const slotPeople = activeAndRetained(people, [slot.assignedPersonId, slot.suggestedPersonId].filter((id): id is string => Boolean(id)));
+    const slotBlockOptions = blockOptionsFor(slot.blockIds);
     return <fieldset key={slot.id} className="practice-organization-slot">
       <legend>Funktionsplatz</legend>
       <label>Funktion <input value={slot.title} maxLength={100} required onChange={(event) => changeSlot(groupId, slot.id, { title: event.target.value })} disabled={busy} /></label>
@@ -724,9 +747,9 @@ function TemplateEditor({ template, groups, areas, library, blocks, people, busy
         <label>Ende der Sollbesetzung <input type="time" required value={staffing.endMinuteOfDay < 0 ? "" : minuteToTime(staffing.endMinuteOfDay)} disabled={busy}
           onChange={(event) => changeSlot(groupId, slot.id, { staffingRequirement: { ...staffing, endMinuteOfDay: timeToMinute(event.target.value) ?? -1 } })} /></label>
       </fieldset>}
-      <MultiSelect label="Organisationsbausteine" name={`slot-${slot.id}`} options={blockOptions} selected={slot.blockIds} disabled={busy} onChange={(ids) => changeSlot(groupId, slot.id, { blockIds: ids, taskTimings: slot.taskTimings?.filter(({ ref }) => ids.includes(ref.id)) })} />
+      <MultiSelect label="Organisationsbausteine" name={`slot-${slot.id}`} options={slotBlockOptions} selected={slot.blockIds} disabled={busy} onChange={(ids) => changeSlot(groupId, slot.id, { blockIds: ids, taskTimings: slot.taskTimings?.filter(({ ref }) => ids.includes(ref.id)) })} />
       <TaskTimingList content={slot.blockIds.map((id) => ({ kind: "block", id }))} bindings={slot.taskTimings ?? []}
-        label={(ref) => blockOptions.find(({ id }) => id === ref.id)?.label ?? ref.id} disabled={busy} onChange={(taskTimings) => changeSlot(groupId, slot.id, { taskTimings })} />
+        label={(ref) => slotBlockOptions.find(({ id }) => id === ref.id)?.label ?? ref.id} disabled={busy} onChange={(taskTimings) => changeSlot(groupId, slot.id, { taskTimings })} />
       <OrganizationReplacementEditor rules={slot.replacements ?? []} tasks={slot.blockIds.map((id) => ({ kind: "block", id }))}
         groups={groups} areas={areas} library={library} busy={busy} onChange={(replacements) => changeSlot(groupId, slot.id, { replacements })} />
       <details>
@@ -734,13 +757,13 @@ function TemplateEditor({ template, groups, areas, library, blocks, people, busy
       <label>Optionale Personenvorgabe
         <select value={slot.suggestedPersonId ?? ""} onChange={(event) => changeSlot(groupId, slot.id, { suggestedPersonId: event.target.value || null })} disabled={busy}>
           <option value="">Keine Vorgabe</option>
-          {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+          {slotPeople.map((person) => <option key={person.id} value={person.id}>{person.name}{person.archived_at ? " (archiviert)" : ""}</option>)}
         </select>
       </label>
       <label>Feste Wunschzuständigkeit
         <select value={slot.assignedPersonId ?? ""} onChange={(event) => changeSlot(groupId, slot.id, { assignedPersonId: event.target.value || null })} disabled={busy}>
           <option value="">Keine feste Person</option>
-          {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+          {slotPeople.map((person) => <option key={person.id} value={person.id}>{person.name}{person.archived_at ? " (archiviert)" : ""}</option>)}
         </select>
       </label>
       </details>
@@ -782,7 +805,7 @@ function TemplateEditor({ template, groups, areas, library, blocks, people, busy
       {availableGroups.length === 0 ? <p className="text-muted">Legen Sie zuerst eine aktive Gruppe an.</p> : availableGroups.map((group) => (
         <label key={group.id} className="practice-organization-check">
           <input type="checkbox" checked={structure.groups.some((item) => item.groupId === group.id)} onChange={(event) => toggleGroup(group.id, event.target.checked)} disabled={busy} />
-          {group.name}{group.start_minute_of_day !== null ? ` · ${minuteToTime(group.start_minute_of_day)}–${minuteToTime(group.end_minute_of_day)}` : ""}
+          {group.name}{group.archived_at ? " (archiviert)" : ""}{group.start_minute_of_day !== null ? ` · ${minuteToTime(group.start_minute_of_day)}–${minuteToTime(group.end_minute_of_day)}` : ""}
         </label>
       ))}
     </fieldset>
@@ -799,7 +822,7 @@ function TemplateEditor({ template, groups, areas, library, blocks, people, busy
           ...current,
           groups: current.groups.map((item) => item.groupId === placement.groupId ? { ...item, sortOrder: Number(event.target.value) } : item),
         }))} disabled={busy} /></label>
-        {placement.sharedBlockIds.length > 0 && <MultiSelect label="Bestehende gemeinsame Organisationsbausteine" name={`shared-${placement.groupId}`} options={blockOptions.filter((option) => placement.sharedBlockIds.includes(option.id))} selected={placement.sharedBlockIds} disabled={busy} onChange={(ids) => setStructure((current) => ({
+        {placement.sharedBlockIds.length > 0 && <MultiSelect label="Bestehende gemeinsame Organisationsbausteine" name={`shared-${placement.groupId}`} options={blockOptionsFor(placement.sharedBlockIds)} selected={placement.sharedBlockIds} disabled={busy} onChange={(ids) => setStructure((current) => ({
           ...current,
           groups: current.groups.map((item) => item.groupId === placement.groupId ? { ...item, sharedBlockIds: ids } : item),
         }))} />}
@@ -829,7 +852,7 @@ function TemplateEditor({ template, groups, areas, library, blocks, people, busy
       <label>Zuordnung
         <select value={targetGroupId} onChange={(event) => setTargetGroupId(event.target.value)} disabled={busy}>
           <option value="">Außerhalb einer Gruppe</option>
-          {structure.groups.map((placement) => <option key={placement.groupId} value={placement.groupId}>{groups.find((group) => group.id === placement.groupId)?.name ?? "Archivierte Gruppe"}</option>)}
+          {structure.groups.filter((placement) => !groups.find((group) => group.id === placement.groupId)?.archived_at).map((placement) => <option key={placement.groupId} value={placement.groupId}>{groups.find((group) => group.id === placement.groupId)?.name}</option>)}
         </select>
       </label>
       <div>
@@ -839,17 +862,17 @@ function TemplateEditor({ template, groups, areas, library, blocks, people, busy
             addFunction();
           }
         }} maxLength={100} disabled={busy} /></label>
-        <MultiSelect label="Organisationsbausteine" name="functionBlockIds" options={blockOptions} selected={newFunctionBlockIds} disabled={busy} onChange={setNewFunctionBlockIds} />
+        <MultiSelect label="Organisationsbausteine" name="functionBlockIds" options={activeBlockOptions} selected={newFunctionBlockIds} disabled={busy} onChange={setNewFunctionBlockIds} />
         <label>Optionale Personenvorgabe
           <select value={newSuggestedPersonId} onChange={(event) => setNewSuggestedPersonId(event.target.value)} disabled={busy}>
             <option value="">Keine Vorgabe</option>
-            {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+            {activePeople.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
           </select>
         </label>
         <label>Feste Wunschzuständigkeit
           <select value={newAssignedPersonId} onChange={(event) => setNewAssignedPersonId(event.target.value)} disabled={busy}>
             <option value="">Keine feste Person</option>
-            {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+            {activePeople.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
           </select>
         </label>
         <button type="button" onClick={addFunction} disabled={busy || !newFunctionTitle.trim()}>Funktionsplatz hinzufügen</button>
@@ -860,6 +883,7 @@ function TemplateEditor({ template, groups, areas, library, blocks, people, busy
       <button type="submit" disabled={busy}>{submitLabel}</button>
       {onDuplicate && <button type="button" onClick={onDuplicate} disabled={busy}>Duplizieren</button>}
       {onArchive && <button type="button" onClick={onArchive} disabled={busy}>{template?.archived_at ? "Reaktivieren" : "Archivieren"}</button>}
+      {onDelete && template?.archived_at && <button type="button" onClick={onDelete} disabled={busy}>Endgültig löschen</button>}
     </div>
   </form>;
 }

@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
   try {
     if (request.nextUrl.searchParams.get("catalog") === "1") {
       const [people, areas, groups, templates, blocks] = await Promise.all([
-        prisma.practicePlanningPerson.findMany({ where: { practice_id: practiceId }, orderBy: [{ position: "asc" }, { name: "asc" }], select: { id: true, name: true, initials: true, color: true, task_profile: true, work_time_frame: true } }),
+        prisma.practicePlanningPerson.findMany({ where: { practice_id: practiceId, archived_at: null }, orderBy: [{ position: "asc" }, { name: "asc" }], select: { id: true, name: true, initials: true, color: true, task_profile: true, work_time_frame: true } }),
         prisma.practicePlanningArea.findMany({ where: { practice_id: practiceId, archived_at: null }, orderBy: [{ sort_order: "asc" }, { name: "asc" }], select: { id: true, name: true, sort_order: true } }),
         prisma.practiceOrganizationGroup.findMany({ where: { practice_id: practiceId }, orderBy: [{ sort_order: "asc" }, { name: "asc" }], include: { area_memberships: true, person_memberships: true } }),
         prisma.practiceOrganizationTemplate.findMany({ where: { practice_id: practiceId, archived_at: null }, orderBy: [{ sort_order: "asc" }, { title: "asc" }] }),

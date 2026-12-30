@@ -12,7 +12,7 @@ type Settings = {
   leading: boolean;
   verified: boolean;
   googleReady: boolean;
-  people: { id: string; name: string }[];
+  people: { id: string; name: string; archived_at: string | null }[];
   mappings: { external_resource_id: string; person_id: string | null }[];
 };
 type Preview = { company: string; verified: boolean; warning?: string; shifts: { personId: string; startAt: string; endAt: string; availabilityUnclear?: boolean }[] };
@@ -129,7 +129,8 @@ export default function TimeMonkeyPlanningSettings() {
                       setDirty(true);
                     }}>
                       <option value="">Nicht zugeordnet</option>
-                      {settings.people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+                      {settings.people.filter((person) => !person.archived_at || mappings.get(employee.id) === person.id)
+                        .map((person) => <option key={person.id} value={person.id}>{person.name}{person.archived_at ? " (archiviert)" : ""}</option>)}
                     </select>
                   </label>
                 </p>)}
