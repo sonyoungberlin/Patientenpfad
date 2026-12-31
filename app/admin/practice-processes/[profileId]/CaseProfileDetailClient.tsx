@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { toLibraryId } from "@/lib/practiceProcesses";
+import SearchableCheckpointPicker from "@/components/practice/SearchableCheckpointPicker";
 
 type CheckpointRef = {
   checkpointId: string;
@@ -21,6 +22,7 @@ type SaveState = "idle" | "saving" | "success" | "error";
 export type AvailableCheckpoint = {
   id: string;
   title: string;
+  labels: string[];
 };
 
 function draftsEqual(a: ProfileDraft, b: ProfileDraft): boolean {
@@ -245,9 +247,8 @@ export default function CaseProfileDetailClient({
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.5rem" }}>
               <div style={{ display: "grid", gap: "0.2rem", flex: 1 }}>
                 <strong className="text-small">
-                  {cpMap.get(ref.checkpointId) ?? ref.checkpointId}
+                  {cpMap.get(ref.checkpointId) ?? "Checkpoint nicht verfügbar"}
                 </strong>
-                <code className="text-small text-muted">{ref.checkpointId}</code>
               </div>
               <div style={{ display: "flex", gap: "0.25rem", flexShrink: 0 }}>
                 <button
@@ -289,26 +290,10 @@ export default function CaseProfileDetailClient({
 
         {/* Checkpoint hinzufügen */}
         {addableCheckpoints.length > 0 && (
-          <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-            <select
-              id="add-checkpoint-select"
-              defaultValue=""
-              onChange={(e) => {
-                if (e.target.value) {
-                  addCheckpoint(e.target.value);
-                  e.target.value = "";
-                }
-              }}
-              style={{ ...inputStyle, width: "auto", flex: 1 }}
-            >
-              <option value="">+ Checkpoint hinzufügen …</option>
-              {addableCheckpoints.map((cp) => (
-                <option key={cp.id} value={cp.id}>
-                  {cp.title} ({cp.id})
-                </option>
-              ))}
-            </select>
-          </div>
+          <SearchableCheckpointPicker
+            options={addableCheckpoints}
+            onSelect={addCheckpoint}
+          />
         )}
         {addableCheckpoints.length === 0 && availableCheckpoints.length > 0 && (
           <p className="text-small text-muted">Alle verfügbaren Checkpoints sind bereits zugeordnet.</p>
