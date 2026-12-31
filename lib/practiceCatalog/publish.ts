@@ -85,7 +85,6 @@ export async function publishToCatalog(
 
   // D/E — Versionierung bestimmen
   let catalogCaseId: string;
-  let nextVersion: number;
 
   if (session.source_catalog_entry_id) {
     // Revision: parent-Eintrag laden
@@ -100,16 +99,9 @@ export async function publishToCatalog(
       );
     }
     catalogCaseId = parent.catalog_case_id;
-
-    const agg = await prisma.practiceCatalogEntry.aggregate({
-      where: { catalog_case_id: catalogCaseId },
-      _max: { version: true },
-    });
-    nextVersion = (agg._max.version ?? 0) + 1;
   } else {
     // Erstpublikation
     catalogCaseId = nanoid();
-    nextVersion = 1;
   }
 
   // F — Transaktion: alte Versionen demarkieren, neuen Eintrag anlegen und Working State löschen
@@ -141,6 +133,18 @@ export async function publishToCatalog(
         if (existing.length) return { ok: false as const, existingSeries: existing.map((entry) => ({
           id: entry.id, title: entry.title, version: entry.version, seriesId: entry.catalog_case_id, active: entry.is_catalog_active,
         })) };
+      }
+      let nextVersion = 1;
+      if (session.source_catalog_entry_id) {
+        const [entries, deletedVersion] = await Promise.all([
+          tx.practiceCatalogEntry.aggregate({ where: { catalog_case_id: catalogCaseId }, _max: { version: true } }),
+          tx.deletedPracticeCatalogVersion.findFirst({
+            where: { catalog_case_id: catalogCaseId },
+            orderBy: { version: "desc" },
+            select: { version: true },
+          }),
+        ]);
+        nextVersion = Math.max(entries._max.version ?? 0, deletedVersion?.version ?? 0) + 1;
       }
       if (nextVersion > 1) {
         await tx.practiceCatalogEntry.updateMany({
@@ -191,6 +195,9 @@ export async function publishToCatalog(
     }
     if (err instanceof Error && err.message.includes("work_process_unavailable")) {
       throw Object.assign(new Error("Der Entwurf oder seine Vorlage ist nicht mehr verfügbar."), { statusCode: 409 });
+    }
+    if (err instanceof Error && err.message.includes("work_process_version_reserved")) {
+      throw Object.assign(new Error("Diese Fassungsnummer ist bereits reserviert. Bitte versuchen Sie es erneut."), { statusCode: 409 });
     }
     throw err;
   }

@@ -14,6 +14,7 @@ jest.mock("@/lib/prisma", () => ({
       aggregate: jest.fn(),
       updateMany: jest.fn(),
     },
+    deletedPracticeCatalogVersion: { findFirst: jest.fn() },
     $transaction: jest.fn(),
     $executeRaw: jest.fn(),
   },
@@ -52,7 +53,9 @@ const pm = prisma as unknown as {
     aggregate: jest.Mock;
     updateMany: jest.Mock;
   };
+  deletedPracticeCatalogVersion: { findFirst: jest.Mock };
   $transaction: jest.Mock;
+  $executeRaw: jest.Mock;
 };
 const resolveDefinitionsMock = resolveDefinitionsForPublish as jest.Mock;
 const getSessionMock = getSessionAccount as jest.Mock;
@@ -80,6 +83,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   pm.$transaction.mockImplementation(async (callback: (tx: typeof prisma) => unknown) => callback(prisma));
   pm.practiceCatalogEntry.aggregate.mockResolvedValue({ _max: { version: 1 } });
+  pm.deletedPracticeCatalogVersion.findFirst.mockResolvedValue(null);
   pm.practiceCatalogEntry.findMany.mockResolvedValue([]);
   pm.practiceCatalogEntry.create.mockResolvedValue({ id: "entry-2" });
   pm.workflowSession.create.mockResolvedValue({ id: "session-1" });
@@ -266,6 +270,26 @@ describe("practice working-state lifecycle", () => {
     expect(pm.practiceCatalogEntry.findMany).not.toHaveBeenCalled();
     expect(pm.practiceCatalogEntry.create.mock.calls[0][0].data).toMatchObject({ catalog_case_id: "series-1", version: 2 });
     expect(pm.practiceCatalogEntry.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("vergibt nach einer gelöschten Fassung die nächste nie verwendete Revisionsnummer", async () => {
+    pm.practiceCatalogEntry.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ catalog_case_id: "series-1" }).mockResolvedValueOnce({ id: "entry-1" });
+    pm.workflowSession.findFirst.mockResolvedValue({ id: "session-1", source_catalog_entry_id: "entry-1",
+      process_snapshot: { ...snapshot, checkpoints: [{ ...snapshot.checkpoints[0], decision: "PFLICHT" }] } });
+    pm.practiceCatalogEntry.aggregate.mockResolvedValue({ _max: { version: 2 } });
+    pm.deletedPracticeCatalogVersion.findFirst.mockResolvedValue({ version: 4 });
+
+    await expect(publishToCatalog({ sessionId: "session-1", title: "Fall A", practiceId: "practice-1", accountId: "account-1" }))
+      .resolves.toMatchObject({ ok: true });
+    expect(pm.deletedPracticeCatalogVersion.findFirst).toHaveBeenCalledWith({
+      where: { catalog_case_id: "series-1" },
+      orderBy: { version: "desc" },
+      select: { version: true },
+    });
+    expect(pm.practiceCatalogEntry.create.mock.calls[0][0].data).toMatchObject({ catalog_case_id: "series-1", version: 5 });
+    expect(pm.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(pm.practiceCatalogEntry.aggregate.mock.invocationCallOrder[0]);
+    expect(pm.practiceCatalogEntry.aggregate.mock.invocationCallOrder[0]).toBeLessThan(pm.deletedPracticeCatalogVersion.findFirst.mock.invocationCallOrder[0]);
+    expect(pm.deletedPracticeCatalogVersion.findFirst.mock.invocationCallOrder[0]).toBeLessThan(pm.practiceCatalogEntry.create.mock.invocationCallOrder[0]);
   });
 
   it("9. liefert beim Publish-Retry den bestehenden Eintrag ohne Duplikat", async () => {

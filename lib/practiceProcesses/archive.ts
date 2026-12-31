@@ -5,8 +5,9 @@ import { isPracticeWorkflowDraftSnapshot, isPublishedPracticeWorkflowSnapshot } 
 
 export const archiveKinds = ["template", "draft", "published"] as const;
 export type ArchiveKind = typeof archiveKinds[number];
-export type ArchiveAction = "archive" | "restore" | "delete";
+export type ArchiveAction = "archive" | "restore" | "delete" | "delete-series";
 type Use = { location: string; id: string; title: string | null; practice_id: string | null };
+type VisibleUse = { label: string; href?: string };
 
 export async function lockWorkProcesses(tx: Prisma.TransactionClient) {
   await tx.$executeRaw`SELECT work_process_lock()`;
@@ -27,6 +28,8 @@ export async function changeWorkProcessArchive(input: { kind: ArchiveKind; id: s
     let remove: () => Promise<unknown>;
     let archived: Date | null;
     let seriesId: string | undefined;
+    let entryVersion: number | undefined;
+    let seriesEntries: Array<{ id: string; version: number; archived_at: Date | null }> = [];
 
     switch (kind) {
       case "template": {
@@ -65,13 +68,21 @@ export async function changeWorkProcessArchive(input: { kind: ArchiveKind; id: s
         if (!row || !isPublishedPracticeWorkflowSnapshot(row.snapshot)) return missing();
         archived = row.archived_at;
         seriesId = row.catalog_case_id;
+        entryVersion = row.version;
         update = () => tx.practiceCatalogEntry.update({ where: { id }, data: { archived_at: now } });
-        remove = () => tx.practiceCatalogEntry.delete({ where: { id } });
+        remove = async () => {
+          await tx.deletedPracticeCatalogVersion.create({ data: { practice_id: practiceId!, catalog_case_id: seriesId!, version: entryVersion! } });
+          await tx.practiceCatalogEntry.delete({ where: { id } });
+        };
         break;
       }
     }
 
-    if (action !== "delete") {
+    if (action === "delete-series" && kind !== "published") {
+      return { status: 400, error: "Nur veröffentlichte Fassungsreihen können gemeinsam gelöscht werden." };
+    }
+
+    if (action !== "delete" && action !== "delete-series") {
       if (Boolean(archived) !== Boolean(now)) {
         await advanceWorkProcessArchiveFence(tx);
         await update();
@@ -80,24 +91,45 @@ export async function changeWorkProcessArchive(input: { kind: ArchiveKind; id: s
     }
     if (!archived) return { status: 409, error: "Archivieren Sie den Inhalt vor dem endgültigen Löschen." };
 
+    if (action === "delete-series") {
+      seriesEntries = await tx.practiceCatalogEntry.findMany({
+        where: { catalog_case_id: seriesId, practice_id: practiceId },
+        select: { id: true, version: true, archived_at: true },
+      });
+      if (!seriesEntries.length || seriesEntries.some((entry) => !entry.archived_at)) {
+        return { status: 409, error: "Zum gemeinsamen Löschen müssen alle Fassungen dieser Reihe archiviert sein." };
+      }
+    }
+
+    const targetIds = action === "delete-series" ? seriesEntries.map((entry) => entry.id) : [id];
     const uses = await tx.$queryRaw<Use[]>`
       SELECT DISTINCT location, id, title, practice_id FROM work_process_references
-      WHERE kind = ${kind} AND target = ${id}
+      WHERE kind = ${kind} AND target IN (${Prisma.join(targetIds)})
       ORDER BY location, title, id`;
-    if (seriesId) {
-      const versions = await tx.practiceCatalogEntry.findMany({
-        where: { catalog_case_id: seriesId, practice_id: practiceId, id: { not: id } },
-        select: { id: true, title: true, version: true },
-      });
-      for (const version of versions) uses.push({ location: "Versionsreihe", id: version.id, title: `${version.title} (Fassung ${version.version})`, practice_id: practiceId ?? null });
-    }
     if (uses.length) {
-      const visibleUses = new Set(uses.map(({ location, title, practice_id }) =>
-        practiceId && practice_id === practiceId && title ? `${location}: ${title}` : location));
-      return { status: 409, error: "Der Inhalt kann nicht gelöscht werden. Er wird noch verwendet:", uses: [...visibleUses] };
+      const visibleUses = new Map<string, VisibleUse>();
+      for (const use of uses) {
+        const ownUse = practiceId && use.practice_id === practiceId;
+        const label = ownUse && use.title ? `${use.location}: ${use.title}` : use.location;
+        const href = ownUse ? use.location === "Prozesskette" ? `/practice/chains/${use.id}`
+          : use.location === "Gespeicherter Plan" ? `/office/organization-plans/${use.id}/team`
+          : use.location === "Entwurf" || use.location === "Überarbeitungsentwurf" ? "/workflow-cases"
+          : use.location === "Veröffentlichte Fassung" ? "/practice/catalog"
+          : use.location === "Aufgabenpaket" || use.location === "Organisationsvorlage" || use.location === "Organisationsregel" || use.location === "Aufgabenprofil"
+            ? "/practice/organization" : undefined : undefined;
+        visibleUses.set(`${label}:${href ?? ""}`, { label, ...(href ? { href } : {}) });
+      }
+      return { status: 409, error: "Der Inhalt kann nicht gelöscht werden. Er wird noch verwendet:", uses: [...visibleUses.values()] };
     }
     await advanceWorkProcessArchiveFence(tx);
-    await remove();
+    if (action === "delete-series") {
+      await tx.deletedPracticeCatalogVersion.createMany({ data: seriesEntries.map((entry) => ({
+        practice_id: practiceId!, catalog_case_id: seriesId!, version: entry.version,
+      })) });
+      await tx.practiceCatalogEntry.deleteMany({ where: { practice_id: practiceId, id: { in: targetIds } } });
+    } else {
+      await remove();
+    }
     return { status: 200 };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 }

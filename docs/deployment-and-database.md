@@ -211,6 +211,17 @@ For a release that requires a database change:
 7. Push the approved release to `main`; verify Vercel Production is `Ready` for
    the expected commit. Clean up temporary runners and secret files.
 
+For `20261231000000_reserve_deleted_catalog_versions`, the approved SQL hash
+was `22eb096c00fdfb962265d871de5215c15530b48f1737ca655d7b306412aa50ad`.
+It was applied on 2026-12-31 with the existing Vercel Sandbox/Neon-pooler
+procedure: acquire Prisma's transaction-scoped advisory lock, execute the
+exact migration SQL and insert its history row in the same transaction, with
+`lock_timeout = '3s'` and `statement_timeout = '30s'`. A read-only postflight
+confirmed the finished checksum, schema objects, zero test tombstones, and
+unchanged production-data fingerprints. Concurrent delete/publish behavior
+was exercised only on synthetic temporary tables. Production remained on
+commit `700fec51b05a5032291c11b7caa5735c18abb9e7`; no deployment was triggered.
+
 ## Phase 2 planning migration sequence (prepared)
 
 The prepared Phase 2 planning migrations are ordered by timestamp:

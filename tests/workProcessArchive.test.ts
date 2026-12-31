@@ -12,7 +12,8 @@ jest.mock("@/lib/prisma", () => ({ prisma: {
   libraryCaseProfile: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn(), delete: jest.fn() },
   deletedLibraryCaseProfile: { findUnique: jest.fn(), create: jest.fn() },
   workflowSession: { findFirst: jest.fn(), update: jest.fn(), delete: jest.fn() },
-  practiceCatalogEntry: { findFirst: jest.fn(), findMany: jest.fn(), update: jest.fn(), delete: jest.fn() },
+  practiceCatalogEntry: { findFirst: jest.fn(), findMany: jest.fn(), update: jest.fn(), delete: jest.fn(), deleteMany: jest.fn() },
+  deletedPracticeCatalogVersion: { create: jest.fn(), createMany: jest.fn() },
 } }));
 
 const db = jest.mocked(prisma, { shallow: false });
@@ -41,6 +42,7 @@ it("benötigt Praxisinhaberschaft und eine ausdrückliche Löschbestätigung", a
   auth.getCurrentPracticeRole.mockReturnValueOnce("ADMIN");
   expect((await request("draft", "archive")).status).toBe(403);
   expect((await request("draft", "delete")).status).toBe(400);
+  expect((await request("published", "delete-series")).status).toBe(400);
   expect(db.$transaction).not.toHaveBeenCalled();
 });
 
@@ -77,18 +79,20 @@ it("archiviert, stellt wieder her und löscht einen unbenutzten Entwurf erst nac
   expect(advanced).toBeLessThan(db.workflowSession.delete.mock.invocationCallOrder[0]);
 });
 
-it("schützt Ketten, Aufgabenpakete, historische Pläne und die Versionsreihe", async () => {
+it("schützt konkrete Verwendungen in Ketten, Aufgabenpaketen und historischen Plänen", async () => {
   db.practiceCatalogEntry.findFirst.mockResolvedValue({ archived_at: archivedAt, catalog_case_id: "reihe", snapshot: { ...draft, completedAt: archivedAt.toISOString() } } as never);
   db.practiceCatalogEntry.findMany.mockResolvedValue([{ id: "old", title: "Aufnahme", version: 1 }] as never);
   db.$queryRaw.mockResolvedValue([
-    { location: "Prozesskette", title: "Empfang", practice_id: "practice" },
-    { location: "Aufgabenpaket", title: "Frühdienst", practice_id: "practice" },
-    { location: "Gespeicherter Plan", title: "Vorwochenplan", practice_id: "practice" },
+    { location: "Prozesskette", id: "chain-1", title: "Empfang", practice_id: "practice" },
+    { location: "Aufgabenpaket", id: "group-1", title: "Frühdienst", practice_id: "practice" },
+    { location: "Gespeicherter Plan", id: "plan-1", title: "Vorwochenplan", practice_id: "practice" },
   ]);
   const result = await request("published", "delete", true);
   expect(result.status).toBe(409);
   expect((await result.json()).uses).toEqual([
-    "Prozesskette: Empfang", "Aufgabenpaket: Frühdienst", "Gespeicherter Plan: Vorwochenplan", "Versionsreihe: Aufnahme (Fassung 1)",
+    { label: "Prozesskette: Empfang", href: "/practice/chains/chain-1" },
+    { label: "Aufgabenpaket: Frühdienst", href: "/practice/organization" },
+    { label: "Gespeicherter Plan: Vorwochenplan", href: "/office/organization-plans/plan-1/team" },
   ]);
   expect(db.practiceCatalogEntry.delete).not.toHaveBeenCalled();
   expect(db.$executeRaw).toHaveBeenCalledTimes(1);
@@ -99,11 +103,74 @@ it("zeigt der zentralen Redaktion keine Praxistitel und hinterlegt beim Löschen
   db.$queryRaw.mockResolvedValueOnce([{ location: "Entwurf", title: "Vertraulich", practice_id: "practice" }]);
   const blocked = await request("template", "delete", true);
   expect(blocked.status).toBe(409);
-  expect((await blocked.json()).uses).toEqual(["Entwurf"]);
+  expect((await blocked.json()).uses).toEqual([{ label: "Entwurf" }]);
   expect(db.libraryCaseProfile.delete).not.toHaveBeenCalled();
   expect((await request("template", "delete", true)).status).toBe(200);
   expect(db.deletedLibraryCaseProfile.create).toHaveBeenCalledWith({ data: { id: "id" } });
   expect(db.libraryCaseProfile.delete).toHaveBeenCalledWith({ where: { id: "id" } });
+});
+
+it("löscht eine archivierte ungenutzte Fassung einzeln und reserviert ihre Nummer", async () => {
+  db.practiceCatalogEntry.findFirst.mockResolvedValue({ archived_at: archivedAt, catalog_case_id: "reihe", version: 4, snapshot: { ...draft, completedAt: archivedAt.toISOString() } } as never);
+  db.practiceCatalogEntry.findMany.mockResolvedValue([{ id: "sibling", version: 3, archived_at: archivedAt }] as never);
+  expect((await request("published", "delete", true)).status).toBe(200);
+  expect(db.deletedPracticeCatalogVersion.create).toHaveBeenCalledWith({ data: { practice_id: "practice", catalog_case_id: "reihe", version: 4 } });
+  expect(db.practiceCatalogEntry.delete).toHaveBeenCalledWith({ where: { id: "id" } });
+  expect(db.deletedPracticeCatalogVersion.create.mock.invocationCallOrder[0]).toBeLessThan(db.practiceCatalogEntry.delete.mock.invocationCallOrder[0]);
+  expect(db.practiceCatalogEntry.findMany).not.toHaveBeenCalled();
+  expect(db.practiceCatalogEntry.deleteMany).not.toHaveBeenCalled();
+  expect(db.practiceCatalogEntry.update).not.toHaveBeenCalled();
+});
+
+it("löscht eine vollständige archivierte Reihe atomar und reserviert alle Fassungsnummern", async () => {
+  db.practiceCatalogEntry.findFirst.mockResolvedValue({ archived_at: archivedAt, catalog_case_id: "reihe", version: 2, snapshot: { ...draft, completedAt: archivedAt.toISOString() } } as never);
+  db.practiceCatalogEntry.findMany.mockResolvedValue([
+    { id: "version-1", version: 1, archived_at: archivedAt },
+    { id: "version-2", version: 2, archived_at: archivedAt },
+  ] as never);
+
+  expect((await request("published", "delete-series", true)).status).toBe(200);
+  expect(db.deletedPracticeCatalogVersion.createMany).toHaveBeenCalledWith({ data: [
+    { practice_id: "practice", catalog_case_id: "reihe", version: 1 },
+    { practice_id: "practice", catalog_case_id: "reihe", version: 2 },
+  ] });
+  expect(db.practiceCatalogEntry.deleteMany).toHaveBeenCalledWith({ where: { practice_id: "practice", id: { in: ["version-1", "version-2"] } } });
+  expect(db.deletedPracticeCatalogVersion.createMany.mock.invocationCallOrder[0]).toBeLessThan(db.practiceCatalogEntry.deleteMany.mock.invocationCallOrder[0]);
+  expect(db.practiceCatalogEntry.update).not.toHaveBeenCalled();
+  expect(db.$executeRaw.mock.calls.slice(-2).map(([statement]) => Array.from(statement as TemplateStringsArray).join(""))).toEqual([
+    "SELECT work_process_lock()", "SELECT work_process_lock(true)",
+  ]);
+});
+
+it("blockiert eine vollständige Reihe bei einer echten Referenz ohne Teiländerung", async () => {
+  db.practiceCatalogEntry.findFirst.mockResolvedValue({ archived_at: archivedAt, catalog_case_id: "reihe", version: 2, snapshot: { ...draft, completedAt: archivedAt.toISOString() } } as never);
+  db.practiceCatalogEntry.findMany.mockResolvedValue([
+    { id: "version-1", version: 1, archived_at: archivedAt },
+    { id: "version-2", version: 2, archived_at: archivedAt },
+  ] as never);
+  db.$queryRaw.mockResolvedValue([{ location: "Überarbeitungsentwurf", id: "draft-1", title: "Überarbeitung", practice_id: "practice" }]);
+
+  const result = await request("published", "delete-series", true);
+  expect(result.status).toBe(409);
+  expect((await result.json()).uses).toEqual([{ label: "Überarbeitungsentwurf: Überarbeitung", href: "/workflow-cases" }]);
+  expect(db.deletedPracticeCatalogVersion.createMany).not.toHaveBeenCalled();
+  expect(db.practiceCatalogEntry.deleteMany).not.toHaveBeenCalled();
+  expect(db.$executeRaw).toHaveBeenCalledTimes(1);
+});
+
+it("blockiert Reihenlöschung bei nicht archivierten Fassungen ohne Teiländerung", async () => {
+  db.practiceCatalogEntry.findFirst.mockResolvedValue({ archived_at: archivedAt, catalog_case_id: "reihe", version: 2, snapshot: { ...draft, completedAt: archivedAt.toISOString() } } as never);
+  db.practiceCatalogEntry.findMany.mockResolvedValue([
+    { id: "version-1", version: 1, archived_at: archivedAt },
+    { id: "version-2", version: 2, archived_at: null },
+  ] as never);
+
+  const result = await request("published", "delete-series", true);
+  expect(result.status).toBe(409);
+  expect((await result.json()).error).toContain("alle Fassungen");
+  expect(db.deletedPracticeCatalogVersion.createMany).not.toHaveBeenCalled();
+  expect(db.practiceCatalogEntry.deleteMany).not.toHaveBeenCalled();
+  expect(db.$executeRaw).toHaveBeenCalledTimes(1);
 });
 
 it("legt beim Archivieren einer statischen Vorlage einen archivierten Datenbankstand an", async () => {

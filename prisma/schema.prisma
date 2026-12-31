@@ -1593,6 +1593,14 @@ model PracticeCatalogEntry {
   @@index([source_session_id])
 }
 
+model DeletedPracticeCatalogVersion {
+  practice_id     String
+  catalog_case_id String
+  version         Int
+
+  @@id([catalog_case_id, version])
+}
+
 /// Praxisindividuelle Verbindung veröffentlichter, versionsgebundener Praxisfälle.
 /// Die JSON-Definition enthält ausschließlich explizite Praxisentscheidungen;
 /// sie wird nicht automatisch in einen operativen Runner übersetzt.

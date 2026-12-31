@@ -18,10 +18,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ kin
   }
   const body: unknown = await req.json().catch(() => null);
   const action = body && typeof body === "object" && "action" in body ? body.action : null;
-  if (action !== "archive" && action !== "restore" && action !== "delete") {
+  if (action !== "archive" && action !== "restore" && action !== "delete" && action !== "delete-series") {
     return NextResponse.json({ error: "Ungültige Aktion." }, { status: 400 });
   }
-  if (action === "delete" && (!body || typeof body !== "object" || !("confirm" in body) || body.confirm !== true)) {
+  if ((action === "delete" || action === "delete-series") && (!body || typeof body !== "object" || !("confirm" in body) || body.confirm !== true)) {
     return NextResponse.json({ error: "Bestätigen Sie das endgültige Löschen." }, { status: 400 });
   }
   try {

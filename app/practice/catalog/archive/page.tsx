@@ -11,11 +11,22 @@ export default async function PracticeProcessArchivePage() {
   if (!account || !practiceId || getCurrentPracticeRole(account) !== "OWNER") redirect("/practice/catalog");
   const [sessions, entries, otherVersions] = await Promise.all([
     prisma.workflowSession.findMany({ where: { owner_practice_id: practiceId, archived_at: { not: null } }, orderBy: { title: "asc" }, select: { id: true, title: true, process_snapshot: true } }),
-    prisma.practiceCatalogEntry.findMany({ where: { practice_id: practiceId, archived_at: { not: null } }, orderBy: [{ title: "asc" }, { version: "desc" }], select: { id: true, title: true, version: true, snapshot: true } }),
+    prisma.practiceCatalogEntry.findMany({ where: { practice_id: practiceId }, orderBy: [{ title: "asc" }, { version: "desc" }], select: { id: true, title: true, version: true, catalog_case_id: true, archived_at: true, snapshot: true } }),
     prisma.practiceCatalogEntry.findMany({ where: { practice_id: practiceId, archived_at: null, OR: [{ is_catalog_active: false }, { is_current_version: false }] }, orderBy: [{ title: "asc" }, { version: "desc" }], select: { id: true, title: true, version: true, snapshot: true } }),
   ]);
   const drafts = sessions.filter(({ process_snapshot }) => isPracticeWorkflowDraftSnapshot(process_snapshot));
-  const published = entries.filter(({ snapshot }) => isPublishedPracticeWorkflowSnapshot(snapshot));
+  const allPublished = entries.filter(({ snapshot }) => isPublishedPracticeWorkflowSnapshot(snapshot));
+  const published = allPublished.filter(({ archived_at }) => archived_at !== null);
+  const versionsBySeries = new Map<string, typeof allPublished>();
+  for (const entry of allPublished) {
+    const versions = versionsBySeries.get(entry.catalog_case_id) ?? [];
+    versions.push(entry);
+    versionsBySeries.set(entry.catalog_case_id, versions);
+  }
+  const seriesDeleteEntryId = new Map<string, string>();
+  for (const versions of versionsBySeries.values()) {
+    if (versions.every(({ archived_at }) => archived_at !== null)) seriesDeleteEntryId.set(versions[0].catalog_case_id, versions[0].id);
+  }
   const prior = otherVersions.filter(({ snapshot }) => isPublishedPracticeWorkflowSnapshot(snapshot));
   return <main>
     <Link href="/practice/catalog">Prozessbibliothek</Link>
@@ -28,8 +39,8 @@ export default async function PracticeProcessArchivePage() {
     </section>
     <section>
       <h2>Veröffentlichte Fassungen</h2>
-      {published.length ? <ul>{published.map(({ id, title, version }) => <li key={id}>
-        <Link href={`/practice/catalog/${id}`}>{title} (Fassung {version})</Link><ProcessArchiveActions kind="published" id={id} archived />
+      {published.length ? <ul>{published.map(({ id, title, version, catalog_case_id }) => <li key={id}>
+        <Link href={`/practice/catalog/${id}`}>{title} (Fassung {version})</Link><ProcessArchiveActions kind="published" id={id} archived allowSeriesDelete={seriesDeleteEntryId.get(catalog_case_id) === id} />
       </li>)}</ul> : <p>Keine archivierten Fassungen.</p>}
     </section>
     {prior.length > 0 && <section>
