@@ -45,7 +45,8 @@ export default function ChainEditor({ chain, entries, discovery, approvals }: Pr
   const [issues, setIssues] = useState<{ path: string; message: string }[]>([]);
   const [saving, setSaving] = useState(false);
   const [approvalError, setApprovalError] = useState<string | null>(null);
-  const readOnly = chain.status !== "DRAFT";
+  const [uses, setUses] = useState<{ label: string; href?: string }[]>([]);
+  const readOnly = status !== "DRAFT";
 
   const entryTitle = new Map(entries.map((entry) => [entry.id, `${entry.title} · Fassung ${entry.version}${entry.archived_at ? " · Archiviert" : ""}`]));
   const stepTitle = (stepId: string) => {
@@ -182,6 +183,7 @@ export default function ChainEditor({ chain, entries, discovery, approvals }: Pr
         setError(data.error ?? "Kette konnte nicht deaktiviert werden.");
         return;
       }
+      setStatus("DEACTIVATED");
       router.refresh();
     } catch {
       setError("Netzwerkfehler.");
@@ -212,6 +214,32 @@ export default function ChainEditor({ chain, entries, discovery, approvals }: Pr
       return;
     }
     router.refresh();
+  }
+
+  async function deleteChain() {
+    if (!window.confirm("Diese Prozesskette endgültig löschen? Enthaltene Arbeitsprozesse und Checkpoints bleiben erhalten.")) return;
+    setSaving(true);
+    setError(null);
+    setUses([]);
+    try {
+      const response = await fetch(`/api/practice-chains/${chain.id}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: true }),
+      });
+      const data = await response.json() as { ok?: boolean; error?: string; uses?: { label: string; href?: string }[] };
+      if (!response.ok || !data.ok) {
+        setError(data.error ?? "Prozesskette konnte nicht gelöscht werden.");
+        setUses(data.uses ?? []);
+        return;
+      }
+      router.push("/practice/chains");
+      router.refresh();
+    } catch {
+      setError("Netzwerkfehler.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -318,18 +346,28 @@ export default function ChainEditor({ chain, entries, discovery, approvals }: Pr
       )}
 
       <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
-        {chain.status === "READY" ? (
+        {status === "READY" ? (
           <>
             <button type="button" onClick={() => void createRevision()} disabled={saving}>Neue Entwurfsversion erstellen</button>
             <button type="button" onClick={() => void deactivate()} disabled={saving}>Deaktivieren</button>
           </>
-        ) : chain.status === "DRAFT" ? (
+        ) : status === "DRAFT" ? (
           <>
             <button type="button" onClick={() => void save("DRAFT")} disabled={saving}>Entwurf speichern</button>
             <button type="button" onClick={() => void save("READY")} disabled={saving}>Als einsatzbereit markieren</button>
+            <button type="button" onClick={() => void deleteChain()} disabled={saving}>Entwurf löschen</button>
           </>
+        ) : status === "DEACTIVATED" ? (
+          <button type="button" onClick={() => void deleteChain()} disabled={saving}>Deaktivierte Kette löschen</button>
         ) : null}
-        {error && <p style={{ color: "#a00", margin: 0 }}>{error}</p>}
+        {error && (
+          <div role="alert" style={{ color: "#a00", margin: 0 }}>
+            <p style={{ margin: 0 }}>{error}</p>
+            {!!uses.length && <ul>{uses.map((use, index) => (
+              <li key={`${use.label}:${index}`}>{use.href ? <Link href={use.href}>{use.label}</Link> : use.label}</li>
+            ))}</ul>}
+          </div>
+        )}
       </div>
     </main>
   );

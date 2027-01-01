@@ -6,7 +6,9 @@ const mockPracticeCaseChain = {
   create: jest.fn(),
   update: jest.fn(),
   updateMany: jest.fn(),
+  delete: jest.fn(),
 };
+const mockTransactionQueryRaw = jest.fn();
 const mockPracticeCaseChainEntryApproval = {
   findMany: jest.fn(),
   findFirst: jest.fn(),
@@ -35,9 +37,12 @@ jest.mock("@/lib/prisma", () => ({
     practiceCatalogEntry: mockPracticeCatalogEntry,
     practiceCheckpointDefinition: mockPracticeCheckpointDefinition,
     $transaction: jest.fn(async (callback: (tx: unknown) => unknown) => callback({
+      practiceCaseChain: mockPracticeCaseChain,
       practiceCaseChainEntryApproval: mockPracticeCaseChainEntryApproval,
       practiceCaseChainConnectionApproval: mockPracticeCaseChainConnectionApproval,
       practiceCaseChainApprovalEvent: mockPracticeCaseChainApprovalEvent,
+      $queryRaw: (...args: unknown[]) => mockTransactionQueryRaw(...args),
+      $executeRaw: jest.fn(),
     })),
   },
 }));
@@ -54,7 +59,7 @@ jest.mock("@/lib/practiceProcesses/checkpointLibrary", () => ({
   listCheckpointsFromLib: jest.fn(),
 }));
 
-import { approvePracticeChainConnection, approvePracticeChainEntry, createPracticeChain, createPracticeChainRevision, deactivatePracticeChain, getApprovedPracticeChainContinuation, getPracticeChain, getReadyPracticeChainRunner, revokePracticeChainConnection, revokePracticeChainEntry, updatePracticeChain } from "@/lib/practiceChains/service";
+import { approvePracticeChainConnection, approvePracticeChainEntry, createPracticeChain, createPracticeChainRevision, deactivatePracticeChain, deletePracticeChain, getApprovedPracticeChainContinuation, getPracticeChain, getReadyPracticeChainRunner, revokePracticeChainConnection, revokePracticeChainEntry, updatePracticeChain } from "@/lib/practiceChains/service";
 import { validateChainDefinition } from "@/lib/practiceChains/validate";
 import { continueRunner, createRunnerState, followRunnerTarget, getRunnerContinuationStatus, goBackRunner } from "@/lib/practiceChains/runner";
 import type { RunnerChain } from "@/lib/practiceChains/runner";
@@ -64,6 +69,7 @@ import { PATCH as patchChain } from "@/app/api/practice-chains/[id]/route";
 import { POST as reviseChain } from "@/app/api/practice-chains/[id]/revision/route";
 import { GET as getRunner } from "@/app/api/practice-chains/[id]/runner/route";
 import { PATCH as deactivateChain } from "@/app/api/practice-chains/[id]/deactivate/route";
+import { DELETE as deleteChainRoute } from "@/app/api/practice-chains/[id]/route";
 import { DELETE as deleteApproval } from "@/app/api/practice-chains/[id]/approvals/route";
 import { getSessionAccount } from "@/lib/auth";
 import { NextRequest } from "next/server";
@@ -143,6 +149,7 @@ beforeEach(() => {
   mockPracticeCaseChain.findFirst.mockResolvedValue(row());
   mockPracticeCaseChain.findMany.mockResolvedValue([]);
   mockPracticeCaseChain.create.mockResolvedValue(row());
+  mockPracticeCaseChain.delete.mockResolvedValue(row());
   mockPracticeCaseChain.update.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => row(data));
   mockPracticeCaseChain.updateMany.mockResolvedValue({ count: 1 });
   mockPracticeCaseChainEntryApproval.findMany.mockResolvedValue([]);
@@ -155,6 +162,7 @@ beforeEach(() => {
   mockPracticeCaseChainConnectionApproval.update.mockResolvedValue({ id: "connection-approval" });
   mockPracticeCaseChainConnectionApproval.updateMany.mockResolvedValue({ count: 1 });
   mockPracticeCaseChainApprovalEvent.create.mockResolvedValue({ id: "approval-event" });
+  mockTransactionQueryRaw.mockResolvedValue([row()]);
 });
 
 describe("PracticeCaseChain service", () => {
@@ -507,6 +515,57 @@ describe("PracticeCaseChain service", () => {
       practiceId: PRACTICE_ID, sourceChainId: "source", sourceStepId: "step-2", sourceExitId: "answer-3", targetChainId: "target-v2", targetStepId: "step-2",
     })).resolves.toBeNull();
     expect(mockPracticeCaseChain.findFirst).not.toHaveBeenCalled();
+  });
+});
+
+describe("PracticeCaseChain deletion", () => {
+  it("löscht einen bestätigten Entwurf, ohne enthaltene Arbeitsprozesse anzufassen", async () => {
+    await expect(deletePracticeChain("chain-1", PRACTICE_ID)).resolves.toEqual({ status: 200 });
+    expect(mockPracticeCaseChain.delete).toHaveBeenCalledWith({ where: { id: "chain-1" } });
+    expect(mockPracticeCatalogEntry.findMany).not.toHaveBeenCalled();
+  });
+
+  it("verlangt vor dem Löschen einer einsatzbereiten Kette deren Deaktivierung", async () => {
+    mockTransactionQueryRaw.mockResolvedValue([row({ status: "READY" })]);
+    await expect(deletePracticeChain("chain-1", PRACTICE_ID)).resolves.toMatchObject({ status: 409, error: expect.stringContaining("deaktiviert") });
+    expect(mockPracticeCaseChain.delete).not.toHaveBeenCalled();
+  });
+
+  it("blockiert aktive Einstiege und Anschlüsse mit verständlichen Verwendungsorten", async () => {
+    mockTransactionQueryRaw.mockResolvedValue([row({ status: "DEACTIVATED" })]);
+    mockPracticeCaseChainEntryApproval.findMany.mockResolvedValue([{ practice_id: PRACTICE_ID }]);
+    mockPracticeCaseChainConnectionApproval.findMany.mockResolvedValue([{
+      practice_id: PRACTICE_ID, source_chain_id: "other-chain", target_chain_id: "chain-1",
+    }]);
+    mockPracticeCaseChain.findMany.mockResolvedValue([{ id: "other-chain", name: "Anschlusskette" }]);
+
+    await expect(deletePracticeChain("chain-1", PRACTICE_ID)).resolves.toMatchObject({
+      status: 409,
+      uses: expect.arrayContaining([
+        expect.objectContaining({ label: expect.stringContaining("Einstieg"), href: "/practice/chains/chain-1" }),
+        expect.objectContaining({ label: "Aktiver Anschluss aus „Anschlusskette“", href: "/practice/chains/other-chain" }),
+      ]),
+    });
+    expect(mockPracticeCaseChain.delete).not.toHaveBeenCalled();
+  });
+
+  it("lässt Versionsreihen und widerrufene Freigaben die Löschung nicht blockieren", async () => {
+    mockTransactionQueryRaw.mockResolvedValue([row({ status: "DEACTIVATED", source_chain_id: "parent-chain" })]);
+    await expect(deletePracticeChain("chain-1", PRACTICE_ID)).resolves.toEqual({ status: 200 });
+    expect(mockPracticeCaseChain.delete).toHaveBeenCalledWith({ where: { id: "chain-1" } });
+  });
+
+  it("verlangt eine ausdrückliche Bestätigung an der DELETE-Route", async () => {
+    const response = await deleteChainRoute(request("/api/practice-chains/chain-1", "DELETE"), { params: Promise.resolve({ id: "chain-1" }) });
+    expect(response.status).toBe(400);
+    expect(mockPracticeCaseChain.delete).not.toHaveBeenCalled();
+  });
+
+  it("verweigert nicht berechtigten Nutzern die DELETE-Route", async () => {
+    mockRequirePracticeCatalogAccess.mockResolvedValueOnce({ account: null, error: new Response(null, { status: 403 }) });
+    const response = await deleteChainRoute(request("/api/practice-chains/chain-1", "DELETE", { confirm: true }), { params: Promise.resolve({ id: "chain-1" }) });
+    expect(response.status).toBe(403);
+    expect(mockTransactionQueryRaw).not.toHaveBeenCalled();
   });
 });
 

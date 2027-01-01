@@ -8,6 +8,7 @@ import type {
 } from "./types";
 import type { RunnerChain } from "./runner";
 import { isPublishedPracticeWorkflowSnapshot } from "@/lib/practiceProcesses/workflowSnapshot";
+import { lockWorkProcesses } from "@/lib/practiceProcesses/archive";
 import { discoverPracticeChainSegments, findAttachmentCandidates, getSegmentTerminalCatalogEntryIds, type PracticeChainSegment } from "./discovery";
 
 const EMPTY_DEFINITION: PracticeCaseChainDefinition = {
@@ -118,6 +119,76 @@ export async function deactivatePracticeChain(id: string, practiceId: string) {
   if (!existing) throw Object.assign(new Error("Kette nicht gefunden oder kein Zugriff."), { statusCode: 404 });
   if (existing.status === "DEACTIVATED") return existing;
   throw Object.assign(new Error("Nur einsatzbereite Ketten können deaktiviert werden."), { statusCode: 409 });
+}
+
+export async function deletePracticeChain(id: string, practiceId: string) {
+  return prisma.$transaction(async (tx) => {
+    const [chain] = await tx.$queryRaw<Array<{ id: string; name: string; status: string }>>`
+      SELECT id, name, status FROM "PracticeCaseChain"
+      WHERE id = ${id} AND practice_id = ${practiceId}
+      FOR UPDATE`;
+    if (!chain) return { status: 404, error: "Kette nicht gefunden oder kein Zugriff." };
+    if (chain.status === "READY") {
+      return { status: 409, error: "Einsatzbereite Prozessketten müssen zuerst deaktiviert werden." };
+    }
+    if (chain.status !== "DRAFT" && chain.status !== "DEACTIVATED") {
+      return { status: 409, error: "Diese Prozesskette kann in ihrem aktuellen Status nicht gelöscht werden." };
+    }
+
+    await lockWorkProcesses(tx);
+
+    const [entryApprovals, connections] = await Promise.all([
+      tx.practiceCaseChainEntryApproval.findMany({ where: { chain_id: id, revoked_at: null }, select: { practice_id: true } }),
+      tx.practiceCaseChainConnectionApproval.findMany({
+        where: { revoked_at: null, OR: [{ source_chain_id: id }, { target_chain_id: id }] },
+        select: { practice_id: true, source_chain_id: true, target_chain_id: true },
+      }),
+    ]);
+    const relatedChainIds = [...new Set(connections.flatMap((connection) => [
+      connection.source_chain_id,
+      connection.target_chain_id,
+    ]).filter((chainId) => chainId !== id))];
+    const relatedChains = relatedChainIds.length
+      ? await tx.practiceCaseChain.findMany({
+          where: { id: { in: relatedChainIds }, practice_id: practiceId },
+          select: { id: true, name: true },
+        })
+      : [];
+    const nameById = new Map(relatedChains.map((related) => [related.id, related.name]));
+    const uses: Array<{ label: string; href?: string }> = [];
+
+    if (entryApprovals.some((approval) => approval.practice_id === practiceId)) {
+      uses.push({ label: "Freigegebener Einstieg in dieser Prozesskette", href: `/practice/chains/${id}` });
+    }
+    if (entryApprovals.some((approval) => approval.practice_id !== practiceId)) {
+      uses.push({ label: "Freigegebener Einstieg einer weiteren Praxis" });
+    }
+    for (const connection of connections) {
+      if (connection.source_chain_id === id && connection.target_chain_id === id) continue;
+      const sourceIsCurrent = connection.source_chain_id === id;
+      const relatedId = sourceIsCurrent ? connection.target_chain_id : connection.source_chain_id;
+      const relatedName = nameById.get(relatedId);
+      if (connection.practice_id !== practiceId || !relatedName) {
+        uses.push({ label: "Aktiver Anschluss einer weiteren Praxis" });
+      } else if (sourceIsCurrent) {
+        uses.push({ label: `Aktiver Anschluss zu „${relatedName}“`, href: `/practice/chains/${id}` });
+      } else {
+        uses.push({ label: `Aktiver Anschluss aus „${relatedName}“`, href: `/practice/chains/${relatedId}` });
+      }
+    }
+
+    const uniqueUses = [...new Map(uses.map((use) => [`${use.label}:${use.href ?? ""}`, use])).values()];
+    if (uniqueUses.length) {
+      return {
+        status: 409,
+        error: "Die Prozesskette kann noch nicht gelöscht werden. Nehmen Sie zuerst die aktiven Freigaben zurück:",
+        uses: uniqueUses,
+      };
+    }
+
+    await tx.practiceCaseChain.delete({ where: { id } });
+    return { status: 200 };
+  }, { isolationLevel: "ReadCommitted" });
 }
 
 function chainStepExists(definition: PracticeCaseChainDefinition, stepId: string) {

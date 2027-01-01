@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePracticeCatalogAccess } from "@/lib/authz";
 import { getCatalogOwnershipFilter } from "@/lib/practiceCatalog/scope";
-import { getPracticeChain, updatePracticeChain } from "@/lib/practiceChains/service";
+import { deletePracticeChain, getPracticeChain, updatePracticeChain } from "@/lib/practiceChains/service";
 import { parseChainDefinition } from "@/lib/practiceChains/validate";
 import type { ChainStatus } from "@/lib/practiceChains/types";
 
@@ -58,5 +58,27 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       { ok: false, error: error instanceof Error ? error.message : "Kette konnte nicht gespeichert werden.", issues: typed.issues },
       { status: typed.statusCode ?? 500 },
     );
+  }
+}
+
+export async function DELETE(req: NextRequest, { params }: Params) {
+  const access = await getPracticeId(req);
+  if (access.error) return access.error;
+  if (!access.practiceId) return NextResponse.json({ ok: false, error: "Kein Praxiskontext." }, { status: 403 });
+
+  const body: unknown = await req.json().catch(() => null);
+  if (!body || typeof body !== "object" || !("confirm" in body) || body.confirm !== true) {
+    return NextResponse.json({ ok: false, error: "Bestätigen Sie das endgültige Löschen." }, { status: 400 });
+  }
+
+  try {
+    const { id } = await params;
+    const { status, ...result } = await deletePracticeChain(id, access.practiceId);
+    return NextResponse.json({ ok: status === 200, ...result }, { status });
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "P2034") {
+      return NextResponse.json({ ok: false, error: "Die Kette wurde gleichzeitig geändert. Bitte laden Sie die Seite neu." }, { status: 409 });
+    }
+    throw error;
   }
 }
