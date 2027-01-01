@@ -1,7 +1,7 @@
 import { addDays, dateTimeInTimeZone, localDateTimeToInstant } from "./dates";
 import type { OrganizationPlanTaskInput } from "./organizationPlanSnapshot";
 import { contentKey, type OrganizationContentRef, type OrganizationRuleRef, type OrganizationWorkTimeFrame } from "@/lib/practiceOrganization/validation";
-import { planTaskSuitability, validDateKey, type OrganizationPlanDraft, type OrganizationPlanPersonSnapshot, type OrganizationPlanReplacement, type OrganizationPlanSnapshot, type OrganizationPlanWorkloadBaseline } from "./organizationPlanSnapshot";
+import { organizationChainStepContents, packageTaskInputs, planTaskSuitability, validDateKey, type OrganizationPlanDraft, type OrganizationPlanPersonSnapshot, type OrganizationPlanReplacement, type OrganizationPlanSnapshot, type OrganizationPlanWorkloadBaseline } from "./organizationPlanSnapshot";
 
 type Interval = { start: number; end: number };
 type ImpactReplacement = Omit<OrganizationPlanReplacement, "content"> & { content?: OrganizationPlanReplacement["content"] };
@@ -17,6 +17,7 @@ export type ImpactState = {
   rules?: OrganizationPlanSnapshot["organizationRules"];
   replacements?: ReadonlyMap<string, readonly ImpactReplacement[]>;
   contentTitles?: ReadonlyMap<string, string>;
+  chainContents?: ReadonlyMap<string, Parameters<typeof organizationChainStepContents>[0]>;
   unresolvedRuleRefs?: ReadonlySet<string>;
 };
 
@@ -222,7 +223,7 @@ export type ImpactCause = "missing_task_profile" | "pending_task_profile" | "wor
   "care_restricted" | "other_uncertainty";
 type Entry = {
   key: string; title: string; context?: string; date?: string; window: Interval | null; people: string[];
-  refs: string[]; groupId?: string; ref?: OrganizationContentRef; packageId: string; task?: boolean;
+  refs: string[]; groupId?: string; sourceGroupId?: string | null; ref?: OrganizationContentRef; packageId: string; task?: boolean;
   profileCategory?: "regular" | "additional";
   excludedAssigneeIds?: string[];
   flexible?: boolean;
@@ -248,10 +249,10 @@ function peopleDuring(entry: Entry, interval: Interval) {
 }
 
 function taskSuitability(state: ImpactState, entry: Entry, personId: string) {
-  return entry.ref ? planTaskSuitability(state.taskProfiles, personId, entry.ref, entry.profileCategory) : "included";
+  return entry.ref ? planTaskSuitability(state.taskProfiles, personId, entry.ref, entry.profileCategory, entry.sourceGroupId) : "included";
 }
 
-function refKey(ref: OrganizationRuleRef): string { return `${ref.kind}:${ref.id}`; }
+function refKey(ref: OrganizationRuleRef): string { return contentKey(ref); }
 
 function prepare(state: ImpactState, input: ImpactInput) {
   const entries: Entry[] = [];
@@ -345,6 +346,7 @@ function prepare(state: ImpactState, input: ImpactInput) {
     const personRange = coverage.get(id);
     return (personRange && covers(personRange, interval)) || (complete && (!coveredPeople || coveredPeople.has(id)) && covers(complete, interval)) ? "not_planned" : "unknown";
   };
+  const potentialGaps: { key: string; title: string; context: string; date?: string }[] = [];
   function addPackage(pkg: Pick<OrganizationPlanDraft["groups"][number], "id" | "content" | "tasks">, context: string, people: string[], refs: string[], window: Interval | null, date?: string, group?: OrganizationPlanDraft["groups"][number], assignments?: OrganizationPlanDraft["groups"][number]["functions"][number]["assignments"]) {
     const replacements = state.replacements?.get(pkg.id) ?? [];
     const groupId = group?.id;
@@ -357,18 +359,29 @@ function prepare(state: ImpactState, input: ImpactInput) {
       })(),
     }));
     const packageEntries = segments?.length ? segments : [{ key: "", people, window }];
-    const standard = new Set(pkg.content.map(contentKey));
-    const resolvedTasks = (pkg.tasks ?? []).filter((task) => !task.fromPackage || standard.has(contentKey(task.ref)));
+    const resolve = (ref: OrganizationContentRef) => state.chainContents?.get(contentKey(ref));
+    const steps = pkg.content.flatMap((ref) => organizationChainStepContents(resolve(ref) ?? ref) ?? []);
+    const optional = new Map(steps.filter((step) => step.required === false).map((step) => [contentKey(step), step]));
+    const resolvedTasks = packageTaskInputs(pkg.content, pkg.tasks, resolve).map((task) =>
+      !task.id && !task.ref.stepId ? { ...task, flexible: undefined } : task);
     const skipped = new Set(resolvedTasks.filter((task) => task.appliedAbsenceResponse?.outcome === "omit" ||
       task.appliedAbsenceResponse?.outcome === "alternative").map((task) => contentKey(task.ref)));
-    const tasks = resolvedTasks.filter((task) => !skipped.has(contentKey(task.ref)));
-    for (const ref of pkg.content) {
-      if (!skipped.has(contentKey(ref)) && !tasks.some((task) => task.fromPackage && contentKey(task.ref) === contentKey(ref))) {
-        tasks.push({ id: "", ref, context: "", fromPackage: true, assignedPersonId: null, startMinuteOfDay: null, endMinuteOfDay: null });
-      }
+    const replacedIds = new Set(resolvedTasks.flatMap((task) => task.replacesTaskId ? [task.replacesTaskId] : []));
+    const open = resolvedTasks.filter((task) => optional.has(contentKey(task.ref)) && !task.chainScheduled);
+    for (const task of open) {
+      if (skipped.has(contentKey(task.ref)) || replacedIds.has(task.id)) continue;
+      const step = optional.get(contentKey(task.ref))!;
+      const day = group ? taskDate(group, taskStart(task)) : date ?? input.startDate;
+      const frame = explicitTaskWindow(day, task, input.timeZone) ?? window ?? windowFor(day, 0, 1439, input.timeZone);
+      const covered = state.people.some(({ id }) => !task.excludedAssigneeIds?.includes(id) &&
+        planTaskSuitability(state.taskProfiles, id, task.ref, "regular", group?.sourceGroupId) === "included" &&
+        frame && work.get(id)?.some((range) => intersection(range, frame)));
+      if (!covered) potentialGaps.push({ key: `${pkg.id}:${contentKey(task.ref)}`, title: step.title, context, date });
     }
+    const tasks = resolvedTasks.filter((task) => !open.includes(task) && !skipped.has(contentKey(task.ref)) && !(task.ref.stepId && replacedIds.has(task.id)) &&
+      !(task.replacesTaskId && open.some((original) => original.id === task.replacesTaskId)));
     const rosterOnly = group?.id === pkg.id && group.functions.length > 0 && group.packagePersonId === undefined;
-    const omissionOnly = skipped.size > 0 && !tasks.length && pkg.content.every((ref) => skipped.has(contentKey(ref)));
+    const omissionOnly = !tasks.length && (open.length > 0 || (skipped.size > 0 && resolvedTasks.every((task) => skipped.has(contentKey(task.ref)))));
     if (!omissionOnly && (segments?.length || (!tasks.length && !rosterOnly) || tasks.some((task) => !task.timing && !isFlexible(task) && task.startMinuteOfDay === null))) {
       for (const segment of packageEntries) entries.push({ key: `package:${pkg.id}${segment.key ? `:${segment.key}` : ""}`, title: context,
         date, window: segment.window, people: segment.people, refs, packageId: pkg.id, groupId, replacements: replacements.filter((rule) => !rule.task) });
@@ -394,7 +407,7 @@ function prepare(state: ImpactState, input: ImpactInput) {
           appliedAbsenceResponse: task.appliedAbsenceResponse,
           excludedAssigneeIds: task.excludedAssigneeIds,
           staffing: !task.assignedPersonId && !task.replacementId && !task.needsReassignment && currentSegments?.length ? currentSegments : undefined,
-          people: [...new Set(taskSegments.flatMap((segment) => segment.people))], groupId, packageId: pkg.id, flexible, requiredWindow,
+          people: [...new Set(taskSegments.flatMap((segment) => segment.people))], groupId, sourceGroupId: group?.sourceGroupId, packageId: pkg.id, flexible, requiredWindow,
           minimum: task.timing && task.timing.mode !== "flexible" ? task.timing.minimum : undefined, point: task.timing?.mode === "point",
           replacements: replacements.filter((rule) => !rule.task || contentKey(rule.task) === key),
         });
@@ -408,7 +421,7 @@ function prepare(state: ImpactState, input: ImpactInput) {
         profileCategory: task.fromPackage ? "regular" : "additional",
         appliedAbsenceResponse: task.appliedAbsenceResponse,
         excludedAssigneeIds: task.excludedAssigneeIds,
-        groupId, packageId: pkg.id, flexible: task.flexible ?? false,
+        groupId, sourceGroupId: group?.sourceGroupId, packageId: pkg.id, flexible: task.flexible ?? false,
         people: segment.people, replacements: replacements.filter((rule) => !rule.task || contentKey(rule.task) === key),
       });
     }
@@ -468,7 +481,7 @@ function prepare(state: ImpactState, input: ImpactInput) {
   }
   const prerequisites = (refs: string[]) => (state.rules ?? []).flatMap(({ definition }) =>
     definition.type === "prerequisite_check" && (!definition.scope || refs.includes(refKey(definition.scope))) ? [definition.instruction] : []);
-  return { entries, byRef, byPerson, availability, display, prerequisites, minimumWindows, contractViolations };
+  return { entries, byRef, byPerson, availability, display, prerequisites, minimumWindows, contractViolations, potentialGaps };
 }
 
 function fixedDuring(entries: Entry[], interval: Interval) {
@@ -616,7 +629,7 @@ function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interv
   return result;
 }
 
-export function analyzeOrganizationImpact(input: ImpactInput): { findings: ImpactFinding[]; manualChecks: { id: string; instruction: string; scope?: string; unresolved: boolean }[]; missing: string[] } {
+export function analyzeOrganizationImpact(input: ImpactInput): { findings: ImpactFinding[]; potentialGaps?: { key: string; title: string; context: string; date?: string }[]; manualChecks: { id: string; instruction: string; scope?: string; unresolved: boolean }[]; missing: string[] } {
   const { intervals, beforeRange, afterRange } = comparisonIntervals(input);
   const missing: string[] = [];
   if (!afterRange) return { findings: [], manualChecks: [], missing: ["Der Planungszeitraum ist nicht eindeutig bestimmbar."] };
@@ -759,5 +772,5 @@ export function analyzeOrganizationImpact(input: ImpactInput): { findings: Impac
       })) : undefined,
     }, changed ? "changed" : "uncertain", entry.window ?? undefined, undefined, changed && prior ? before?.display(prior.people) : undefined);
   }
-  return { findings, manualChecks, missing };
+  return { findings, manualChecks, missing, ...(after.potentialGaps.length ? { potentialGaps: after.potentialGaps } : {}) };
 }

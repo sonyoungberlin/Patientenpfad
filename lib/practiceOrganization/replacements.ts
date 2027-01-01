@@ -10,6 +10,7 @@ export function templateReplacements(structure: OrganizationTemplateStructure | 
 export async function validateReplacementReferences(practiceId: string, rules: OrganizationReplacement[], previous: OrganizationReplacement[] = []) {
   const additions = rules.filter((rule) => !previous.some((old) => JSON.stringify(old) === JSON.stringify(rule)));
   if (!additions.length) return true;
+  if (additions.some(({ action, task }) => action?.kind === "chain" || (task?.kind === "chain" && !task.stepId))) return false;
   const groups = [...new Set(additions.flatMap(({ groupId }) => groupId ? [groupId] : []))];
   const areas = [...new Set(additions.flatMap(({ areaId }) => areaId ? [areaId] : []))];
   const [validContent, existingGroups, existingAreas] = await Promise.all([

@@ -6,7 +6,8 @@ import type { PlanningDataResult } from "@/lib/office/planning/types";
 import { contentKey, contentReference, contentVersionKey, formatClockTime, parseReplacements, resolveGroupContent, type OrganizationContentRef, type OrganizationTemplateStructure, type OrganizationWorkTimeFrame } from "@/lib/practiceOrganization/validation";
 import { organizationContentLabel } from "@/components/practice/OrganizationContentPicker";
 import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
-import { createOrganizationPlanAssignmentBaseline, ORGANIZATION_PLAN_SNAPSHOT_VERSION, planTaskSuitability, validDateKey, type OrganizationPlanBaselineAction, type OrganizationPlanDraft, type OrganizationPlanDraftFunctionInput, type OrganizationPlanSnapshot, type OrganizationPlanStrategicVariant, type OrganizationPlanTask, type OrganizationPlanTaskInput, type OrganizationPlanTaskProfile, type OrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanSnapshot";
+import { createOrganizationPlanAssignmentBaseline, ORGANIZATION_PLAN_SNAPSHOT_VERSION, organizationChainStepContents, organizationPlanTaskKey, packageTaskInputs, planTaskSuitability, validDateKey, type OrganizationPlanBaselineAction, type OrganizationPlanDraft, type OrganizationPlanDraftFunctionInput, type OrganizationPlanSnapshot, type OrganizationPlanStrategicVariant, type OrganizationPlanTask, type OrganizationPlanTaskInput, type OrganizationPlanTaskProfile, type OrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanSnapshot";
+import { projectOrganizationChain } from "@/lib/practiceOrganization/chainProjection";
 import OrganizationPlanTasks, { type PlanReplacementOption } from "./OrganizationPlanTasks";
 import OrganizationPlanImpact from "./OrganizationPlanImpact";
 import OrganizationPlanWorkloadComparison from "./OrganizationPlanWorkloadComparison";
@@ -154,10 +155,10 @@ function slotTimingTasks(slot: OrganizationTemplateStructure["ungroupedFunctions
   return materializeTaskTimings(slot.taskTimings, content, content, newId);
 }
 
-function applyAbsenceToDraft(draft: OrganizationPlanDraft, startDate: string, absence: UserAbsence): OrganizationPlanDraft {
+function applyAbsenceToDraft(draft: OrganizationPlanDraft, startDate: string, absence: UserAbsence, chains?: ImpactState["chainContents"]): OrganizationPlanDraft {
   const absentOn = (date: string) => date >= absence.startDate && date <= absence.endDate;
   const openTasks = (pkg: GroupDraft | FunctionDraft, inherited: string[]): OrganizationPlanTaskInput[] => {
-    const tasks = pkg.tasks ?? [];
+    const tasks = packageTaskInputs(pkg.content, pkg.tasks, (ref) => chains?.get(contentKey(ref)));
     const inheritsAbsent = inherited.includes(absence.personId);
     const apply = (task: OrganizationPlanTaskInput): OrganizationPlanTaskInput => {
       if (task.assignedPersonId === absence.personId) return { ...task, assignedPersonId: null, needsReassignment: true,
@@ -167,12 +168,7 @@ function applyAbsenceToDraft(draft: OrganizationPlanDraft, startDate: string, ab
       return inherited.some((id) => !excludedAssigneeIds.includes(id)) ? { ...task, excludedAssigneeIds }
         : { ...task, excludedAssigneeIds, needsReassignment: true };
     };
-    const present = new Set(tasks.filter((task) => task.fromPackage).map((task) => contentKey(task.ref)));
-    return [...tasks.map(apply),
-      ...pkg.content.filter((ref) => inheritsAbsent && !present.has(contentKey(ref))).map((ref) => apply({
-        id: newId(), ref, context: "", startMinuteOfDay: null, endMinuteOfDay: null, flexible: true,
-        fromPackage: true, assignedPersonId: null,
-      }))];
+    return tasks.filter((task) => task.id || inheritsAbsent).map((task) => apply({ ...task, id: task.id || newId() }));
   };
   const openFunction = (fn: FunctionDraft): FunctionDraft => ({ ...fn, tasks: openTasks(fn,
     fn.assignedPersonId ? [fn.assignedPersonId] : fn.assignments?.map(({ personId }) => personId) ?? []) });
@@ -347,7 +343,8 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     return {
       plan: snapshotToDraft(base), people: [...people.values()].map((person) => ({ ...person, workTimeFrame: currentFrames.get(person.id) })), taskProfiles: base.taskProfiles, rules: base.organizationRules,
       work: base.strategicVariant ? { intervals: base.strategicVariant.sourceIntervals } : impactWorkFromBaseline(base.workloadBaseline),
-      contentTitles: new Map(content.map((item) => [`${item.kind}:${item.id}`, item.title])),
+      contentTitles: new Map(content.map((item) => [contentKey(item), item.title])),
+      chainContents: new Map(content.filter(({ kind, stepId }) => kind === "chain" && !stepId).map((item) => [contentKey(item), item])),
       unresolvedRuleRefs: new Set(content.filter((item) => item.notices.some((notice) => /^(Archiviert|Deaktiviert|Durch neuere .*ersetzt|Kettenschritte fehlen)/.test(notice)))
         .map((item) => `${item.kind}:${item.id}`)),
       replacements: new Map([...savedPackages].map(([id, pkg]) => [id, pkg.replacements ?? []])),
@@ -375,8 +372,16 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     return [...peopleById.values()];
   }, [catalog?.people, savedPackages, variant?.before.people, variant?.people]);
 
-  const operationalSnapshot = useMemo(() => userAbsence ? applyAbsenceToDraft(draft.snapshot, draft.startDate, userAbsence) : draft.snapshot,
-    [draft.snapshot, draft.startDate, userAbsence]);
+  const chainContents = useMemo(() => {
+    const chains = new Map((catalog?.library ?? []).filter(({ kind, stepId }) => kind === "chain" && !stepId).map((item) => [contentKey(item), item] as const));
+    const frozen = [...savedPackages.values()].flatMap(({ content }) => content);
+    for (const item of frozen) if (item.kind === "chain" && !item.stepId) chains.set(contentKey(item), {
+      ...item, version: item.version ?? undefined, selectable: false, availableForPlan: true,
+    });
+    return chains;
+  }, [catalog?.library, savedPackages]);
+  const operationalSnapshot = useMemo(() => userAbsence ? applyAbsenceToDraft(draft.snapshot, draft.startDate, userAbsence, chainContents) : draft.snapshot,
+    [draft.snapshot, draft.startDate, userAbsence, chainContents]);
   const operationalTasks = useMemo<OperationalTask[]>(() => {
     const areas = new Map((catalog?.areas ?? []).map((area) => [area.id, area.name]));
     const result: OperationalTask[] = [];
@@ -390,24 +395,35 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     }
     const appendPackage = (pkg: { id: string; content: OrganizationContentRef[]; tasks?: OrganizationPlanTaskInput[] }, groupName: string,
       date: string, areaIds: string[], inheritedIds: string[], sourceGroupId: string | null, assignments?: FunctionDraft["assignments"], groupStart?: number | null, groupEnd?: number | null) => {
-      const explicit = (pkg.tasks ?? []).filter((task) => !task.fromPackage || pkg.content.some((ref) => contentKey(ref) === contentKey(task.ref)));
-      const present = new Set(explicit.filter((task) => task.fromPackage).map((task) => contentKey(task.ref)));
-      const tasks = [...explicit, ...pkg.content.filter((ref) => !present.has(contentKey(ref))).map((ref): OrganizationPlanTaskInput => ({
-        id: "", ref, context: "", flexible: true, assignedPersonId: null, startMinuteOfDay: null, endMinuteOfDay: null, fromPackage: true,
-      }))];
+      const tasks = packageTaskInputs(pkg.content, pkg.tasks, (ref) => chainContents.get(contentKey(ref)));
       for (const task of tasks) {
-        const taskIdentity = task.replacementId
-          ? `${pkg.id}:replacement:${task.replacementId}:${task.replacesTaskId ?? task.id}`
-          : task.fromPackage ? `${pkg.id}:package:${contentKey(task.ref)}` : `${pkg.id}:task:${task.id}`;
+        const taskIdentity = organizationPlanTaskKey(pkg.id, task);
         const personIds = task.assignedPersonId ? [task.assignedPersonId] : task.replacementId || task.needsReassignment ? [] : assignments?.length
           ? assignments.map(({ personId }) => personId).filter((id) => !task.excludedAssigneeIds?.includes(id))
           : inheritedIds.filter((id) => !task.excludedAssigneeIds?.includes(id));
-        const item = catalog?.library.find((entry) => contentVersionKey(entry) === contentVersionKey(task.ref));
+        const parent = task.ref.stepId ? chainContents.get(contentKey({ kind: "chain", id: task.ref.id })) : undefined;
+        const step = parent?.steps?.find(({ id }) => id === task.ref.stepId);
+        const item = step ?? catalog?.library.find((entry) => contentVersionKey(entry) === contentVersionKey(task.ref));
+        const branches = parent?.chainDefinition ? projectOrganizationChain(parent.chainDefinition) : undefined;
+        const available = (id: string) => {
+          if (userAbsence && id === userAbsence.personId && date >= userAbsence.startDate && date <= userAbsence.endDate) return false;
+          if (!schedule || schedule.status === "demo") return true;
+          const coverage = schedule.coverage?.people.find((person) => person.personId === id);
+          if (coverage?.status !== "complete" && schedule.status !== "complete" && schedule.status !== "empty") return true;
+          if (coverage?.status === "complete" && (coverage.startAt.slice(0, 10) > date || coverage.endAt.slice(0, 10) < date)) return true;
+          if (schedule.period && (date < schedule.period.startDate || date > schedule.period.endDate)) return true;
+          return schedule.shifts.some((shift) => shift.personId === id && shift.startDate <= date && shift.endDate >= date);
+        };
         result.push({
           key: `${pkg.id}:${task.id || contentKey(task.ref)}`, packageId: pkg.id, taskId: task.id, ref: task.ref,
           title: item?.title ?? task.ref.id, context: task.context, date,
+          ...(step && parent ? { processId: step.processId, chainTitle: parent.title, possible: step.required === false && !task.chainScheduled,
+            eligibleIds: planPeople.filter(({ id }) => available(id) && planTaskSuitability(planProfiles, id, task.ref, "regular", sourceGroupId) === "included").map(({ id }) => id),
+            branches: branches?.branches.filter(({ id }) => branches.excludedSteps([id]).includes(step.id)),
+          } : {}),
           time: formatOrganizationTaskTime(task, groupStart, groupEnd, assignments),
-          groupName, areaNames: areaIds.map((id) => areas.get(id) ?? "Bereich nicht auflösbar"), personIds,
+          groupName, areaNames: areaIds.map((id) => areas.get(id) ?? "Bereich nicht auflösbar"),
+          personIds: step && !task.assignedPersonId ? personIds.filter((id) => planTaskSuitability(planProfiles, id, task.ref, "regular", sourceGroupId) !== "excluded") : personIds,
           assignedPersonId: task.assignedPersonId,
           originalPersonIds: originalPeopleByTask.get(taskIdentity) ?? [],
           replacementId: task.replacementId,
@@ -433,14 +449,15 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     for (const fn of operationalSnapshot.ungroupedFunctions) appendPackage(fn, fn.title, draft.startDate, [],
       fn.assignedPersonId ? [fn.assignedPersonId] : [], null, fn.assignments);
     return result;
-  }, [catalog?.areas, catalog?.library, operationalSnapshot, draft.startDate, savedPackages, variant, draft.baseSnapshot, catalog?.groups, catalog?.templates]);
+  }, [catalog?.areas, catalog?.library, operationalSnapshot, draft.startDate, savedPackages, variant, draft.baseSnapshot, catalog?.groups, catalog?.templates, chainContents, planProfiles, planPeople, schedule, userAbsence]);
 
   function assignOperationalTask(task: OperationalTask, personId: string | null, needsReassignment?: true) {
     const assign = <Package extends GroupDraft | FunctionDraft,>(pkg: Package): Package => {
       const tasks = pkg.tasks ?? [];
-      const index = tasks.findIndex((entry) => entry.id === task.taskId || (entry.fromPackage && contentKey(entry.ref) === contentKey(task.ref)));
+      const index = tasks.findIndex((entry) => task.taskId && entry.id === task.taskId || (entry.fromPackage && contentKey(entry.ref) === contentKey(task.ref)));
       return { ...pkg, tasks: index >= 0
-        ? tasks.map((entry, position) => position === index ? { ...entry, assignedPersonId: personId, needsReassignment } : entry)
+        ? tasks.map((entry, position) => position === index ? { ...entry, assignedPersonId: personId, needsReassignment,
+          ...(task.ref.stepId && task.excludedAssigneeIds?.length ? { excludedAssigneeIds: task.excludedAssigneeIds } : {}) } : entry)
         : [...tasks, { id: newId(), ref: task.ref, context: task.context, startMinuteOfDay: null,
           endMinuteOfDay: null, flexible: true, fromPackage: true as const, assignedPersonId: personId, needsReassignment }] } as Package;
     };
@@ -472,7 +489,8 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
         ...(target ? tasks.map((entry) => entry === target ? sourceTask : entry) : [...tasks, sourceTask]),
         { id: newId(), ref: replacement.action!, context: target?.context ?? task.context, flexible: true,
           assignedPersonId: null, startMinuteOfDay: null, endMinuteOfDay: null, replacementId,
-          replacesTaskId: sourceTask.id },
+          replacesTaskId: sourceTask.id, ...(target?.ref.stepId ? { timing: target.timing, flexible: target.flexible,
+            startMinuteOfDay: target.startMinuteOfDay, endMinuteOfDay: target.endMinuteOfDay } : {}) },
       ] } as Package;
     };
     updateDraft((current) => ({ ...current, snapshot: {
@@ -915,14 +933,10 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
       ];
     });
     return [...packages, ...draft.snapshot.ungroupedFunctions.map((fn) => functionPackage(fn))].flatMap((pkg) => {
-      const explicit = pkg.tasks ?? [];
-      const present = new Set(explicit.filter((task) => task.fromPackage).map((task) => `${task.ref.kind}:${task.ref.id}`));
-      const tasks: Pick<OrganizationPlanTaskInput, "ref" | "context" | "assignedPersonId" | "replacementId" | "needsReassignment" | "excludedAssigneeIds" | "startMinuteOfDay" | "endMinuteOfDay" | "flexible">[] = [
-        ...explicit,
-        ...pkg.content.filter((ref) => !present.has(`${ref.kind}:${ref.id}`))
-          .map((ref) => ({ ref, context: "", assignedPersonId: null, startMinuteOfDay: null, endMinuteOfDay: null, flexible: true })),
-      ];
+      const tasks = packageTaskInputs(pkg.content, pkg.tasks, (ref) => chainContents.get(contentKey(ref)));
       return tasks.flatMap((task) => {
+        const step = task.ref.stepId ? chainContents.get(contentKey({ kind: "chain", id: task.ref.id }))?.steps?.find(({ id }) => id === task.ref.stepId) : undefined;
+        if (step?.required === false && !task.chainScheduled) return [];
         const taskPeople = task.assignedPersonId ? [task.assignedPersonId] : task.replacementId || task.needsReassignment ? [] :
           pkg.assignments?.length ? pkg.assignments.map(({ personId: id }) => id) : pkg.assignees;
         return taskPeople.filter((id) => id === personId && (task.assignedPersonId || !task.excludedAssigneeIds?.includes(id))).map((id) => {
@@ -932,11 +946,11 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
             : assignment ? `${formatClockTime(assignment.startMinuteOfDay)}–${formatClockTime(assignment.endMinuteOfDay)}`
               : pkg.group && pkg.group.startMinuteOfDay !== null && pkg.group.endMinuteOfDay !== null
                 ? `${formatClockTime(pkg.group.startMinuteOfDay)}–${formatClockTime(pkg.group.endMinuteOfDay)}` : "Zeitfenster offen";
-          const capability = planTaskSuitability(planProfiles, id, task.ref);
+          const capability = planTaskSuitability(planProfiles, id, task.ref, "regular", pkg.group?.sourceGroupId);
           const capabilityLabel = capability === "included" ? "Fähigkeit bestätigt" : capability === "excluded" ? "ausgeschlossen · offen" :
             capability === "pending" ? "Fähigkeit zu prüfen · offen" : "Profilinformation fehlt · offen";
           return { groupId: pkg.groupId, packageId: pkg.id, groupName: pkg.groupName,
-            title: planLibrary.find((item) => item.kind === task.ref.kind && item.id === task.ref.id)?.title ?? task.ref.id,
+            title: step?.title ?? planLibrary.find((item) => contentKey(item) === contentKey(task.ref))?.title ?? task.ref.id,
             context: `Zuständigkeit vorgesehen · ${task.context ? `${task.context} · ` : ""}${window} · ${task.flexible ? "flexibel" : "durchgehende Besetzung"} · ${capabilityLabel}` };
         });
       });
@@ -946,7 +960,9 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
   function editorImpact(work: ImpactState["work"], plan: OrganizationPlanDraft = draft.snapshot): ImpactState {
     return {
       plan, people: planPeople, work, taskProfiles: planProfiles, rules: planRules,
-      contentTitles: new Map(planLibrary.map((item) => [`${item.kind}:${item.id}`, item.title])),
+      contentTitles: new Map(planLibrary.flatMap((item) => [[contentKey(item), item.title] as const,
+        ...(organizationChainStepContents(item) ?? []).map((step) => [contentKey(step), step.title] as const)])),
+      chainContents,
       unresolvedRuleRefs: frozenImpact?.unresolvedRuleRefs,
       replacements: new Map([
         ...draft.snapshot.groups.flatMap((group) => [group, ...group.functions].map((pkg) => [pkg.id, packageReplacements(pkg, group.sourceGroupId)] as const)),
@@ -966,9 +982,10 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     const source = confirmed ? `Bestätigte externe Arbeitszeit (${confirmed.source.provider})${when(confirmed.capturedAt)}`
       : work ? `Vorhandener externer Abruf (${schedule?.provider})${when(schedule?.retrievedAt)}` : "Keine nachgewiesenen Arbeitszeiten für diesen Zeitraum";
     const initial = copyPlanData(regularDraft);
-    const { replacements, contentTitles, unresolvedRuleRefs, ...impact } = editorImpact(work);
+    const { replacements, contentTitles, unresolvedRuleRefs, chainContents: previousChains, ...impact } = editorImpact(work);
     const before: ImpactState = {
       ...copyPlanData(impact), plan: initial.snapshot, contentTitles: new Map(contentTitles), unresolvedRuleRefs: new Set(unresolvedRuleRefs),
+      chainContents: new Map(copyPlanData([...(previousChains ?? [])])),
       replacements: new Map(copyPlanData([...(replacements ?? [])])),
     };
     setVariant({ initial, draft: initial, before, draftRules: copyPlanData(catalog?.organizationRules), intervals: before.work?.intervals ?? [], people: [], source, expandedGroups });
@@ -1254,7 +1271,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
                 </select></label>
                 <label className="organization-plan-note">Gruppennotiz<textarea maxLength={1000} value={group.note} onChange={(event) => updateGroup(group.id, (current) => ({ ...current, note: event.target.value }))} /></label>
                 <ContentPicker items={planLibrary} selected={group.content} tasks={group.tasks} onChange={(content) => updateGroup(group.id, (current) => ({ ...current, content }))} label="Gemeinsame Inhalte" />
-                <OrganizationPlanTasks id={group.id} content={group.content} entries={group.tasks} inheritedIds={group.packagePersonId === undefined ? group.personIds : group.packagePersonId ? [group.packagePersonId] : []} people={planPeople} profiles={planProfiles} library={planLibrary}
+                <OrganizationPlanTasks id={group.id} sourceGroupId={group.sourceGroupId} content={group.content} entries={group.tasks} inheritedIds={group.packagePersonId === undefined ? group.personIds : group.packagePersonId ? [group.packagePersonId] : []} people={planPeople} profiles={planProfiles} library={planLibrary}
                   replacements={packageReplacements(group, group.sourceGroupId)} onChange={(tasks) => updateGroup(group.id, (current) => ({ ...current, tasks }))} />
                 <div className="organization-plan-functions-heading"><strong>Funktionen</strong><button type="button" onClick={() => updateGroup(group.id, (current) => ({ ...current, functions: [...current.functions, emptyFunction(current.functions.length)] }))}>Funktion hinzufügen</button></div>
                 {group.functions.map((fn) => <FunctionEditor key={fn.id} fn={fn} group={group} people={planPeople} items={planLibrary} profiles={planProfiles} replacements={packageReplacements(fn, group.sourceGroupId)} onChange={(next) => updateFunction(group.id, fn.id, () => next)} onRemove={() => updateGroup(group.id, (current) => ({ ...current, functions: current.functions.filter((item) => item.id !== fn.id) }))} />)}

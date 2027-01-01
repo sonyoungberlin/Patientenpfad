@@ -36,6 +36,28 @@ const state = (groups: OrganizationPlanDraft["groups"], rules: ImpactState["rule
 });
 const analyze = (after: ImpactState, before?: ImpactState, date = day) => analyzeOrganizationImpact({ startDate: date, endDate: date, timeZone: "Europe/Berlin", after, before });
 
+it("meldet einen offenen Zweig nur als mögliche Lücke und beachtet paketbezogene Profilausnahmen", () => {
+  const chain = { kind: "chain" as const, id: "chain-v2" };
+  const video = { ...chain, stepId: "video" };
+  const clinic = { ...group("Sprechstunde", ["alex"]), content: [chain], tasks: [{
+    id: "video-slot", ref: video, context: "", assignedPersonId: null, startMinuteOfDay: null, endMinuteOfDay: null,
+    fromPackage: true as const, timing: { mode: "period" as const, start: 480, end: 600, minimum: 2 },
+  }] };
+  const chainContents: ImpactState["chainContents"] = new Map([["chain:chain-v2", {
+    ...chain, chainDefinition: { startStepId: "video", steps: [{ id: "video", catalogEntryId: "process-v1" }], transitions: [] },
+    steps: [{ id: "video", title: "Videosprechstunde", processId: "process-v1", version: 1, standards: [], required: false }],
+  }]]);
+  const after = { ...state([clinic], []), chainContents, taskProfiles: [{ personId: "alex", included: [chain], excluded: [],
+    chainExclusions: [{ groupId: clinic.id, ref: video }] }] };
+  const result = analyze(after);
+  expect(result.potentialGaps).toEqual([expect.objectContaining({ title: "Videosprechstunde", context: "Sprechstunde" })]);
+  expect(result.findings).toEqual([]);
+  const covered = { ...after, taskProfiles: [{ ...after.taskProfiles[0], chainExclusions: [{ groupId: "other-package", ref: video }] }] };
+  expect(analyze(covered).potentialGaps).toBeUndefined();
+  const scheduled = { ...after, plan: { ...after.plan, groups: [{ ...clinic, tasks: [{ ...clinic.tasks[0], chainScheduled: true as const }] }] } };
+  expect(analyze(scheduled).findings.some(({ status }) => status === "gap")).toBe(true);
+});
+
 it("bestätigt eine bisher unklare Besetzungslücke auch ohne zu entfernendes Arbeitsintervall", () => {
   const before = state([group("Arzt", ["arzt"]), group("Labor", ["alex"])], [rule("Labor")]);
   before.work = { intervals: [{ personId: "arzt", startAt: at("08:00"), endAt: at("10:00") }] };

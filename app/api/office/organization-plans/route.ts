@@ -66,10 +66,10 @@ export async function GET(request: NextRequest) {
           selectedRefs.push(...placement.functions.flatMap((fn) => fn.blockIds.map((id) => ({ kind: "block" as const, id }))));
         }
         selectedRefs.push(...structure.ungroupedFunctions.flatMap((fn) => fn.blockIds.map((id) => ({ kind: "block" as const, id }))));
-        const hasLegacyContent = selectedRefs.some((ref) => ref.kind !== "process");
+        const hasLegacyContent = selectedRefs.some((ref) => ref.kind !== "process" && ref.kind !== "chain");
         if (hasLegacyContent) notices.add("Diese Vorlage enthält Altaufgaben. In der Organisationsplanung zuerst durch veröffentlichte Arbeitsprozesse ersetzen.");
         for (const ref of selectedRefs) {
-          if (ref.kind !== "process") continue;
+          if (ref.kind !== "process" && ref.kind !== "chain") continue;
           const item = libraryByKey.get(contentKey(ref));
           if (!item) notices.add(`Inhalt „${ref.id}“ ist nicht mehr auflösbar; vor dem Speichern manuell entfernen.`);
           else {

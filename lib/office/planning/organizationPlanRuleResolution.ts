@@ -1,10 +1,10 @@
 import { prisma } from "@/lib/prisma";
-import { isOrganizationContentRef, parseOrganizationRuleDefinition, type OrganizationRuleRef } from "@/lib/practiceOrganization/validation";
+import { contentKey, isOrganizationContentRef, parseOrganizationRuleDefinition, type OrganizationRuleRef } from "@/lib/practiceOrganization/validation";
 import { readOrganizationLibrary } from "@/lib/practiceOrganization/library";
 import type { OrganizationPlanRuleSnapshot } from "./organizationPlanSnapshot";
 import { organizationPlanRuleIsRelevant } from "./organizationPlanRuleSelection";
 
-const ruleRefKey = (ref: OrganizationRuleRef) => `${ref.kind}:${ref.id}`;
+const ruleRefKey = (ref: OrganizationRuleRef) => contentKey(ref);
 
 export async function readOrganizationPlanRuleSnapshots(
   practiceId: string,
@@ -32,7 +32,7 @@ export async function readOrganizationPlanRuleSnapshots(
   const labels = new Map<string, string>([
     ...areas.map(({ id, name }) => [`area:${id}`, name] as const),
     ...groups.map(({ id, name }) => [`group:${id}`, name] as const),
-    ...library.map((item) => [`${item.kind}:${item.id}`, item.title] as const),
+    ...library.map((item) => [contentKey(item), item.title] as const),
   ]);
   return relevantRules.map(({ id, definition }) => ({
     id,

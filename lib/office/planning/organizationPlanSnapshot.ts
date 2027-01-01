@@ -1,4 +1,6 @@
-import { contentKey, parseContentRefs, parseOrganizationRuleDefinition, parseReplacements, parseTaskTiming, type OrganizationContentRef, type OrganizationReplacement, type OrganizationRuleDefinition, type OrganizationStaffingRequirement, type TaskTiming } from "@/lib/practiceOrganization/validation";
+import { parseChainDefinition } from "@/lib/practiceChains/validate";
+import type { PracticeCaseChainDefinition } from "@/lib/practiceChains/types";
+import { contentKey, contentReference, parseContentRefs, parseOrganizationRuleDefinition, parseReplacements, parseTaskTiming, type OrganizationContentRef, type OrganizationReplacement, type OrganizationRuleDefinition, type OrganizationStaffingRequirement, type TaskTiming } from "@/lib/practiceOrganization/validation";
 import type { PlanningCoverage } from "./types";
 import type { PlanningProviderId } from "./provider";
 
@@ -37,9 +39,13 @@ export type OrganizationPlanContentSnapshot = OrganizationContentRef & {
   title: string;
   description: string | null;
   version: number | null;
+  catalogSeriesId?: string;
   notices: string[];
   standards?: { title: string; decision?: string; criteria: string[]; implementation: string }[];
-  steps?: { id: string; processId: string; title: string; version: number; standards: { title: string; decision?: string; criteria: string[]; implementation: string }[] }[];
+  steps?: { id: string; processId: string; catalogSeriesId?: string; title: string; version: number; required?: boolean; standards: { title: string; decision?: string; criteria: string[]; implementation: string }[] }[];
+  chainDefinition?: PracticeCaseChainDefinition;
+  processId?: string;
+  required?: boolean;
 };
 
 export type OrganizationPlanTaskInput = {
@@ -57,6 +63,7 @@ export type OrganizationPlanTaskInput = {
   replacesTaskId?: string;
   appliedAbsenceResponse?: { ruleId: string; outcome: "omit" | "restrict" | "alternative"; note?: string };
   fromPackage?: true;
+  chainScheduled?: true;
 };
 
 export type OrganizationPlanReplacement = OrganizationReplacement & {
@@ -138,7 +145,7 @@ export type OrganizationPlanSnapshot = {
 
 export type OrganizationPlanAssignmentBaseline = {
   version: 1;
-  assignments: { taskKey: string; personId: string; personName: string; startMinuteOfDay: number | null; endMinuteOfDay: number | null }[];
+  assignments: { taskKey: string; personId: string; personName: string; startMinuteOfDay: number | null; endMinuteOfDay: number | null; ref?: OrganizationContentRef }[];
 };
 
 export type OrganizationPlanTaskProfile = {
@@ -147,6 +154,7 @@ export type OrganizationPlanTaskProfile = {
   excluded: OrganizationContentRef[];
   pending?: OrganizationContentRef[];
   additional?: OrganizationContentRef[];
+  chainExclusions?: { groupId: string; ref: OrganizationContentRef }[];
 };
 
 export type OrganizationPlanStrategicVariant = {
@@ -164,14 +172,55 @@ export type OrganizationPlanRuleSnapshot = {
 
 export function hasLegacyPlanContent(snapshot: OrganizationPlanSnapshot): boolean {
   return [...snapshot.groups, ...snapshot.groups.flatMap((group) => group.functions), ...snapshot.ungroupedFunctions].some((entry) =>
-    [...entry.content, ...(entry.tasks ?? []).map((task) => task.content),
-      ...(entry.replacements ?? []).flatMap(({ action, task }) => [action, task])].some((ref) => ref && ref.kind !== "process"));
+    [...entry.content, ...(entry.tasks ?? []).map((task) => task.content)].some((ref) =>
+      ref.kind !== "process" && !(ref.kind === "chain" && (ref.chainDefinition || ref.stepId))) ||
+    (entry.replacements ?? []).some(({ action, task }) => (action && action.kind !== "process") || (task && task.kind !== "process" && !task.stepId)));
+}
+
+export function organizationChainStepContents<T extends OrganizationContentRef & Pick<OrganizationPlanContentSnapshot, "chainDefinition" | "steps">>(content: T) {
+  if (content.kind !== "chain" || !content.chainDefinition) return undefined;
+  return (content.steps ?? []).map(({ id, ...step }) => ({
+    ...step, kind: "chain" as const, id: content.id, stepId: id, description: null, notices: [],
+  }));
+}
+
+export function projectPackageContent<T extends OrganizationContentRef>(content: T[], resolve: (ref: T) => Parameters<typeof organizationChainStepContents>[0] | undefined) {
+  return content.flatMap<T | NonNullable<ReturnType<typeof organizationChainStepContents>>[number]>((ref) =>
+    organizationChainStepContents(resolve(ref) ?? ref) ?? [ref]);
+}
+
+export function packageTaskInputs(content: OrganizationContentRef[], inputs: OrganizationPlanTaskInput[] | undefined,
+  resolve: (ref: OrganizationContentRef) => Parameters<typeof organizationChainStepContents>[0] | undefined) {
+  const refs = new Map(projectPackageContent(content, resolve).map((ref) => [contentKey(ref), ref]));
+  const explicit = (inputs ?? []).filter((task) => !task.fromPackage || refs.has(contentKey(task.ref)));
+  const present = new Set(explicit.filter((task) => task.fromPackage).map((task) => contentKey(task.ref)));
+  const frames = new Map((inputs ?? []).filter((task) => task.fromPackage && task.ref.kind === "chain" && !task.ref.stepId).map((task) => [task.ref.id, task]));
+  return [...explicit, ...Array.from(refs, ([key, ref]): OrganizationPlanTaskInput[] => {
+    if (present.has(key)) return [];
+    const frame = ref.stepId && frames.get(ref.id);
+    const timing = frame ? frame.timing : undefined;
+    const inherited: TaskTiming | undefined = timing ? { mode: "flexible", start: timing.mode === "point" ? timing.minute : timing.start,
+      end: timing.mode === "point" ? (timing.minute + 1) % 1440 : timing.end } : undefined;
+    return [{ id: "", ref: contentReference(ref), context: "", flexible: true, assignedPersonId: null,
+      startMinuteOfDay: null, endMinuteOfDay: null, fromPackage: true, ...(inherited ? { timing: inherited } : {}) }];
+  }).flat()];
+}
+
+export function packageSnapshotTasks(pkg: { content: OrganizationPlanContentSnapshot[]; tasks?: OrganizationPlanTask[] }): OrganizationPlanTask[] {
+  const contents = projectPackageContent(pkg.content, (ref) => ref);
+  const keys = new Set(contents.map(contentKey));
+  const explicit = (pkg.tasks ?? []).filter((task) => !task.fromPackage || keys.has(contentKey(task.content)));
+  const present = new Set(explicit.filter((task) => task.fromPackage).map((task) => contentKey(task.content)));
+  return [...explicit, ...contents.filter((ref) => !present.has(contentKey(ref))).map((content) => ({
+    id: "", content, context: "", startMinuteOfDay: null, endMinuteOfDay: null, flexible: true, assignedPerson: null, fromPackage: true as const,
+  }))];
 }
 
 export function planTaskSuitability(profiles: OrganizationPlanTaskProfile[] | undefined, personId: string, ref: OrganizationContentRef,
-  category: "regular" | "additional" = "regular") {
+  category: "regular" | "additional" = "regular", sourceGroupId?: string | null) {
   const profile = profiles?.find((entry) => entry.personId === personId);
-  const key = contentKey(ref);
+  if (ref.stepId && sourceGroupId && profile?.chainExclusions?.some((entry) => entry.groupId === sourceGroupId && contentKey(entry.ref) === contentKey(ref))) return "excluded";
+  const key = contentKey(ref.stepId ? { kind: "chain", id: ref.id } : ref);
   if (profile?.excluded.some((entry) => contentKey(entry) === key)) return "excluded";
   const eligible = category === "additional" ? [...profile?.included ?? [], ...profile?.additional ?? []] : profile?.included;
   if (eligible?.some((entry) => contentKey(entry) === key)) return "included";
@@ -192,22 +241,24 @@ export function createOrganizationPlanAssignmentBaseline(snapshot: OrganizationP
   const append = (pkg: { id: string; content: OrganizationPlanContentSnapshot[]; tasks?: OrganizationPlanTask[];
     assignedPerson?: OrganizationPlanPersonSnapshot | null; assignments?: OrganizationPlanFunction["assignments"];
     packagePerson?: OrganizationPlanPersonSnapshot | null; people?: OrganizationPlanPersonSnapshot[];
-  }, inherited: OrganizationPlanPersonSnapshot[]) => {
-    const explicit = (pkg.tasks ?? []).filter((task) => !task.fromPackage || pkg.content.some((ref) => contentKey(ref) === contentKey(task.content)));
-    const present = new Set(explicit.filter((task) => task.fromPackage).map((task) => contentKey(task.content)));
-    const tasks: OrganizationPlanTask[] = [...explicit, ...pkg.content.filter((ref) => !present.has(contentKey(ref))).map((content) => ({
-      id: "", content, context: "", startMinuteOfDay: null, endMinuteOfDay: null, flexible: true,
-      assignedPerson: null, fromPackage: true as const,
-    }))];
+  }, inherited: OrganizationPlanPersonSnapshot[], sourceGroupId?: string | null) => {
+    const projected = packageSnapshotTasks(pkg);
+    const substituted = new Set(projected.flatMap(({ replacesTaskId }) => replacesTaskId ? [replacesTaskId] : []));
+    const open = new Set(projected.filter((task) => task.content.required === false && !task.chainScheduled).map(({ id }) => id));
+    const tasks = projected.filter((task) => !(task.replacesTaskId && open.has(task.replacesTaskId)) &&
+      (!task.content.stepId || (!substituted.has(task.id) && task.appliedAbsenceResponse?.outcome !== "omit" &&
+        task.appliedAbsenceResponse?.outcome !== "alternative" && !open.has(task.id))));
     for (const task of tasks) {
       const people = task.assignedPerson ? [task.assignedPerson] : task.replacementId || task.needsReassignment ? []
-        : inherited.filter(({ id }) => !task.excludedAssigneeIds?.includes(id));
+        : inherited.filter(({ id }) => !task.excludedAssigneeIds?.includes(id) && (!task.content.stepId ||
+          planTaskSuitability(snapshot.taskProfiles, id, task.content, "regular", sourceGroupId) !== "excluded"));
       const taskKey = organizationPlanTaskKey(pkg.id, task);
       for (const person of people) {
         const key = JSON.stringify([taskKey, person.id, task.startMinuteOfDay, task.endMinuteOfDay]);
         if (seen.has(key)) continue;
         seen.add(key);
         assignments.push({ taskKey, personId: person.id, personName: person.name,
+          ...(task.content.stepId ? { ref: contentReference(task.content) } : {}),
           startMinuteOfDay: task.startMinuteOfDay, endMinuteOfDay: task.endMinuteOfDay });
       }
     }
@@ -216,8 +267,8 @@ export function createOrganizationPlanAssignmentBaseline(snapshot: OrganizationP
     : fn.assignments?.map(({ person }) => person) ?? [];
   for (const group of snapshot.groups) {
     const inherited = group.packagePerson === undefined ? group.people : group.packagePerson ? [group.packagePerson] : [];
-    append(group, inherited);
-    for (const fn of group.functions) append(fn, functionPeople(fn));
+    append(group, inherited, group.sourceGroupId);
+    for (const fn of group.functions) append(fn, functionPeople(fn), group.sourceGroupId);
   }
   for (const fn of snapshot.ungroupedFunctions) append(fn, functionPeople(fn));
   return { version: 1, assignments };
@@ -411,6 +462,7 @@ function validTasks(value: unknown, ids: Set<string>, snapshot: boolean): boolea
       (task.replacesTaskId !== undefined && (!validId(task.replacesTaskId) || task.replacementId === undefined || task.replacesTaskId === task.id)) ||
       !validMinute(task.startMinuteOfDay) || !validMinute(task.endMinuteOfDay) ||
       (task.timing !== undefined && !parseTaskTiming(task.timing)) ||
+      (task.chainScheduled !== undefined && (task.chainScheduled !== true || !parseContentRefs([snapshot ? task.content : task.ref])?.[0]?.stepId)) ||
       (task.needsReassignment !== undefined && (task.needsReassignment !== true ||
         (snapshot ? task.assignedPerson !== null : task.assignedPersonId !== null))) ||
       (task.excludedAssigneeIds !== undefined && !validIdList(task.excludedAssigneeIds, 100)) ||
@@ -437,7 +489,11 @@ function validContentSnapshots(value: unknown): value is OrganizationPlanContent
     parseContentRefs([item]) !== null && (item.origin === undefined || validText(item.origin, 1000, true)) &&
     validText(item.title, 200, false) && (item.description === null || validText(item.description, 2000, true)) &&
     (item.version === null || validOrder(item.version)) && validStringList(item.notices, 20) &&
-    (item.standards === undefined || validStandards(item.standards)) && (item.steps === undefined || validSteps(item.steps)));
+    (item.catalogSeriesId === undefined || validId(item.catalogSeriesId)) &&
+    (item.standards === undefined || validStandards(item.standards)) && (item.steps === undefined || validSteps(item.steps)) &&
+    (item.required === undefined || (item.kind === "chain" && validId(item.stepId) && typeof item.required === "boolean")) &&
+    (item.processId === undefined || (item.kind === "chain" && validId(item.stepId) && validId(item.processId))) &&
+    (item.chainDefinition === undefined || (item.kind === "chain" && item.stepId === undefined && !!parseChainDefinition(item.chainDefinition))));
 }
 
 function validStandards(value: unknown): boolean {
@@ -448,7 +504,9 @@ function validStandards(value: unknown): boolean {
 
 function validSteps(value: unknown): boolean {
   return Array.isArray(value) && value.length <= 100 && value.every((step) => isRecord(step) && validId(step.id) &&
-    validId(step.processId) && validText(step.title, 200, false) && validOrder(step.version) && validStandards(step.standards));
+    validId(step.processId) && validText(step.title, 200, false) && validOrder(step.version) && validStandards(step.standards) &&
+    (step.catalogSeriesId === undefined || validId(step.catalogSeriesId)) &&
+    (step.required === undefined || typeof step.required === "boolean"));
 }
 
 function isWorkloadBaseline(value: unknown): value is OrganizationPlanWorkloadBaseline {
@@ -591,6 +649,8 @@ function validTaskProfiles(value: unknown): boolean {
     if (!isRecord(entry) || !validId(entry.personId) || ids.has(entry.personId) ||
       !validContentRefs(entry.included, 600) || !validContentRefs(entry.excluded, 500) ||
       (entry.pending !== undefined && !validContentRefs(entry.pending, 500)) ||
+      (entry.chainExclusions !== undefined && (!Array.isArray(entry.chainExclusions) || entry.chainExclusions.length > 10000 ||
+        entry.chainExclusions.some((item) => !isRecord(item) || !validId(item.groupId) || !parseContentRefs([item.ref])?.[0]?.stepId))) ||
       (entry.additional !== undefined && !validContentRefs(entry.additional, 500))) return false;
     ids.add(entry.personId);
   }
@@ -608,6 +668,7 @@ function validAssignmentBaseline(value: unknown): value is OrganizationPlanAssig
   const keys = new Set<string>();
   return value.assignments.every((entry) => {
     if (!isRecord(entry) || !validText(entry.taskKey, 1000, false) || !validId(entry.personId) || !validText(entry.personName, 80, false) ||
+      (entry.ref !== undefined && !parseContentRefs([entry.ref])?.[0]?.stepId) ||
       !validMinute(entry.startMinuteOfDay) || !validMinute(entry.endMinuteOfDay) ||
       ((entry.startMinuteOfDay === null) !== (entry.endMinuteOfDay === null)) ||
       (entry.startMinuteOfDay !== null && entry.startMinuteOfDay === entry.endMinuteOfDay)) return false;

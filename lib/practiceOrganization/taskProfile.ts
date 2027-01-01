@@ -3,6 +3,8 @@ import { contentKey, isRecord, parseContentRefs, parseIdList, resolveGroupConten
 type TaskConfirmation = { ref: OrganizationContentRef; sourceIds: string[] };
 export type TaskStandard = { ref: OrganizationContentRef; origins: { id: string; label: string }[] };
 
+export type ChainProfileException = { groupId: string; chain: { kind: "chain"; id: string }; stepIds: string[]; branchIds: string[] };
+
 export type TaskProfile = {
   version: 1 | 2;
   groupIds: string[];
@@ -10,6 +12,7 @@ export type TaskProfile = {
   confirmed: TaskConfirmation[];
   excluded: OrganizationContentRef[];
   added: OrganizationContentRef[];
+  chainExceptions?: ChainProfileException[];
 };
 
 export type TaskProfileGroup = { id: string; name: string; archived_at: unknown; content_refs: unknown };
@@ -30,7 +33,28 @@ export function parseTaskProfile(value: unknown): TaskProfile | null {
   const excludedKeys = new Set(excluded.map(contentKey));
   if ([...confirmed.map(({ ref }) => ref), ...added].some((ref) => excludedKeys.has(contentKey(ref)))) return null;
   if (value.version === 2 && (templateIds.length || confirmed.length || [...added, ...excluded].some((ref) => ref.kind !== "process"))) return null;
-  return { version: value.version, groupIds, templateIds, confirmed, excluded, added };
+  const chainExceptions = value.chainExceptions === undefined ? undefined : parseChainExceptions(value.chainExceptions, groupIds);
+  if (chainExceptions === null || (chainExceptions && value.version !== 2)) return null;
+  return { version: value.version, groupIds, templateIds, confirmed, excluded, added, ...(chainExceptions?.length ? { chainExceptions } : {}) };
+}
+
+function parseChainExceptions(value: unknown, groupIds: string[]): ChainProfileException[] | null {
+  if (!Array.isArray(value) || value.length > 500) return null;
+  const entries: ChainProfileException[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (!isRecord(entry) || typeof entry.groupId !== "string" || !groupIds.includes(entry.groupId)) return null;
+    const chain = parseContentRefs([entry.chain])?.[0];
+    const stepIds = parseIdList(entry.stepIds);
+    const branchIds: unknown = entry.branchIds;
+    if (chain?.kind !== "chain" || !stepIds || !Array.isArray(branchIds) || branchIds.length > 500 ||
+      branchIds.some((id) => typeof id !== "string" || !id || id.length > 800) || new Set(branchIds).size !== branchIds.length) return null;
+    const key = JSON.stringify([entry.groupId, chain.id]);
+    if (seen.has(key)) return null;
+    seen.add(key);
+    if (stepIds.length || branchIds.length) entries.push({ groupId: entry.groupId, chain: { kind: "chain", id: chain.id }, stepIds, branchIds });
+  }
+  return entries;
 }
 
 function parseConfirmations(value: unknown): TaskConfirmation[] | null {

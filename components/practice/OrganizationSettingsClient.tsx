@@ -1,5 +1,7 @@
 "use client";
 
+import { organizationChainStepContents } from "@/lib/office/planning/organizationPlanSnapshot";
+
 import { useEffect, useState, type FormEvent } from "react";
 import { contentKey, parseReplacements, parseTaskTimingAssignments, type OrganizationContentRef, type OrganizationFunctionSlot, type OrganizationReplacement, type OrganizationRuleDefinition, type OrganizationRuleRef, type OrganizationTemplateStructure, type TaskTimingAssignment } from "@/lib/practiceOrganization/validation";
 import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
@@ -303,7 +305,11 @@ export default function OrganizationSettingsClient() {
           <button type="submit" disabled={busy}>Aufgabenpaket anlegen</button>
         </form>}
         <div className="practice-organization-list">
-          {visibleGroups.map((group) => (
+          {visibleGroups.map((group) => {
+            const chainSteps = group.content_refs.flatMap((ref) => organizationChainStepContents(library.find((item) => contentKey(item) === contentKey(ref)) ?? ref) ?? []);
+            const targets = [...group.content_refs.filter((ref) => ref.kind === "process" || ref.kind === "chain"), ...chainSteps];
+            const targetLibrary = [...library, ...chainSteps.map((step) => ({ ...step, selectable: false, availableForPlan: true }))];
+            return (
             <details key={group.id}>
               <summary>{group.name}{group.archived_at ? " · archiviert" : ""}</summary>
               <form onSubmit={(event) => {
@@ -318,7 +324,7 @@ export default function OrganizationSettingsClient() {
                   personIds: section === "shifts" ? values(data, "personIds") : group.personIds,
                   ...(section === "packages" && groupContentEdits[group.id] ? { content: groupContentEdits[group.id] } : {}),
                   ...(section === "absence" && groupReplacementEdits[group.id] ? { replacements: groupReplacementEdits[group.id] } : {}),
-                  ...(section === "shifts" && groupTimingEdits[group.id] ? { taskTimings: matchingTimings(groupTimingEdits[group.id], group.content_refs) } : {}),
+                  ...(section === "shifts" && groupTimingEdits[group.id] ? { taskTimings: matchingTimings(groupTimingEdits[group.id], targets) } : {}),
                   archived: Boolean(group.archived_at),
                 });
               }}>
@@ -330,11 +336,11 @@ export default function OrganizationSettingsClient() {
                 <label>Ende <input name="endTime" type="time" defaultValue={minuteToTime(group.end_minute_of_day)} disabled={busy} /></label>
                 <MultiSelect label="Bereiche" name="areaIds" options={activeAndRetained(settings.areas, group.areaIds).map((area) => ({ id: area.id, label: `${area.name}${area.archived_at ? " (archiviert)" : ""}` }))} selected={group.areaIds} disabled={busy} />
                 <MultiSelect label="Planpersonen" name="personIds" options={activeAndRetained(settings.people, group.personIds).map((person) => ({ id: person.id, label: `${person.name}${person.archived_at ? " (archiviert)" : ""}` }))} selected={group.personIds} disabled={busy} />
-                <TaskTimingList content={group.content_refs.filter((ref) => ref.kind === "process")} bindings={groupTimingEdits[group.id] ?? parseTaskTimingAssignments(group.task_timings, group.content_refs) ?? []}
-                  label={(ref) => library.find((item) => contentKey(item) === contentKey(ref))?.title ?? ref.id} disabled={busy}
+                <TaskTimingList content={targets} bindings={groupTimingEdits[group.id] ?? parseTaskTimingAssignments(group.task_timings, targets) ?? []}
+                  label={(ref) => targetLibrary.find((item) => contentKey(item) === contentKey(ref))?.title ?? ref.id} disabled={busy}
                   onChange={(bindings) => setGroupTimingEdits((current) => ({ ...current, [group.id]: bindings }))} /></>}
                 {section === "absence" && <OrganizationReplacementEditor rules={groupReplacementEdits[group.id] ?? parseReplacements(group.replacement_rules) ?? []}
-                  tasks={group.content_refs.filter((ref) => ref.kind === "process")} groups={settings.groups} areas={settings.areas} library={library} busy={busy}
+                  tasks={targets.filter((ref) => ref.kind === "process" || ref.stepId)} groups={settings.groups} areas={settings.areas} library={targetLibrary.filter((item) => item.kind !== "chain" || !!item.stepId)} busy={busy}
                   onChange={(rules) => setGroupReplacementEdits((current) => ({ ...current, [group.id]: rules }))} />}
                 <button type="submit" disabled={busy}>Speichern</button>
                 {section === "packages" && <button type="button" disabled={busy} onClick={() => archiveEntity("group", group, {
@@ -348,7 +354,7 @@ export default function OrganizationSettingsClient() {
               </form>
               {section === "packages" && group.archived_at && <button type="button" disabled={busy} onClick={() => deleteArchivedEntity("group", group, `Aufgabenpaket „${group.name}“`)}>Endgültig löschen</button>}
             </details>
-          ))}
+          ); })}
         </div>
       </section>}
 
@@ -405,7 +411,10 @@ export default function OrganizationSettingsClient() {
           const ruleOptions: RuleOption[] = [
             ...activeAreas.map((area) => ({ value: `area:${area.id}`, label: `Bereich · ${area.name}`, ref: { kind: "area" as const, id: area.id }, selectable: true })),
             ...activeGroups.map((group) => ({ value: `group:${group.id}`, label: `Gruppe · ${group.name}`, ref: { kind: "group" as const, id: group.id }, selectable: true })),
-            ...library.filter((item) => item.selectable && !item.standardEntryId).map((item) => ({ value: contentKey(item), label: organizationContentLabel(item), ref: { kind: item.kind, id: item.id }, selectable: true })),
+            ...library.filter((item) => item.selectable && !item.standardEntryId).flatMap<RuleOption>((item) => item.kind === "chain"
+              ? (organizationChainStepContents(item) ?? []).map((step) => ({ value: contentKey(step), label: `${item.title} · ${step.title} · Kettenfassung ${item.version}`,
+                ref: { kind: step.kind, id: step.id, stepId: step.stepId }, selectable: true }))
+              : [{ value: contentKey(item), label: organizationContentLabel(item), ref: { kind: item.kind, id: item.id }, selectable: true }]),
           ];
           return <>
             <OrganizationRuleEditor options={ruleOptions} busy={busy} submitLabel="Regel hinzufügen"
@@ -536,7 +545,7 @@ function organizationRuleOptions(
     const area = ref.kind === "area" ? areas.find((entry) => entry.id === ref.id) : undefined;
     const group = ref.kind === "group" ? groups.find((entry) => entry.id === ref.id) : undefined;
     const item = ref.kind !== "area" && ref.kind !== "group"
-      ? library.find((entry) => entry.kind === ref.kind && entry.id === ref.id)
+      ? library.find((entry) => contentKey(entry) === value)
       : undefined;
     const label = area ? `Bereich · ${area.name} (archiviert)`
       : group ? `Gruppe · ${group.name} (archiviert)`
@@ -548,7 +557,7 @@ function organizationRuleOptions(
 }
 
 function ruleRefKey(ref: OrganizationRuleRef): string {
-  return `${ref.kind}:${ref.id}`;
+  return contentKey(ref);
 }
 
 function timeToMinute(value: string): number | null {

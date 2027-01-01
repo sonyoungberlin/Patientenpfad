@@ -39,14 +39,16 @@ export default function OrganizationPlanTeamShare({ view }: { view: Organization
 
     <section className="organization-team-section" aria-labelledby="organization-team-members-heading">
       <h2 id="organization-team-members-heading">Zuständigkeiten und Aufgaben</h2>
-      {view.unassigned.length > 0 && <section className="organization-team-unassigned">
-        <TaskList heading="Noch ohne Zuständigkeit" tasks={view.unassigned} />
+      {view.unassigned.some((task) => !task.possible) && <section className="organization-team-unassigned">
+        <TaskList heading="Noch ohne Zuständigkeit" tasks={view.unassigned.filter((task) => !task.possible)} />
       </section>}
+      {view.unassigned.some((task) => task.possible) && <TaskList heading="Mögliche Aufgaben ohne Zuständigkeit" tasks={view.unassigned.filter((task) => task.possible)} />}
       {view.members.length ? [...view.members].sort((left, right) => Math.min(...left.tasks.map(priority)) - Math.min(...right.tasks.map(priority)))
         .map((member) => <section className="organization-team-member" key={member.id}>
           <h3>{member.name}</h3>
           <TaskList heading="Reguläre Aufgaben" tasks={member.regularTasks} />
           <TaskList heading={`Zusätzliche Aufgaben – ${view.title}`} tasks={member.additionalTasks} />
+          {member.tasks.some((task) => task.possible) && <TaskList heading="Mögliche Aufgaben · nicht eingeplant" tasks={member.tasks.filter((task) => task.possible)} />}
         </section>) : <p>Für diesen Zeitraum sind keine Teamzuständigkeiten eingetragen.</p>}
     </section>
 
@@ -99,7 +101,7 @@ function TaskList({ heading, tasks }: { heading: string; tasks: OrganizationPlan
       </span>}
       {task.appliedAbsenceResponse?.note && <small>{task.appliedAbsenceResponse.note}</small>}
       {task.coverageNote && <span className="organization-team-change organization-team-change-open">{task.coverageNote}</span>}
-      {task.change !== "unchanged" && <span className={`organization-team-change organization-team-change-${task.change}`}>
+      {!task.possible && task.change !== "unchanged" && <span className={`organization-team-change organization-team-change-${task.change}`}>
         {task.replacement ? "Ersatz" : task.change === "additional" ? "Zusätzlich" : task.change === "changed" ? "Geändert" : "Vergleich offen"}
       </span>}
       {task.sourceAssignees.length > 0 && task.change === "changed" && <small>Vorher: {task.sourceAssignees.join(", ")}</small>}

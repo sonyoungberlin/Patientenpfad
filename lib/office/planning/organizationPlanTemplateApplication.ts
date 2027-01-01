@@ -35,10 +35,15 @@ const dateValue = (date: string) => Date.parse(`${date}T00:00:00Z`);
 const createBrowserSafeId = () => globalThis.crypto.randomUUID();
 
 export function materializeTaskTimings(value: unknown, source: OrganizationContentRef[], content: OrganizationContentRef[], createId: () => string): OrganizationPlanTaskInput[] | undefined {
-  const bindings = parseTaskTimingAssignments(value, source);
+  const stepRefs = Array.isArray(value) ? value.flatMap((entry) => {
+    const ref = entry?.ref as OrganizationContentRef | undefined;
+    return ref?.kind === "chain" && ref.stepId && source.some((parent) => parent.kind === "chain" && parent.id === ref.id && !parent.stepId) ? [ref] : [];
+  }) : [];
+  const allowed = [...source, ...stepRefs];
+  const bindings = parseTaskTimingAssignments(value, allowed);
   if (!bindings?.length) return undefined;
   const timings = new Map(bindings.map(({ ref, timing }) => [contentKey(ref), timing]));
-  return content.flatMap((ref) => {
+  return [...content, ...stepRefs.filter((step) => content.some((parent) => parent.kind === "chain" && parent.id === step.id && !parent.stepId))].flatMap((ref) => {
     const timing = timings.get(contentKey(ref));
     return timing ? [{ id: createId(), ref, timing, fromPackage: true, context: "", assignedPersonId: null, startMinuteOfDay: null, endMinuteOfDay: null }] : [];
   });

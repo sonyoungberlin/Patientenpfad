@@ -3,6 +3,17 @@ import { join } from "node:path";
 
 const migration = readFileSync(join(process.cwd(), "prisma/migrations/20261230020000_archive_work_processes/migration.sql"), "utf8");
 const versionMigration = readFileSync(join(process.cwd(), "prisma/migrations/20261231000000_reserve_deleted_catalog_versions/migration.sql"), "utf8");
+const chainMigration = readFileSync(join(process.cwd(), "prisma/migrations/20270101000000_guard_organization_chain_references/migration.sql"), "utf8");
+
+it("schuetzt Kettenverwendungen auch bei direktem DELETE und serialisiert neue Verwendungen mit der Deaktivierung", () => {
+  expect(chainMigration).toContain("organization_chain_refs(p.snapshot)");
+  expect(chainMigration).toContain("organization_chain_refs(jsonb_build_array(g.content_refs, g.task_timings, g.replacement_rules))");
+  expect(chainMigration).toContain("RETURNS TABLE(target text, location jsonb, reference jsonb)");
+  expect(chainMigration).toContain("WITH ORDINALITY AS item(value, ordinality)");
+  expect(chainMigration).toMatch(/SELECT \* FROM organization_chain_occurrences\(new_row[\s\S]*?EXCEPT SELECT \* FROM organization_chain_occurrences\(old_row[\s\S]*?PERFORM work_process_lock\(true\);[\s\S]*?status = 'READY'/);
+  expect(chainMigration).toMatch(/PERFORM work_process_lock\(true\);\s+IF EXISTS \(SELECT 1 FROM organization_chain_references WHERE target = OLD.id\)/);
+  expect(chainMigration).toMatch(/CREATE TRIGGER organization_chain_lifecycle BEFORE UPDATE OF status OR DELETE ON "PracticeCaseChain"/);
+});
 
 it("serialisiert Veröffentlichungen ohne Isolationszwang und versioniert die Sperre nur bei Archivänderungen", () => {
   const lock = migration.split("CREATE FUNCTION work_process_lock(")[1].split("$$;")[0];

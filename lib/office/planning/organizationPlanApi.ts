@@ -39,7 +39,16 @@ function samePackage(next: DraftPackage, prior: PlanPackage): boolean {
     if (task.appliedAbsenceResponse && !matchesPreparedAbsenceResponse(task, prior)) return false;
     const original = oldTasks.get(task.id);
     if (original) return sameTask(task, original);
-    if (task.replacementId) return !task.fromPackage && (prior.replacements ?? []).some((rule) => rule.id === task.replacementId);
+    if (task.replacementId) {
+      const rule = prior.replacements?.find(({ id }) => id === task.replacementId);
+      if (task.fromPackage || !rule) return false;
+      if (!rule.task?.stepId) return true;
+      const target = task.replacesTaskId ? oldTasks.get(task.replacesTaskId) : undefined;
+      return !!target && !!rule.action && !target.replacementId && sameJson(contentReference(rule.task), target.ref) &&
+        sameJson(contentReference(rule.action), contentReference(task.ref)) && !task.chainScheduled && !task.appliedAbsenceResponse &&
+        task.context === target.context && task.flexible === target.flexible && sameJson(task.timing, target.timing) &&
+        task.startMinuteOfDay === target.startMinuteOfDay && task.endMinuteOfDay === target.endMinuteOfDay;
+    }
     const key = JSON.stringify(contentReference(task.ref));
     if (!task.fromPackage || packageTasks.has(key) || !packageContent.has(key) ||
       task.context !== "" || task.startMinuteOfDay !== null || task.endMinuteOfDay !== null || !task.flexible || task.timing || task.replacesTaskId) return false;
@@ -58,7 +67,7 @@ function matchesPreparedAbsenceResponse(task: OrganizationPlanTaskInput, prior: 
 
 function taskShape(task: Omit<OrganizationPlanTaskInput, "assignedPersonId">, includeAppliedAbsenceResponse = true) {
   return [contentReference(task.ref), task.context, task.startMinuteOfDay, task.endMinuteOfDay, task.flexible,
-    task.timing, task.replacementId, task.replacesTaskId, task.fromPackage,
+    task.timing, task.replacementId, task.replacesTaskId, task.fromPackage, task.chainScheduled,
     includeAppliedAbsenceResponse ? task.appliedAbsenceResponse : undefined];
 }
 

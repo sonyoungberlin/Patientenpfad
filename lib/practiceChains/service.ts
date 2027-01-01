@@ -157,6 +157,20 @@ export async function deletePracticeChain(id: string, practiceId: string) {
     const nameById = new Map(relatedChains.map((related) => [related.id, related.name]));
     const uses: Array<{ label: string; href?: string }> = [];
 
+    const organizationUses = await tx.$queryRaw<Array<{ location: string; id: string | null; title: string | null }>>`
+      SELECT DISTINCT location,
+        CASE WHEN practice_id = ${practiceId} THEN id END AS id,
+        CASE WHEN practice_id = ${practiceId} THEN title END AS title
+      FROM organization_chain_references WHERE target = ${id}
+      ORDER BY location, id`;
+    for (const use of organizationUses) {
+      uses.push(use.id ? {
+        label: `${use.location}${use.title ? ` „${use.title}“` : ""}`,
+        href: use.location === "Gespeicherter Plan" ? "/office/planning" : use.location === "Aufgabenprofil"
+          ? "/practice/organization#planning-people-heading" : "/practice/organization",
+      } : { label: "Verwendung in der Organisation einer weiteren Praxis" });
+    }
+
     if (entryApprovals.some((approval) => approval.practice_id === practiceId)) {
       uses.push({ label: "Freigegebener Einstieg in dieser Prozesskette", href: `/practice/chains/${id}` });
     }
@@ -181,7 +195,7 @@ export async function deletePracticeChain(id: string, practiceId: string) {
     if (uniqueUses.length) {
       return {
         status: 409,
-        error: "Die Prozesskette kann noch nicht gelöscht werden. Nehmen Sie zuerst die aktiven Freigaben zurück:",
+        error: "Die Prozesskette kann noch nicht gelöscht werden. Prüfen Sie die folgenden Verwendungen und Freigaben:",
         uses: uniqueUses,
       };
     }

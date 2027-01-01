@@ -25,7 +25,8 @@ export function OrganizationContentPreview({ item, reference, library = [] }: { 
     {item.standards && <Standards standards={item.standards} />}
     {item.steps && <ul aria-label="Kettenschritte">
       {item.steps.map((step) => <li key={step.id}><details>
-        <summary>{step.title} · Fassung {step.version}</summary>
+        <summary>{step.title} · Fassung {step.version}{step.required === false ? " · Möglicher Schritt" : ""}</summary>
+        <a href={`/practice/catalog/${encodeURIComponent(step.processId)}`}>Arbeitsprozess öffnen</a>
         <Standards standards={step.standards} />
       </details></li>)}
     </ul>}
@@ -57,7 +58,7 @@ export default function OrganizationContentPicker({ label, library, selected, ex
   const byKey = new Map(library.map((item) => [contentVersionKey(item), item]));
   const occupied = new Set([...selected, ...excluded].map(contentKey));
   const search = query.trim().toLocaleLowerCase("de");
-  const available = library.filter((item) => item.kind === "process" && item.selectable && !occupied.has(contentKey(item)));
+  const available = library.filter((item) => (item.kind === "process" || item.kind === "chain" && !item.stepId) && item.selectable && !occupied.has(contentKey(item)));
   const categories = [...new Set(available.flatMap((item) => item.categories ?? []))].sort((left, right) => left.localeCompare(right, "de"));
   const effectiveCategory = category === "__none__" || categories.includes(category) ? category : "";
   const options = available.filter((item) => (!effectiveCategory || (effectiveCategory === "__none__" ? !item.categories?.length : item.categories?.includes(effectiveCategory))) &&

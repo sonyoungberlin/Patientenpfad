@@ -2,11 +2,15 @@ import { prisma } from "@/lib/prisma";
 import { randomUUID } from "node:crypto";
 import { contentKey, contentReference, contentVersionKey, parseReplacements, replacementActions, validateTemplateStructure, type OrganizationContentRef, type OrganizationReplacement } from "@/lib/practiceOrganization/validation";
 import { readOrganizationLibrary } from "@/lib/practiceOrganization/library";
+import { projectOrganizationChain } from "@/lib/practiceOrganization/chainProjection";
 import { readPlanTaskProfiles } from "./organizationPlanProfiles";
 import { organizationPlanRuleReferenceKeys } from "./organizationPlanRuleSelection";
 import { readOrganizationPlanRuleSnapshots } from "./organizationPlanRuleResolution";
 import {
   isOrganizationPlanSnapshot,
+  projectPackageContent,
+  packageTaskInputs,
+  planTaskSuitability,
   type OrganizationPlanContentSnapshot,
   type OrganizationPlanDraft,
   type OrganizationPlanDraftFunctionInput,
@@ -199,6 +203,7 @@ export async function buildOrganizationPlanSnapshot(input: {
         result.push(existing);
         continue;
       }
+      if (ref.stepId) return null;
       const item = libraryByKey.get(contentVersionKey(ref));
       if (!item || !item.availableForPlan) return null;
       result.push({
@@ -207,9 +212,11 @@ export async function buildOrganizationPlanSnapshot(input: {
         title: item.title,
         description: item.description,
         version: item.version ?? null,
+        ...(item.catalogSeriesId ? { catalogSeriesId: item.catalogSeriesId } : {}),
         notices: item.notices,
         ...(item.standards ? { standards: item.standards } : {}),
         ...(item.steps ? { steps: item.steps } : {}),
+        ...(item.chainDefinition ? { chainDefinition: item.chainDefinition } : {}),
       });
     }
     return result;
@@ -217,9 +224,10 @@ export async function buildOrganizationPlanSnapshot(input: {
 
   function snapshotFunction(fn: OrganizationPlanDraftFunctionInput): OrganizationPlanFunction | null {
     const content = snapshotContent(fn.content, fn.id);
+    if (!content) return null;
     const replacements = snapshotReplacements(fn.id);
-    const tasks = snapshotTasks(fn, replacements);
-    if (!content || tasks === null) return null;
+    const tasks = snapshotTasks(fn, content, replacements);
+    if (tasks === null) return null;
     return {
       id: fn.id,
       ...(fn.staffingRequirement ? { staffingRequirement: fn.staffingRequirement } : {}),
@@ -242,7 +250,7 @@ export async function buildOrganizationPlanSnapshot(input: {
     const original = priorPackageById.get(id);
     if (original) return original.replacements;
     return candidates.get(id)?.flatMap((rule) => {
-      if ((rule.task && rule.task.kind !== "process") || (rule.action && rule.action.kind !== "process")) return [];
+      if ((rule.task && rule.task.kind !== "process" && !rule.task.stepId) || (rule.action && rule.action.kind !== "process")) return [];
       const content = rule.action ? snapshotContent([rule.action])?.[0] ?? null : null;
       if (rule.action && !content) return [];
       return [{ ...rule, content,
@@ -253,35 +261,46 @@ export async function buildOrganizationPlanSnapshot(input: {
     });
   }
 
-  function snapshotTasks(pkg: { id: string; content: OrganizationContentRef[]; tasks?: OrganizationPlanTaskInput[] }, replacements: OrganizationPlanReplacement[] | undefined): OrganizationPlanTask[] | undefined | null {
+  function snapshotTasks(pkg: { id: string; content: OrganizationContentRef[]; tasks?: OrganizationPlanTaskInput[] }, contentSnapshots: OrganizationPlanContentSnapshot[],
+    replacements: OrganizationPlanReplacement[] | undefined): OrganizationPlanTask[] | undefined | null {
     const old = priorPackageById.get(pkg.id);
     if (old && !old.tasks && !pkg.tasks) return undefined;
-    const keys = new Set(pkg.content.map(contentKey));
-    const packageRefs = new Map(pkg.content.map((ref) => [contentKey(ref), ref]));
-    const entries = (pkg.tasks ?? old?.tasks?.map(({ content, assignedPerson, ...task }) => ({
+    const expanded = projectPackageContent(contentSnapshots, (ref) => ref);
+    const byKey = new Map(contentSnapshots.map((ref) => [contentVersionKey(ref), ref]));
+    const packageRefs = new Map(expanded.map((ref) => [contentKey(ref), ref]));
+    const previousInputs = old?.tasks?.map(({ content, assignedPerson, ...task }) => ({
       ...task, ref: content, assignedPersonId: assignedPerson?.id ?? null,
-    })) ?? []).filter((task) => !task.fromPackage || keys.has(contentKey(task.ref)))
-      .map((task) => task.fromPackage ? { ...task, ref: packageRefs.get(contentKey(task.ref))! } : task);
+    }));
+    const rawTasks = pkg.tasks ?? previousInputs;
+    if (rawTasks?.some(({ ref, fromPackage }) => ref.stepId && (!fromPackage || !packageRefs.has(contentKey(ref))))) return null;
+    if (contentSnapshots.some((ref) => ref.chainDefinition && !projectOrganizationChain(ref.chainDefinition).canScheduleTogether(
+      (rawTasks ?? []).flatMap((task) => task.chainScheduled && task.ref.stepId && task.ref.id === ref.id ? [task.ref.stepId] : [])))) return null;
+    if (contentSnapshots.some((ref) => ref.chainDefinition)) {
+      const pinned = new Set<string>();
+      const series = new Set<string>();
+      for (const ref of expanded) {
+        const processId = ref.kind === "process" ? ref.id : ref.processId;
+        if (processId && pinned.has(processId)) return null;
+        if (processId) pinned.add(processId);
+        if (ref.catalogSeriesId && series.has(ref.catalogSeriesId)) return null;
+        if (ref.catalogSeriesId) series.add(ref.catalogSeriesId);
+      }
+    }
+    const entries = packageTaskInputs(pkg.content, rawTasks, (ref) => byKey.get(contentVersionKey(ref)))
+      .map((task) => ({ ...task, id: task.id || previousInputs?.find((oldTask) => oldTask.fromPackage && contentKey(oldTask.ref) === contentKey(task.ref))?.id || randomUUID(),
+        ref: task.fromPackage ? packageRefs.get(contentKey(task.ref))! : task.ref }));
     const standardKeys = new Set(entries.filter((entry) => entry.fromPackage).map((entry) => contentKey(entry.ref)));
     if (standardKeys.size !== entries.filter((entry) => entry.fromPackage).length) return null;
-    for (const ref of pkg.content) {
-      if (standardKeys.has(contentKey(ref))) continue;
-      const retained = old?.tasks?.find((task) => task.fromPackage && contentKey(task.content) === contentKey(ref));
-      entries.push({ id: retained?.id ?? randomUUID(), ref, fromPackage: true, context: retained?.context ?? "", flexible: retained?.flexible ?? true,
-        ...(retained?.timing ? { timing: retained.timing } : {}),
-        assignedPersonId: retained?.assignedPerson?.id ?? null, startMinuteOfDay: retained?.startMinuteOfDay ?? null, endMinuteOfDay: retained?.endMinuteOfDay ?? null,
-        ...(retained?.needsReassignment ? { needsReassignment: true as const } : {}),
-        ...(retained?.excludedAssigneeIds ? { excludedAssigneeIds: retained.excludedAssigneeIds } : {}) });
-    }
     const tasks: OrganizationPlanTask[] = [];
     const adopted = new Set<string>();
     const delegated = new Set<string>();
     for (const { ref, assignedPersonId, id, context, startMinuteOfDay, endMinuteOfDay, flexible, timing, replacementId, replacesTaskId,
-      fromPackage, needsReassignment, excludedAssigneeIds, appliedAbsenceResponse } of entries) {
+      fromPackage, needsReassignment, excludedAssigneeIds, appliedAbsenceResponse, chainScheduled } of entries) {
       const original = old?.tasks?.find((task) => task.id === id);
       if (original && (contentKey(original.content) !== contentKey(ref) || original.replacementId !== replacementId ||
         original.replacesTaskId !== replacesTaskId || original.fromPackage !== fromPackage)) return null;
       const rule = replacementId ? replacements?.find((entry) => entry.id === replacementId) : undefined;
+      if (!fromPackage && !original && ref.kind === "chain") return null;
       if (replacementId) {
         if (!rule?.content || !rule.action || (!original && ref.kind !== "process") || contentVersionKey(rule.action) !== contentVersionKey(ref)) return null;
         const target = entries.find((task) => task.id === replacesTaskId && !task.replacementId);
@@ -295,7 +314,7 @@ export async function buildOrganizationPlanSnapshot(input: {
         delegated.add(ref.id);
       }
       const content = original && contentVersionKey(original.content) === contentVersionKey(ref)
-        ? original.content : rule?.content ?? snapshotContent([ref], fromPackage ? pkg.id : undefined)?.[0];
+        ? original.content : rule?.content ?? (fromPackage ? packageRefs.get(contentKey(ref)) : snapshotContent([ref])?.[0]);
       if (!content) return null;
       tasks.push({ id, context, startMinuteOfDay, endMinuteOfDay, ...(flexible === undefined ? {} : { flexible }), ...(timing ? { timing } : {}), content,
         assignedPerson: assignedPersonId ? peopleById.get(assignedPersonId)! : null,
@@ -305,6 +324,7 @@ export async function buildOrganizationPlanSnapshot(input: {
         ...(needsReassignment ? { needsReassignment } : {}),
         ...(excludedAssigneeIds?.length ? { excludedAssigneeIds } : {}),
         ...(appliedAbsenceResponse ? { appliedAbsenceResponse } : {}),
+        ...(chainScheduled ? { chainScheduled } : {}),
       });
     }
     return tasks;
@@ -314,8 +334,9 @@ export async function buildOrganizationPlanSnapshot(input: {
   for (const group of groupsInput) {
     if (group.sourceGroupId && !groupIdSet.has(group.sourceGroupId)) return null;
     const content = snapshotContent(group.content, group.id);
+    if (!content) return null;
     const replacements = snapshotReplacements(group.id);
-    const tasks = snapshotTasks(group, replacements);
+    const tasks = snapshotTasks(group, content, replacements);
     const functions = group.functions.map(snapshotFunction);
     if (!content || tasks === null || functions.some((fn) => fn === null)) return null;
     const old = priorGroups.get(group.id);
@@ -345,11 +366,28 @@ export async function buildOrganizationPlanSnapshot(input: {
   const ungroupedFunctions = input.draft.ungroupedFunctions.map(snapshotFunction);
   if (ungroupedFunctions.some((fn) => fn === null)) return null;
   const frozenProfiles = previous?.taskProfiles;
+  const containsChains = [...snapshotGroups, ...snapshotGroups.flatMap((group) => group.functions), ...ungroupedFunctions].some((pkg) =>
+    pkg?.content.some((ref) => !!ref.chainDefinition));
+  const profilePeople = containsChains && !previous ? await prisma.practicePlanningPerson.findMany({
+    where: { practice_id: input.practiceId, archived_at: null }, select: { id: true, task_profile: true },
+  }) : people;
   const taskProfiles = previous && !frozenProfiles ? undefined : [
     ...(frozenProfiles ?? []),
-    ...await readPlanTaskProfiles(input.practiceId, people.filter(({ id }) => !frozenProfiles?.some((entry) => entry.personId === id))),
+    ...await readPlanTaskProfiles(input.practiceId, profilePeople.filter(({ id }) => !frozenProfiles?.some((entry) => entry.personId === id))),
     ...(input.strategicVariant?.people.flatMap(({ profile }) => (frozenProfiles ?? []).some(({ personId }) => personId === profile.personId) ? [] : [profile]) ?? []),
   ];
+  function hasValidChainAssignments(pkg: { id: string; tasks?: OrganizationPlanTask[] }, sourceGroupId?: string | null) {
+    return (pkg.tasks ?? []).every((task) => {
+      const personId = task.assignedPerson?.id;
+      if (!task.content.stepId || !personId) return true;
+      const original = priorPackageById.get(pkg.id)?.tasks?.find(({ id }) => id === task.id);
+      if (original?.assignedPerson?.id === personId) return true;
+      return !task.excludedAssigneeIds?.includes(personId) && planTaskSuitability(taskProfiles, personId, task.content, "regular", sourceGroupId) === "included";
+    });
+  }
+  if (snapshotGroups.some((group) => !hasValidChainAssignments(group, group.sourceGroupId) ||
+    group.functions.some((fn) => !hasValidChainAssignments(fn, group.sourceGroupId))) ||
+    ungroupedFunctions.some((fn) => fn && !hasValidChainAssignments(fn))) return null;
   const frozenOrganizationRules = previous ? previous.organizationRules : organizationRules;
   const snapshot = {
     snapshotVersion: ORGANIZATION_PLAN_SNAPSHOT_VERSION,

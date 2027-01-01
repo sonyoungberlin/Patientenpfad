@@ -1,9 +1,11 @@
 /** @jest-environment jsdom */
 
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { organizationContentLabel } from "@/components/practice/OrganizationContentPicker";
 import OrganizationSettingsClient from "@/components/practice/OrganizationSettingsClient";
+import EmployeeTaskPackages from "@/components/practice/EmployeeTaskPackages";
+import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
 import type { TaskProfile } from "@/lib/practiceOrganization/taskProfile";
 import type { OrganizationRuleDefinition } from "@/lib/practiceOrganization/validation";
 
@@ -76,6 +78,35 @@ describe("Organisationsverwaltung im DOM", () => {
   async function selectEmployee() {
     await act(async () => select(container.querySelector<HTMLSelectElement>("section[aria-labelledby=planning-people-heading] select")!, "person-1"));
   }
+
+  it("stellt einen Zweig wieder her, ohne gemeinsam genutzte oder einzeln abgewählte Tätigkeiten umzuschalten", async () => {
+    const chain = { kind: "chain" as const, id: "chain-v2" };
+    const steps = ["start", "video", "vor-ort", "abschluss"].map((id) => ({ id, title: id, processId: `pin-${id}`, version: 1, standards: [] }));
+    const item: OrganizationLibraryItem = { ...chain, title: "Sprechstunde", description: null, selectable: true, availableForPlan: true, notices: [], steps,
+      chainDefinition: { startStepId: "start", steps: steps.map(({ id, processId }) => ({ id, catalogEntryId: processId })), transitions: [
+        { id: "choice", fromStepId: "start", kind: "QUESTION", question: { prompt: "Termin", answers: [
+          { id: "video-exit", label: "Videozweig", targetStepId: "video" }, { id: "office-exit", label: "Vor Ort", targetStepId: "vor-ort" },
+        ] } }, { id: "video-join", fromStepId: "video", kind: "DIRECT", targetStepId: "abschluss" },
+        { id: "office-join", fromStepId: "vor-ort", kind: "DIRECT", targetStepId: "abschluss" },
+        { id: "end", fromStepId: "abschluss", kind: "DIRECT", targetStepId: null },
+      ] } };
+    function Profile() {
+      const [profile, setProfile] = useState<TaskProfile>({ version: 2, groupIds: ["package"], templateIds: [], confirmed: [], excluded: [], added: [] });
+      return <EmployeeTaskPackages profile={profile} packages={[{ id: "package", name: "Paket", archived_at: null, content_refs: [chain] }]}
+        library={[item]} disabled={false} onChange={setProfile} />;
+    }
+    await act(async () => root.render(<Profile />));
+    const checkbox = (text: string) => [...container.querySelectorAll("label")].find((label) => label.textContent?.trim().startsWith(text))!.querySelector("input")!;
+    await act(async () => checkbox("video").click());
+    await act(async () => checkbox("Videozweig").click());
+    expect(checkbox("video").disabled).toBe(true);
+    expect(checkbox("abschluss").checked).toBe(true);
+    await act(async () => checkbox("Videozweig").click());
+    expect(checkbox("video").disabled).toBe(false);
+    expect(checkbox("video").checked).toBe(false);
+    await act(async () => checkbox("video").click());
+    expect(checkbox("video").checked).toBe(true);
+  });
 
   beforeEach(async () => {
     actEnvironment.IS_REACT_ACT_ENVIRONMENT = true;

@@ -1,5 +1,5 @@
 export const ORGANIZATION_CONTENT_KINDS = ["process", "chain", "block", "case-profile", "delegated-task"] as const;
-export type OrganizationContentRef = { kind: typeof ORGANIZATION_CONTENT_KINDS[number]; id: string; standardEntryId?: string };
+export type OrganizationContentRef = { kind: typeof ORGANIZATION_CONTENT_KINDS[number]; id: string; standardEntryId?: string; stepId?: string };
 
 export type TaskTiming =
   | { mode: "point"; minute: number; minimum: number }
@@ -85,7 +85,7 @@ export function parseOrganizationRuleRef(value: unknown): OrganizationRuleRef | 
   if (!isRecord(value) || typeof value.id !== "string" || !parseIdList([value.id])) return null;
   if (value.kind === "area" || value.kind === "group") return { kind: value.kind, id: value.id };
   const content = parseContentRefs([value]);
-  return content ? { kind: content[0].kind, id: content[0].id } : null;
+  return content ? { kind: content[0].kind, id: content[0].id, ...(content[0].stepId ? { stepId: content[0].stepId } : {}) } : null;
 }
 
 function isPositiveCount(value: unknown): value is number {
@@ -99,7 +99,8 @@ function parseMinuteWindow(start: unknown, end: unknown): { startMinuteOfDay: nu
   return { startMinuteOfDay: start, endMinuteOfDay: end };
 }
 
-export function contentKey(ref: OrganizationContentRef): string {
+export function contentKey(ref: OrganizationRuleRef): string {
+  if ("stepId" in ref && ref.stepId !== undefined) return `chain-step:${JSON.stringify([ref.id, ref.stepId])}`;
   return `${ref.kind}:${ref.id}`;
 }
 
@@ -107,8 +108,8 @@ export function contentVersionKey(ref: OrganizationContentRef): string {
   return JSON.stringify([contentKey(ref), ref.standardEntryId ?? null]);
 }
 
-export function contentReference({ kind, id, standardEntryId }: OrganizationContentRef): OrganizationContentRef {
-  return { kind, id, ...(standardEntryId === undefined ? {} : { standardEntryId }) };
+export function contentReference({ kind, id, standardEntryId, stepId }: OrganizationContentRef): OrganizationContentRef {
+  return { kind, id, ...(standardEntryId === undefined ? {} : { standardEntryId }), ...(stepId === undefined ? {} : { stepId }) };
 }
 
 export function parseContentRefs(value: unknown, maximum = 100): OrganizationContentRef[] | null {
@@ -121,7 +122,9 @@ export function parseContentRefs(value: unknown, maximum = 100): OrganizationCon
     const standardEntryId = entry.standardEntryId;
     if (standardEntryId !== undefined && (entry.kind !== "case-profile" ||
       typeof standardEntryId !== "string" || !parseIdList([standardEntryId]))) return null;
-    const ref = contentReference({ kind: entry.kind, id: entry.id, standardEntryId });
+    const stepId = entry.stepId;
+    if (stepId !== undefined && (entry.kind !== "chain" || typeof stepId !== "string" || !parseIdList([stepId]))) return null;
+    const ref = contentReference({ kind: entry.kind, id: entry.id, standardEntryId, stepId });
     const key = contentKey(ref);
     if (keys.has(key)) return null;
     keys.add(key);

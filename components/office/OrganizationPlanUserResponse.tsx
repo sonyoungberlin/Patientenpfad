@@ -11,6 +11,11 @@ export type OperationalTask = {
   taskId: string;
   ref: OrganizationContentRef;
   title: string;
+  processId?: string;
+  chainTitle?: string;
+  possible?: boolean;
+  eligibleIds?: string[];
+  branches?: { id: string; label: string }[];
   context: string;
   date: string;
   time: string;
@@ -86,7 +91,8 @@ export default function OrganizationPlanUserResponse({
   }, [people, tasks]);
   const schedulePeople = new Map((schedule?.people ?? []).map((person) => [person.id, person.name]));
   const taskRow = (task: OperationalTask) => <li key={task.key}>
-    <div>{task.ref.kind === "process" ? <a href={`/practice/catalog/${encodeURIComponent(task.ref.id)}`}>{task.title}</a> : <strong>{task.title}</strong>}
+    <div>{task.processId || task.ref.kind === "process" ? <a href={`/practice/catalog/${encodeURIComponent(task.processId ?? task.ref.id)}`}>{task.title}</a> : <strong>{task.title}</strong>}
+      {task.possible && <small>Möglicher Schritt · kein eingeplanter Bedarf</small>}
       {task.time && <small>{task.time}</small>}
       {task.needsReassignment && <small>Offen · neu zu verteilen</small>}
       {task.appliedAbsenceResponse && <small>{task.appliedAbsenceResponse.outcome === "omit" ? "Entfall aktiviert"
@@ -122,14 +128,35 @@ export default function OrganizationPlanUserResponse({
       <option value="__default__" disabled={!!absence && !!task.needsReassignment}>Vorgesehene Teamzuordnung</option>
       <option value="__open__">Offen</option>
       {people.filter((person) => !absence || person.id !== absence.personId || task.date < absence.startDate || task.date > absence.endDate)
-        .map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+        .map((person) => <option key={person.id} value={person.id} disabled={task.eligibleIds && (!task.eligibleIds.includes(person.id) || task.excludedAssigneeIds?.includes(person.id))}>{person.name}</option>)}
     </select></label>
   </li>;
+  const taskList = (entries: OperationalTask[]) => {
+    const chains = new Map<string, OperationalTask[]>();
+    for (const task of entries) if (task.chainTitle) {
+      const key = JSON.stringify([task.packageId, task.ref.id]);
+      chains.set(key, [...chains.get(key) ?? [], task]);
+    }
+    return <ul>{entries.filter((task) => !task.chainTitle).map(taskRow)}{Array.from(chains, ([key, steps]) => <li key={key}>
+      <details><summary>{steps[0].chainTitle} · {steps[0].groupName}</summary>
+        {absence && Array.from(new Map(steps.flatMap((step) => step.branches ?? []).map((branch) => [branch.id, branch])), ([id, branch]) => {
+          const targets = steps.filter((step) => step.needsReassignment && step.branches?.some((candidate) => candidate.id === id));
+          if (!targets.length) return null;
+          return <label key={id}>{branch.label} <select value="" aria-label={`Zweig ${branch.label} neu zuordnen`} onChange={(event) => {
+            const personId = event.target.value;
+            if (personId) for (const task of targets) onAssign(task, personId);
+          }}><option value="">Zweig zuordnen</option>{people.filter((person) => person.id !== absence.personId && targets.every((task) =>
+            task.eligibleIds?.includes(person.id) && !task.excludedAssigneeIds?.includes(person.id))).map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>;
+        })}
+        <ul>{steps.map(taskRow)}</ul>
+      </details>
+    </li>)}</ul>;
+  };
   const dailyLists = (entries: OperationalTask[]) => {
     const dates = new Map<string, OperationalTask[]>();
     for (const task of entries) dates.set(task.date, [...dates.get(task.date) ?? [], task]);
     return [...dates].sort(([left], [right]) => left.localeCompare(right))
-      .map(([date, dailyTasks]) => <section key={date}><h6>{formatDate(date)}</h6><ul>{dailyTasks.map(taskRow)}</ul></section>);
+      .map(([date, dailyTasks]) => <section key={date}><h6>{formatDate(date)}</h6>{taskList(dailyTasks)}</section>);
   };
   const allTasks = <>{view === "person" ? personBuckets.length ? <div className="organization-user-task-groups">{personBuckets.map((person) => <section key={person.id}>
     <h4>{person.name}</h4>
@@ -137,7 +164,7 @@ export default function OrganizationPlanUserResponse({
     <h5>Zusätzliche Aufgaben – {operationalPlanTitle}</h5>{person.additional.length ? dailyLists(person.additional) : <p>Keine zusätzlichen Aufgaben.</p>}
   </section>)}</div> : <p>Für diesen Zeitraum sind keine Aufgaben hinterlegt.</p>
     : buckets.length ? <div className="organization-user-task-groups">{buckets.map(([label, entries]) => <section key={label}>
-    {view === "day" ? <><h4>{formatDate(label)}</h4><ul>{entries.map(taskRow)}</ul></> : <><h4>{label}</h4>{dailyLists(entries)}</>}
+    {view === "day" ? <><h4>{formatDate(label)}</h4>{taskList(entries)}</> : <><h4>{label}</h4>{dailyLists(entries)}</>}
   </section>)}</div> : <p>Für diesen Zeitraum sind keine Aufgaben hinterlegt.</p>}</>;
 
   return <section className="organization-user-response" aria-labelledby="organization-user-response-heading">

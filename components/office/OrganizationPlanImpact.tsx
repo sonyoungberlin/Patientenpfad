@@ -118,7 +118,10 @@ export default function OrganizationPlanImpact({ input, provisional = false, tit
       {result.manualChecks.length > 0 && <details><summary>Manuell zu prüfende Voraussetzungen ({result.manualChecks.length})</summary><ul>
         {result.manualChecks.map(({ id, instruction, scope, unresolved }) => <li key={id}>{instruction}{scope && ` (${scope})`}{unresolved && ": Bezug nicht beurteilbar"}</li>)}
       </ul></details>}
-      {result.findings.length === 0 && <p>Keine organisatorischen Lücken oder Änderungen aus den verfügbaren Angaben ableitbar.</p>}
+      {!!result.potentialGaps?.length && <details open><summary>Mögliche organisatorische Lücken in offenen Zweigen ({result.potentialGaps.length})</summary><ul>
+        {result.potentialGaps.map(({ key, title, context, date }) => <li key={key}>{title} · {context}{date ? ` · ${date}` : ""}: Keine geeignete verfügbare Abdeckung belegt.</li>)}
+      </ul></details>}
+      {result.findings.length === 0 && !result.potentialGaps?.length && <p>Keine organisatorischen Lücken oder Änderungen aus den verfügbaren Angaben ableitbar.</p>}
     </>}
   </details>;
 }

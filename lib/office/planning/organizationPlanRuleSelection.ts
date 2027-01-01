@@ -1,7 +1,7 @@
 import { contentKey, type OrganizationRuleDefinition, type OrganizationRuleRef } from "@/lib/practiceOrganization/validation";
 import type { OrganizationPlanDraft, OrganizationPlanRuleSnapshot } from "./organizationPlanSnapshot";
 
-const ruleRefKey = (ref: OrganizationRuleRef) => `${ref.kind}:${ref.id}`;
+const ruleRefKey = (ref: OrganizationRuleRef) => contentKey(ref);
 
 export function organizationPlanRuleReferenceKeys(draft: OrganizationPlanDraft): Set<string> {
   const packages = [...draft.groups, ...draft.groups.flatMap((group) => group.functions), ...draft.ungroupedFunctions];
@@ -15,9 +15,11 @@ export function organizationPlanRuleReferenceKeys(draft: OrganizationPlanDraft):
 }
 
 export function organizationPlanRuleIsRelevant(definition: OrganizationRuleDefinition, referenceKeys: ReadonlySet<string>): boolean {
+  const relevant = (ref: OrganizationRuleRef) => referenceKeys.has(ruleRefKey(ref)) ||
+    ("stepId" in ref && !!ref.stepId && referenceKeys.has(contentKey({ kind: "chain", id: ref.id })));
   return definition.type === "minimum_count"
-    ? referenceKeys.has(ruleRefKey(definition.trigger))
-    : definition.scope === null || referenceKeys.has(ruleRefKey(definition.scope));
+    ? relevant(definition.trigger)
+    : definition.scope === null || relevant(definition.scope);
 }
 
 export function selectOrganizationPlanRules(

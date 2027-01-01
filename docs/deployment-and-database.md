@@ -222,6 +222,77 @@ unchanged production-data fingerprints. Concurrent delete/publish behavior
 was exercised only on synthetic temporary tables. Production remained on
 commit `700fec51b05a5032291c11b7caa5735c18abb9e7`; no deployment was triggered.
 
+## Organization chain references (prepared)
+
+`20270101000000_guard_organization_chain_references` adds a reference view and
+guards, without rewriting existing rows. It depends on `work_process_lock`
+from the work-process archive migration. Review and verify this migration
+before deploying application code that reads `organization_chain_references`.
+Do not roll application code back to an older writer after starting to use
+chain assignments without checking its handling of the new JSON fields.
+
+Reference writes acquire the archive fence and read chain status without
+locking a chain row. Deactivation and deletion lock the chain row first and
+then the same fence. The DELETE trigger checks live and historical usage even
+when called by older application code. Both paths advance the fence revision
+so transactions with an older snapshot cannot silently commit conflicting
+changes. Reference writes compare the JSON location, enclosing identifiers
+and reference value, not just chain IDs. A second occurrence, changed step
+reference, or moved occurrence requires a `READY` chain with valid pins.
+Unchanged historical occurrences are retained. The position check is
+conservative: removing an earlier array item can shift a later occurrence
+and cause it to be revalidated.
+
+The 2027-01-01 read-only preflight verified production commit `5b26083` and
+PostgreSQL 17.12. This migration was the only pending local migration, its
+target objects were absent, and the archive fence and required privileges
+were present. The five guarded organizational tables had no rows at the time;
+all 61 pins of `READY` chains passed validation. The empty baseline is not a
+test of populated, historical snapshots. The old DELETE route does not map
+the new guard error to HTTP 409. This is not a reason to bypass the guard:
+apply and verify the database change before the new application, and minimize
+the mixed-version window. Inspect lock effects and run the test below before
+requesting approval for the migration.
+
+### Synthetic PostgreSQL parallel test
+
+Use [the parallel test](../scripts/organization-chain-parallel-test.cjs) only
+with an approved, disposable, empty local PostgreSQL database. The test
+accepts only a loopback port and the database name `organization_chain_test`.
+Never point it at a tunnel, shared server, or a copy of Production. It creates
+synthetic fixtures, applies the three local SQL files to them, and checks
+actual lock waits, both commit orders for DELETE and deactivation under
+`READ COMMITTED` and `SERIALIZABLE`, and preservation of historical references.
+Use PostgreSQL 17 where available to match Production; a test on 16 does not
+replace a 17 verification. The local package cache contains `pg@8.16.3`.
+
+For an already approved disposable Docker target, use a local PostgreSQL
+image, loopback-only port forwarding, no persistent volumes, and remove the
+container after the test. For example, with the cached PostgreSQL 16 image:
+
+```bash
+docker run --detach --rm --pull=never --name organization-chain-test \
+   --publish 127.0.0.1::5432 --tmpfs /var/lib/postgresql/data \
+   -e POSTGRES_DB=organization_chain_test -e POSTGRES_PASSWORD=synthetic-only postgres:16-alpine
+docker exec organization-chain-test pg_isready -h 127.0.0.1 -d organization_chain_test
+```
+
+After `pg_isready` reports that it accepts connections, run from the repository
+root. The cleanup trap removes the test container and temporary driver even
+on failure; if setup is abandoned before this block, stop the container.
+
+```bash
+(
+   set -e
+   driver_dir=$(mktemp -d)
+   trap 'docker stop organization-chain-test >/dev/null; rm -rf -- "$driver_dir"' EXIT
+   npm install --prefix "$driver_dir" --offline --ignore-scripts --no-save --no-audit --no-fund pg@8.16.3
+   binding=$(docker port organization-chain-test 5432/tcp)
+   ORGANIZATION_CHAIN_TEST_PORT="${binding##*:}" NODE_PATH="$driver_dir/node_modules" \
+      node scripts/organization-chain-parallel-test.cjs
+)
+```
+
 ## Phase 2 planning migration sequence (prepared)
 
 The prepared Phase 2 planning migrations are ordered by timestamp:

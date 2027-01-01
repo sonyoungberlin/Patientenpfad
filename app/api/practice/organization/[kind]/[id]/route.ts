@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requirePracticeOrganizationOwner } from "@/lib/practiceOrganization/access";
-import { canAddOrganizationContent, readOrganizationLibrary, validatePackageProfile, validateTemplateContent } from "@/lib/practiceOrganization/library";
+import { canAddOrganizationContent, readOrganizationLibrary, readPackageTaskTargets, validatePackageProfile, validateTemplateContent } from "@/lib/practiceOrganization/library";
 import { parseTaskProfile } from "@/lib/practiceOrganization/taskProfile";
 import { templateReplacements, validateReplacementReferences } from "@/lib/practiceOrganization/replacements";
 import {
@@ -108,7 +108,7 @@ async function validateOrganizationRuleReferences(
   const libraryByKey = new Map(library.map((item) => [contentVersionKey(item), item]));
   return currentEntries.every(({ slot, ref }) => {
     const unchanged = previousBySlot.get(slot);
-    const retained = unchanged?.kind === ref.kind && unchanged.id === ref.id;
+    const retained = !!unchanged && contentKey(unchanged) === contentKey(ref);
     const mustBeSelectable = requireAllSelectable || !retained;
     if (ref.kind === "area") {
       const area = areaById.get(ref.id);
@@ -368,7 +368,10 @@ function jsonReferencesOrganizationEntity(value: unknown, kind: OrganizationFoun
 async function updateTaskProfile(practiceId: string, id: string, body: Record<string, unknown>) {
   const profile = parseTaskProfile(body);
   if (!profile || profile.version !== 2) return invalidInput();
-  if (!await validatePackageProfile(practiceId, profile)) return invalidReferences();
+  const current = profile.groupIds.length ? await prisma.practicePlanningPerson.findFirst({
+    where: { id, practice_id: practiceId, archived_at: null }, select: { task_profile: true },
+  }) : null;
+  if (!await validatePackageProfile(practiceId, profile, parseTaskProfile(current?.task_profile))) return invalidReferences();
   const result = await prisma.practicePlanningPerson.updateMany({
     where: { id, practice_id: practiceId, archived_at: null }, data: { task_profile: profile as Prisma.InputJsonValue },
   });
@@ -430,10 +433,15 @@ async function updateGroup(practiceId: string, id: string, body: Record<string, 
   const content = body.content === undefined ? undefined : parseContentRefs(body.content);
   const previousReplacements = parseReplacements(exists.replacement_rules) ?? [];
   const replacements = body.replacements === undefined ? previousReplacements : parseReplacements(body.replacements);
-  const retained = (parseTaskTimingAssignments(exists.task_timings, previousContent) ?? []).filter(({ ref }) => (content ?? previousContent).some((item) => contentKey(item) === contentKey(ref)));
-  const taskTimings = parseTaskTimingAssignments(body.taskTimings === undefined ? retained : body.taskTimings, content ?? previousContent);
-  if (content === null || !replacements || !taskTimings || replacements.some(({ task }) => task &&
-    !(content ?? previousContent).some((ref) => contentKey(ref) === contentKey(task)))) return invalidInput();
+  if (content === null || content?.some((ref) => ref.stepId) || !replacements) return invalidInput();
+  const includesStepTiming = (value: unknown) => Array.isArray(value) && value.some((entry) => isRecord(entry) && isRecord(entry.ref) && entry.ref.stepId !== undefined);
+  const hasPreviousSteps = includesStepTiming(exists.task_timings) || previousReplacements.some(({ task }) => task?.stepId);
+  const hasStepTargets = hasPreviousSteps || includesStepTiming(body.taskTimings) || replacements.some(({ task }) => task?.stepId);
+  const previousTargets = hasStepTargets ? await readPackageTaskTargets(practiceId, previousContent) : previousContent;
+  const targets = content ? (hasStepTargets ? await readPackageTaskTargets(practiceId, content) : content) : previousTargets;
+  const retained = (parseTaskTimingAssignments(exists.task_timings, previousTargets) ?? []).filter(({ ref }) => targets.some((item) => contentKey(item) === contentKey(ref)));
+  const taskTimings = parseTaskTimingAssignments(body.taskTimings === undefined ? retained : body.taskTimings, targets);
+  if (!taskTimings || replacements.some(({ task }) => task && !targets.some((ref) => contentKey(ref) === contentKey(task)))) return invalidInput();
   if (!(await validateReplacementReferences(practiceId, replacements, previousReplacements))) return invalidReferences();
   if (content && !(await canAddOrganizationContent(practiceId, content, previousContent))) return invalidReferences();
 

@@ -386,9 +386,24 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
     db.practiceCaseChain.findMany.mockResolvedValue([chainEntry]);
     const response = await POST(request("POST", { kind: "group", name: "Vormittag", content: [chainRef] }));
     expect(response.status).toBe(422);
-    expect(db.practiceCaseChain.findMany).not.toHaveBeenCalled();
-    expect(db.practiceCatalogEntry.findMany).not.toHaveBeenCalled();
+    expect(db.practiceCaseChain.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ practice_id: "practice-1" }) }));
+    expect(db.practiceCatalogEntry.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { practice_id: "practice-1", OR: [{ id: { in: [processEntry.id] } }] } }));
     expect(db.practiceOrganizationGroup.create).not.toHaveBeenCalled();
+  });
+
+  it("akzeptiert eine gepinnte READY-Kette samt Schrittzeit und verwirft erfundene Schrittziele", async () => {
+    db.practiceCaseChain.findMany.mockResolvedValue([chainEntry]);
+    db.practiceCatalogEntry.findMany.mockResolvedValue([{ ...processEntry, is_catalog_active: false, is_current_version: false, archived_at: null }]);
+    const step = { ...chainRef, stepId: "step-1" };
+    const timing = { mode: "point" as const, minute: 480, minimum: 1 };
+    const body = { kind: "group", name: "Vormittag", content: [chainRef], taskTimings: [{ ref: step, timing }] };
+    expect((await POST(request("POST", body))).status).toBe(201);
+    expect(db.practiceOrganizationGroup.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      content_refs: [chainRef], task_timings: [{ ref: step, timing }],
+    }) }));
+    expect((await POST(request("POST", { ...body, taskTimings: [{ ref: { ...step, stepId: "other" }, timing }] }))).status).toBe(422);
+    mockState.role = "EMPLOYEE";
+    expect((await POST(request("POST", body))).status).toBe(403);
   });
 
   it("zeigt deaktivierte und ersetzte Fassungen ohne automatische Ersetzung", async () => {
@@ -404,8 +419,9 @@ describe("Owner-geschützte Organisationsgrundlagen", () => {
       expect.objectContaining({ ...processRef, selectable: false, notices: ["Deaktiviert", "Durch neuere Fassung ersetzt"],
         standards: [expect.objectContaining({ decision: "OPTIONAL", implementation: "Material bereitstellen" })] }),
       expect.objectContaining({ id: "new-process", version: 3, selectable: true }),
+      expect.objectContaining({ ...chainRef, selectable: false, notices: ["Deaktiviert"], steps: [expect.objectContaining({ processId: processEntry.id, version: 2, required: true })] }),
     ]));
-    expect(payload.library).toHaveLength(2);
+    expect(payload.library).toHaveLength(3);
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 

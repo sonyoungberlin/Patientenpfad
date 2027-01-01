@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requirePracticeOrganizationOwner } from "@/lib/practiceOrganization/access";
 import { parseTaskProfile } from "@/lib/practiceOrganization/taskProfile";
 import { templateReplacements, validateReplacementReferences } from "@/lib/practiceOrganization/replacements";
+import { readPackageTaskTargets } from "@/lib/practiceOrganization/library";
 import { contentKey, isOrganizationContentRef, parseOrganizationRuleDefinition, parseReplacements, parseTaskTimingAssignments, replacementActions } from "@/lib/practiceOrganization/validation";
 import { canAddOrganizationContent, readOrganizationLibrary, templateContentRefs, validatePackageProfile, validateTemplateContent } from "@/lib/practiceOrganization/library";
 import {
@@ -154,10 +155,11 @@ export async function POST(request: NextRequest) {
         const personIds = parseIdList(body.personIds ?? []);
         const content = parseContentRefs(body.content ?? []);
         const replacements = parseReplacements(body.replacements ?? []);
-        const taskTimings = content && parseTaskTimingAssignments(body.taskTimings ?? [], content);
+        const targets = content && (body.taskTimings !== undefined || replacements?.some(({ task }) => task?.stepId) ? await readPackageTaskTargets(practiceId, content) : content);
+        const taskTimings = targets && parseTaskTimingAssignments(body.taskTimings ?? [], targets);
         const window = parseTimeWindow(body.startTime ?? null, body.endTime ?? null);
-        if (!name || sortOrder === null || !areaIds || !personIds || !content || !replacements || !taskTimings || window === undefined ||
-          replacements.some(({ task }) => task && !content.some((ref) => contentKey(ref) === contentKey(task)))) return invalidInput();
+        if (!name || sortOrder === null || !areaIds || !personIds || !content || content.some((ref) => ref.stepId) || !targets || !replacements || !taskTimings || window === undefined ||
+          replacements.some(({ task }) => task && !targets.some((ref) => contentKey(ref) === contentKey(task)))) return invalidInput();
         if (!(await validateReplacementReferences(practiceId, replacements))) return invalidReferences();
         if (!(await hasAreas(practiceId, areaIds)) || !(await hasPeople(practiceId, personIds)) || !(await canAddOrganizationContent(practiceId, content))) return invalidReferences();
         const group = await prisma.$transaction(async (tx) => {
@@ -252,7 +254,7 @@ async function hasOrganizationRuleReferences(
     contentRefs.length ? readOrganizationLibrary(practiceId, contentRefs, true) : [],
   ]);
   return areas.length === areaIds.length && groups.length === groupIds.length &&
-    contentRefs.every((ref) => library.some((item) => item.kind === ref.kind && item.id === ref.id && item.selectable));
+    contentRefs.every((ref) => library.some((item) => contentKey(item) === contentKey(ref) && item.selectable));
 }
 
 function ruleContentRefs(definition: NonNullable<ReturnType<typeof parseOrganizationRuleDefinition>>) {

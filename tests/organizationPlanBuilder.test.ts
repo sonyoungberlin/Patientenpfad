@@ -47,6 +47,39 @@ beforeEach(() => {
 });
 
 describe("Organisationsplan-Snapshotbuilder", () => {
+  it("friert eine von fünf Paketpositionen als Kette ein, ohne historische Fassungen neu aufzulösen", async () => {
+    const chain = { kind: "chain" as const, id: "chain-v2" };
+    const definition = { startStepId: "start", steps: [{ id: "start", catalogEntryId: "pin-v5" }, { id: "video", catalogEntryId: "video-v1" }], transitions: [
+      { id: "choice", fromStepId: "start", kind: "QUESTION", question: { prompt: "Termin", answers: [
+        { id: "video", label: "Video", targetStepId: "video" }, { id: "end", label: "Ende", targetStepId: null },
+      ] } }, { id: "end", fromStepId: "video", kind: "DIRECT", targetStepId: null },
+    ] };
+    const steps = [{ id: "start", processId: "pin-v5", title: "Start", version: 5, required: true, standards: [] },
+      { id: "video", processId: "video-v1", title: "Video", version: 1, required: false, standards: [] }];
+    const standalone = ["eins", "zwei", "drei", "vier"].map((id) => ({ kind: "process" as const, id }));
+    const group = { ...draft.groups[0], content: [...standalone, chain], functions: [] };
+    mockReadLibrary.mockResolvedValue([
+      { ...chain, title: "Sprechstunde", description: null, version: 2, notices: [], availableForPlan: true, chainDefinition: definition, steps },
+      ...standalone.map((item) => ({ ...item, title: item.id, description: null, version: 1, notices: [], availableForPlan: true })),
+    ]);
+    const saved = await build({ ...draft, groups: [group] });
+    expect(saved?.groups[0].content).toHaveLength(5);
+    expect(saved?.groups[0].tasks?.filter(({ content }) => content.kind === "chain").map(({ content }) => content)).toMatchObject([
+      { ...chain, stepId: "start", processId: "pin-v5", required: true }, { ...chain, stepId: "video", processId: "video-v1", required: false },
+    ]);
+    const repeated = await build({ ...draft, groups: [group, { ...group, id: "anderer-kontext", sortOrder: 1 }] });
+    expect(repeated?.groups.map((item) => item.tasks?.length)).toEqual([6, 6]);
+    const pinnedProcess = { kind: "process" as const, id: "pin-v5" };
+    mockReadLibrary.mockResolvedValueOnce([...await mockReadLibrary(),
+      { ...pinnedProcess, title: "Start", description: null, version: 5, notices: [], availableForPlan: true }]);
+    expect(await build({ ...draft, groups: [{ ...group, content: [...group.content, pinnedProcess] }] })).toBeNull();
+    mockReadLibrary.mockClear().mockResolvedValue([]);
+    const restored = await build({ ...draft, groups: [group] }, { previous: saved });
+    expect(restored?.groups[0].tasks).toEqual(saved?.groups[0].tasks);
+    expect(mockReadLibrary).not.toHaveBeenCalled();
+    const forged = { ...task("forged", ""), ref: { ...chain, stepId: "not-in-chain" }, fromPackage: true as const };
+    expect(await build({ ...draft, groups: [{ ...group, tasks: [forged] }] }, { previous: saved })).toBeNull();
+  });
   it("friert für denselben Baustein verschiedene Zeitbindungen je Zuordnung ein", async () => {
     const groupTiming = { mode: "point" as const, minute: 480, minimum: 1 };
     const functionTiming = { mode: "flexible" as const, start: 540, end: 660 };

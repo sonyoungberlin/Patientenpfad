@@ -162,7 +162,9 @@ beforeEach(() => {
   mockPracticeCaseChainConnectionApproval.update.mockResolvedValue({ id: "connection-approval" });
   mockPracticeCaseChainConnectionApproval.updateMany.mockResolvedValue({ count: 1 });
   mockPracticeCaseChainApprovalEvent.create.mockResolvedValue({ id: "approval-event" });
-  mockTransactionQueryRaw.mockResolvedValue([row()]);
+  mockTransactionQueryRaw.mockImplementation((sql: TemplateStringsArray) => Promise.resolve(
+    sql.join("").includes("organization_chain_references") ? [] : [row()],
+  ));
 });
 
 describe("PracticeCaseChain service", () => {
@@ -526,13 +528,13 @@ describe("PracticeCaseChain deletion", () => {
   });
 
   it("verlangt vor dem Löschen einer einsatzbereiten Kette deren Deaktivierung", async () => {
-    mockTransactionQueryRaw.mockResolvedValue([row({ status: "READY" })]);
+    mockTransactionQueryRaw.mockResolvedValueOnce([row({ status: "READY" })]);
     await expect(deletePracticeChain("chain-1", PRACTICE_ID)).resolves.toMatchObject({ status: 409, error: expect.stringContaining("deaktiviert") });
     expect(mockPracticeCaseChain.delete).not.toHaveBeenCalled();
   });
 
   it("blockiert aktive Einstiege und Anschlüsse mit verständlichen Verwendungsorten", async () => {
-    mockTransactionQueryRaw.mockResolvedValue([row({ status: "DEACTIVATED" })]);
+    mockTransactionQueryRaw.mockResolvedValueOnce([row({ status: "DEACTIVATED" })]);
     mockPracticeCaseChainEntryApproval.findMany.mockResolvedValue([{ practice_id: PRACTICE_ID }]);
     mockPracticeCaseChainConnectionApproval.findMany.mockResolvedValue([{
       practice_id: PRACTICE_ID, source_chain_id: "other-chain", target_chain_id: "chain-1",
@@ -550,9 +552,20 @@ describe("PracticeCaseChain deletion", () => {
   });
 
   it("lässt Versionsreihen und widerrufene Freigaben die Löschung nicht blockieren", async () => {
-    mockTransactionQueryRaw.mockResolvedValue([row({ status: "DEACTIVATED", source_chain_id: "parent-chain" })]);
+    mockTransactionQueryRaw.mockResolvedValueOnce([row({ status: "DEACTIVATED", source_chain_id: "parent-chain" })]);
     await expect(deletePracticeChain("chain-1", PRACTICE_ID)).resolves.toEqual({ status: 200 });
     expect(mockPracticeCaseChain.delete).toHaveBeenCalledWith({ where: { id: "chain-1" } });
+  });
+
+  it("blockiert einen historischen Plan und zeigt keine praxisfremden IDs oder Namen", async () => {
+    mockTransactionQueryRaw.mockResolvedValueOnce([row({ status: "DEACTIVATED" })]).mockResolvedValueOnce([
+      { location: "Gespeicherter Plan", id: "plan-1", title: "Montag" },
+      { location: "Aufgabenprofil", id: null, title: null },
+    ]);
+    await expect(deletePracticeChain("chain-1", PRACTICE_ID)).resolves.toMatchObject({ status: 409, uses: [
+      { label: "Gespeicherter Plan „Montag“", href: "/office/planning" }, { label: "Verwendung in der Organisation einer weiteren Praxis" },
+    ] });
+    expect(mockPracticeCaseChain.delete).not.toHaveBeenCalled();
   });
 
   it("verlangt eine ausdrückliche Bestätigung an der DELETE-Route", async () => {
