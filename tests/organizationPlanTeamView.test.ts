@@ -124,23 +124,42 @@ it("prüft Funktionslücken unabhängig von Aufgaben gegen die gespeicherte regu
   expect(withDirectBaseline.dutyStatus).toMatch(/Google Kalender.*nicht vollständig mit diesem Plan/);
 });
 
-it("erhält bei Ausfall die verbleibende Zeitzuordnung und weist nur das fehlende Zeitfenster aus", () => {
+it("zeigt montags Nour in der Rezeption 17–18 Uhr und lässt 14–17 Uhr offen", () => {
+  const date = "2027-01-04";
+  const timeZone = "Europe/Berlin";
   const absent = { id: "alex", name: "Alex", initials: "A", color: "#456" };
-  const remaining = { id: "sam", name: "Sam", initials: "S", color: "#654" };
+  const remaining = { id: "nour", name: "Nour", initials: "N", color: "#654" };
   const content = { kind: "block" as const, id: "task-block", title: "Rückruf", description: null, version: 1, notices: [] };
-  const plan = { id: "operational", title: "Plan", version: 2, start_date: "2026-12-28", end_date: "2026-12-28", updated_at: "2026-12-28" };
-  const original: OrganizationPlanSnapshot = { snapshotVersion: 2, workloadBaseline: null, groups: [], ungroupedFunctions: [{
-    id: "function", title: "Telefon", sortOrder: 0, assignedPerson: null, suggestedPerson: null, note: "", content: [content],
-    assignments: [{ id: "morning-slot", person: absent, startMinuteOfDay: 480, endMinuteOfDay: 600 },
-      { id: "late-slot", person: remaining, startMinuteOfDay: 540, endMinuteOfDay: 660 }],
+  const plan = { id: "operational", title: "Plan", version: 2, start_date: date, end_date: date, updated_at: date };
+  const interval = { personId: remaining.id, personName: remaining.name, startAt: `${date}T16:00:00Z`, endAt: `${date}T17:00:00Z`, timeZone };
+  const original: OrganizationPlanSnapshot = { snapshotVersion: 2, workloadBaseline: { completeness: "complete", baselineVersion: 1,
+    capturedAt: interval.startAt, source: { id: "schedule", provider: "TIMEMONKEY" }, period: { startDate: date, endDate: date, timeZone }, intervals: [interval] },
+    taskProfiles: [{ personId: remaining.id, included: [content], excluded: [] }], groups: [], ungroupedFunctions: [{
+    id: "function", title: "Rezeption", sortOrder: 0, assignedPerson: null, suggestedPerson: null, note: "", content: [content],
+    staffingRequirement: { count: 1, startMinuteOfDay: 840, endMinuteOfDay: 1080 },
+    assignments: [{ id: "absent-slot", person: absent, startMinuteOfDay: 840, endMinuteOfDay: 1020 },
+      { id: "late-slot", person: remaining, startMinuteOfDay: 1020, endMinuteOfDay: 1080 }],
   }] };
-  const snapshot = { ...original, ungroupedFunctions: [{ ...original.ungroupedFunctions[0], tasks: [{ id: "task", content, context: "",
+  const snapshot = { ...original, ungroupedFunctions: [{ ...original.ungroupedFunctions[0], assignments: original.ungroupedFunctions[0].assignments?.slice(1), tasks: [{ id: "task", content, context: "",
     startMinuteOfDay: null, endMinuteOfDay: null, assignedPerson: null, fromPackage: true as const, excludedAssigneeIds: [absent.id],
   }] }] };
   const view = buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot: original, sourceAvailable: true });
   expect(view.members.map(({ id }) => id)).toEqual([remaining.id]);
   expect(view.unassigned).toEqual([]);
-  expect(view.members[0].tasks[0]).toMatchObject({ assignedTo: [remaining.name], change: "changed", coverageNote: "Zeitlich offen: 08:00–09:00" });
+  expect(view.members[0].tasks[0]).toMatchObject({ assignedTo: [remaining.name], change: "changed", coverageNote: "Aufgabenbesetzung offen: 14:00–17:00" });
+  expect(view.staffing).toEqual([{ date, functionName: "Rezeption", person: "Nour", time: "17:00–18:00" }]);
+  expect(view.gaps).toEqual([{ date, functionName: "Rezeption", time: "14:00–17:00", missing: 1, unconfirmed: 0 }]);
+  expect(view.unprovenWork).toEqual([]);
+  const [reception] = snapshot.ungroupedFunctions;
+  const lateTask = { ...reception.tasks[0], startMinuteOfDay: 1020, endMinuteOfDay: 1080 };
+  const onlyLateTask = buildOrganizationPlanTeamView({ plan, snapshot: { ...snapshot, ungroupedFunctions: [{ ...reception, tasks: [lateTask] }] },
+    sourceSnapshot: original, sourceAvailable: true });
+  expect(onlyLateTask.members[0].tasks[0].coverageNote).toBeUndefined();
+  expect(onlyLateTask.gaps).toEqual(view.gaps);
+  const partial = buildOrganizationPlanTeamView({ plan, snapshot: { ...snapshot, workloadBaseline: { ...original.workloadBaseline!,
+    intervals: [{ ...interval, endAt: `${date}T16:30:00Z` }] } }, sourceSnapshot: original, sourceAvailable: true });
+  expect(partial.unprovenWork).toEqual([{ date, person: "Nour", time: "17:30–18:00" }]);
+  expect(partial.gaps).toContainEqual({ date, functionName: "Rezeption", time: "17:30–18:00", missing: 0, unconfirmed: 1 });
   expect(view.openQuestions.join(" ")).not.toContain(absent.name);
 });
 
@@ -227,12 +246,16 @@ it("bündelt die Woche, filtert auf einen Tag und druckt bedingte Schritte nur a
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   const view: OrganizationPlanTeamView = { id: "operativ+1", title: "Operativer Montag", version: 4, startDate: "2026-12-28", endDate: "2026-12-29",
     savedDate: "2026-12-27", sourceAvailable: true, members: [], unassigned: [], alternatives: [], openQuestions: [],
-    staffing: [], gaps: [], dutyStatus: "Kein bestätigter Dienstplanstand gespeichert." };
+    staffing: [], gaps: [], unprovenWork: [], dutyStatus: "Kein bestätigter Dienstplanstand gespeichert." };
   const task = { id: "first", title: "Rückruf", processHref: "/practice/catalog/process-1", displayGroup: 1, packageName: "Telefonpaket", date: view.startDate, time: "08:00", areas: [],
     assignedTo: ["Sam"], sourceAssignees: [], change: "unchanged" as const, replacement: false };
   const second = { ...task, id: "second", time: "09:00" };
   const independent = { ...task, id: "independent", displayGroup: 2, time: "10:00", change: "changed" as const };
-  view.members.push({ id: "sam", name: "Sam", tasks: [task, second, independent], regularTasks: [task, second], additionalTasks: [independent] });
+  const sameChange = { ...independent, id: "same-change", title: "Übergabe", packageName: "Empfang" };
+  const laterChange = { ...independent, id: "later-change", time: "11:00" };
+  view.members.push({ id: "sam", name: "Sam", tasks: [task, second, independent, sameChange, laterChange], regularTasks: [task, second],
+    additionalTasks: [independent, sameChange, laterChange] });
+  view.unprovenWork.push({ date: view.startDate, person: "Sam Beispielname", time: "09:00–10:00" });
   view.unassigned.push({ ...task, id: "open", displayGroup: 3, title: "Offene Aufgabe", assignedTo: [] });
   view.unassigned.push({ ...task, id: "conditional", possible: true, title: "Nur bei Bedarf", assignedTo: [] });
   view.staffing.push({ date: view.startDate, functionName: "Telefon", person: "Sam", time: "08:00–09:00" },
@@ -258,7 +281,15 @@ it("bündelt die Woche, filtert auf einen Tag und druckt bedingte Schritte nur a
     expect(regular.querySelectorAll("tbody tr")).toHaveLength(1);
     expect(regular.querySelectorAll(".organization-team-occurrence")).toHaveLength(1);
     expect(regular.tBodies[0].textContent).toMatch(/08:00; .*09:00/);
-    expect(container.querySelector(".organization-team-changes")?.textContent).toContain("10:00");
+    const changes = container.querySelectorAll(".organization-team-changes tbody tr");
+    expect(changes).toHaveLength(2);
+    expect(changes[0].textContent).toContain("10:00");
+    expect(changes[0].textContent).toContain("Rückruf");
+    expect(changes[0].textContent).toContain("Übergabe");
+    expect(changes[0].textContent?.match(/Geändert/g)).toHaveLength(1);
+    expect(changes[1].textContent).toMatch(/11:00.*Geändert/);
+    expect(roster.querySelector("td.organization-team-person")?.textContent).toBe("Sam");
+    expect(container.querySelector('[aria-label="Arbeitszeitnachweis fehlt"]')?.textContent).toContain("Sam Beispielname");
     expect(container.querySelector("details")?.open).toBe(false);
     expect(container.querySelector(".organization-team-appendix")).toBeNull();
     await act(async () => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
@@ -267,6 +298,7 @@ it("bündelt die Woche, filtert auf einen Tag und druckt bedingte Schritte nur a
     await act(async () => { day.value = view.endDate; day.dispatchEvent(new Event("change", { bubbles: true })); });
     expect(container.textContent).toContain("Tagesübersicht");
     expect(container.querySelector('[aria-label="Offene Besetzungslücken"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Arbeitszeitnachweis fehlt"]')).toBeNull();
     expect(container.querySelector(".organization-team-appendix")).toBeNull();
     await act(async () => button("Drucken / PDF").click());
     expect(print).toHaveBeenCalledTimes(1);

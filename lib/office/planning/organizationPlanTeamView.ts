@@ -1,7 +1,7 @@
 import { contentKey, contentReference, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
-import { formatPlanningDate, PLANNING_TIME_ZONE } from "./dates";
+import { dateTimeInTimeZone, formatPlanningDate, PLANNING_TIME_ZONE } from "./dates";
 import { organizationPlanTaskKey, planTaskSuitability, type OrganizationPlanFunction, type OrganizationPlanGroupSnapshot, type OrganizationPlanPersonSnapshot, type OrganizationPlanSnapshot, type OrganizationPlanTask } from "./organizationPlanSnapshot";
-import { actualRegularAssignments, compareFunctionStaffing, competingFunctionWindows, functionWorkCoverage, impactWorkFromBaseline, planningTaskAssignmentWindow, planningTaskOverlapsAssignment, regularStaffingWork, snapshotFunctionWindow, snapshotPlanningTasks, type ActualFunctionAssignment } from "./impactAnalysis";
+import { actualRegularAssignments, compareFunctionStaffing, competingFunctionWindows, functionWorkCoverage, impactWorkFromBaseline, operationalStaffingSnapshot, planningTaskAssignmentWindow, planningTaskOverlapsAssignment, regularStaffingWork, snapshotFunctionWindow, snapshotPlanningTasks, type ActualFunctionAssignment } from "./impactAnalysis";
 
 export type OrganizationPlanTeamTask = {
   id: string;
@@ -48,6 +48,7 @@ export type OrganizationPlanTeamView = {
   staffing: { date: string; functionName: string; person: string; time: string }[];
   gaps: { date: string; functionName: string; time: string; missing: number; unconfirmed: number }[];
   dutyStatus: string;
+  unprovenWork: { date: string; person: string; time: string }[];
 };
 
 type PlanMeta = { id: string; title: string; version: number; start_date: Date | string; end_date: Date | string; updated_at: Date | string };
@@ -78,7 +79,14 @@ export function buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot, 
 }): OrganizationPlanTeamView {
   const startDate = dateKey(plan.start_date);
   const endDate = dateKey(plan.end_date);
-  const currentTasks = flattenTasks(snapshot, startDate);
+  const sourceAssignments = new Map<string, NonNullable<OrganizationPlanFunction["assignments"]>>();
+  if (sourceSnapshot) {
+    const projected = operationalStaffingSnapshot(sourceSnapshot, timeZone ?? sourceSnapshot.regularStaffing?.source.period.timeZone ?? PLANNING_TIME_ZONE);
+    for (const fn of [...projected.groups.flatMap(({ functions }) => functions), ...projected.ungroupedFunctions]) {
+      if (fn.assignments?.length) sourceAssignments.set(fn.id, fn.assignments);
+    }
+  }
+  const currentTasks = flattenTasks(snapshot, startDate, sourceAssignments);
   const sourceTasks = sourceSnapshot ? flattenTasks(sourceSnapshot, startDate) : [];
   const original = new Map(sourceTasks.map((task) => [task.id, task]));
   const baseline = snapshot.operationalPlan?.assignmentBaseline;
@@ -148,6 +156,7 @@ function buildStaffingView(snapshot: OrganizationPlanSnapshot, source: Organizat
   const functions = [...snapshot.groups.flatMap((group) => group.functions.map((fn) => ({ fn, group }))),
     ...snapshot.ungroupedFunctions.map((fn) => ({ fn, group: undefined }))];
   const names = new Map(regular?.people.map(({ id, name }) => [id, name]));
+  for (const interval of baseline?.intervals ?? []) names.set(interval.personId, interval.personName);
   const assignments: ActualFunctionAssignment[] = snapshot.regularStaffing ? actualRegularAssignments(snapshot.regularStaffing) : [];
   const staffing: OrganizationPlanTeamView["staffing"] = [];
   const dateTime = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", timeZone });
@@ -190,10 +199,46 @@ function buildStaffingView(snapshot: OrganizationPlanSnapshot, source: Organizat
   });
   const order = (left: { date: string; time: string; functionName: string }, right: typeof left) =>
     left.date.localeCompare(right.date) || left.time.localeCompare(right.time) || left.functionName.localeCompare(right.functionName, "de");
-  return { staffing: staffing.sort(order), gaps: gaps.sort(order), dutyStatus };
+  const unprovenWork: OrganizationPlanTeamView["unprovenWork"] = [];
+  const addUnproven = (personId: string, window: { start: number; end: number }) => {
+    const from = dateTimeInTimeZone(new Date(window.start).toISOString(), timeZone);
+    const until = dateTimeInTimeZone(new Date(window.end).toISOString(), timeZone);
+    if (from.date < startDate || from.date > endDate) return;
+    const person = names.get(personId);
+    if (!person) return;
+    unprovenWork.push({ date: from.date, person, time: `${from.time}–${until.date !== from.date ? `${formatPlanningDate(until.date)} ` : ""}${until.time}` });
+  };
+  const unclearShifts = (regular?.shifts ?? []).filter(({ availabilityUnclear }) => availabilityUnclear)
+    .map(({ personId, startAt, endAt }) => ({ personId, window: { start: Date.parse(startAt), end: Date.parse(endAt) } }));
+  if (work) for (const { personId, window } of [...assignments, ...unclearShifts]) {
+    const { status, segments } = functionWorkCoverage(work, personId, window);
+    if (status === "full" || status === "none") continue;
+    let remainingStart = window.start;
+    for (const segment of segments) {
+      if (remainingStart < segment.start) {
+        const missingPart = { start: remainingStart, end: segment.start };
+        if (functionWorkCoverage(work, personId, missingPart).status === "unknown") addUnproven(personId, missingPart);
+      }
+      remainingStart = segment.end;
+    }
+    if (remainingStart < window.end) {
+      const missingPart = { start: remainingStart, end: window.end };
+      if (functionWorkCoverage(work, personId, missingPart).status === "unknown") addUnproven(personId, missingPart);
+    }
+  }
+  const coverage = regular?.source.coverage ?? (baseline?.baselineVersion === 2 ? baseline.coverage : undefined);
+  for (const entry of coverage?.people ?? []) {
+    const person = names.get(entry.personId);
+    if (entry.status !== "complete" && person && !unprovenWork.some((row) => row.person === person)) {
+      unprovenWork.push({ person, date: "", time: "Kein genauer Zeitraum nachgewiesen" });
+    }
+  }
+  const uniqueWork = [...new Map(unprovenWork.map((row) => [JSON.stringify(row), row])).values()];
+  return { staffing: staffing.sort(order), gaps: gaps.sort(order), dutyStatus, unprovenWork: uniqueWork };
 }
 
-function flattenTasks(snapshot: OrganizationPlanSnapshot, fallbackDate: string): (FlatTask & { assignedToIds?: OrganizationPlanPersonSnapshot[] })[] {
+function flattenTasks(snapshot: OrganizationPlanSnapshot, fallbackDate: string,
+  sourceAssignments?: ReadonlyMap<string, NonNullable<OrganizationPlanFunction["assignments"]>>): (FlatTask & { assignedToIds?: OrganizationPlanPersonSnapshot[] })[] {
   const tasks: (FlatTask & { assignedToIds?: OrganizationPlanPersonSnapshot[] })[] = [];
   const actual = snapshot.regularStaffing && actualRegularAssignments(snapshot.regularStaffing);
   const work = snapshot.regularStaffing && regularStaffingWork(snapshot.regularStaffing);
@@ -231,7 +276,8 @@ function flattenTasks(snapshot: OrganizationPlanSnapshot, fallbackDate: string):
       });
       const coverageNote = [excluded.length && `Persönlich ausgeschlossen: ${excluded.map(({ name }) => name).join(", ")}`,
         coverageUnconfirmed && coverageUnconfirmed.length && `Arbeitszeit oder konfliktfreie Abdeckung nicht bestätigt: ${coverageUnconfirmed.map(({ name }) => name).join(", ")}`,
-        !task.assignedPerson && organizationTaskCoverageNote(task, assignments?.map(({ person, ...entry }) => ({ ...entry, personId: person.id })))].filter(Boolean).join(" · ");
+        !task.assignedPerson && organizationTaskCoverageNote(task, assignments?.map(({ person, ...entry }) => ({ ...entry, personId: person.id })),
+          sourceAssignments?.get(pkg.id)?.map(({ person, ...entry }) => ({ ...entry, personId: person.id })))].filter(Boolean).join(" · ");
       const ref = task.content;
       const identity = organizationPlanTaskKey(pkg.id, { ...task, ref });
       tasks.push({ id: identity, packageId: pkg.id, taskId: task.id, title: task.content.title, packageName, date, context: task.context, sourceGroupId,
@@ -256,15 +302,21 @@ function flattenTasks(snapshot: OrganizationPlanSnapshot, fallbackDate: string):
   return tasks;
 }
 
-export function organizationTaskCoverageNote(task: Pick<TaskLike, "excludedAssigneeIds" | "needsReassignment">,
-  assignments?: readonly { personId: string; startMinuteOfDay: number; endMinuteOfDay: number }[]): string | undefined {
+export function organizationTaskCoverageNote(task: Pick<TaskLike, "excludedAssigneeIds" | "needsReassignment"> &
+  Partial<Pick<TaskLike, "startMinuteOfDay" | "endMinuteOfDay" | "timing" | "flexible">>,
+  assignments?: readonly { personId: string; startMinuteOfDay: number; endMinuteOfDay: number }[], original = assignments): string | undefined {
   const excluded = task.excludedAssigneeIds;
   if (!excluded?.length || task.needsReassignment) return undefined;
-  if (!assignments?.length) return "Mitbesetzung reduziert · Bedarf prüfen";
-  const ranges = ({ startMinuteOfDay: start, endMinuteOfDay: end }: (typeof assignments)[number]) =>
-    end > start ? [[start, end]] : [[start, 1440], [0, end]];
-  const covered = assignments.filter(({ personId }) => !excluded.includes(personId)).flatMap(ranges);
-  const uncovered = assignments.filter(({ personId }) => excluded.includes(personId)).flatMap(ranges)
+  if (!original?.length) return undefined;
+  const ranges = (start: number, end: number) => end > start ? [[start, end]] : end < start ? [[start, 1440], [0, end]] : [];
+  if (task.timing?.mode === "point") return undefined;
+  const start = task.timing ? task.timing.start : task.startMinuteOfDay;
+  const end = task.timing ? task.timing.end : task.endMinuteOfDay;
+  const taskRanges = start != null && end != null && !(task.timing ? task.timing.mode === "flexible" : task.flexible) ? ranges(start, end) : [[0, 1440]];
+  const assignmentRanges = ({ startMinuteOfDay, endMinuteOfDay }: (typeof original)[number]) => ranges(startMinuteOfDay, endMinuteOfDay);
+  const covered = (assignments ?? []).filter(({ personId }) => !excluded.includes(personId)).flatMap(assignmentRanges);
+  const uncovered = original.filter(({ personId }) => excluded.includes(personId)).flatMap(assignmentRanges)
+    .flatMap(([start, end]) => taskRanges.map(([low, high]) => [Math.max(start, low), Math.min(end, high)]).filter(([low, high]) => low < high))
     .reduce<number[][]>((result, range) => [...result, ...covered.reduce((gaps, [start, end]) => gaps.flatMap(([low, high]) =>
       start >= high || end <= low ? [[low, high]] : [[low, start], [end, high]].filter(([a, b]) => a < b)), [range])], []);
   const merged: number[][] = [];
@@ -273,8 +325,7 @@ export function organizationTaskCoverageNote(task: Pick<TaskLike, "excludedAssig
     if (last && last[1] >= start) last[1] = Math.max(last[1], end);
     else merged.push([start, end]);
   }
-  return merged.length ? `Zeitlich offen: ${merged.map(([start, end]) => `${clock(start)}–${clock(end)}`).join(", ")}`
-    : "Mitbesetzung reduziert · Zeitfenster weiterhin abgedeckt";
+  return merged.length ? `Aufgabenbesetzung offen: ${merged.map(([start, end]) => `${clock(start)}–${clock(end)}`).join(", ")}` : undefined;
 }
 
 function functionPeople(fn: OrganizationPlanFunction): OrganizationPlanPersonSnapshot[] {

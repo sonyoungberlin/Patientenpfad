@@ -84,7 +84,8 @@
 .organization-team-tasks thead tr:last-child { background: #edf2ef; border-bottom: 1px solid #8e9b95; }
 .organization-team-tasks tbody tr { border-bottom: 1px solid #d6ded9; }
 .organization-team-tasks tbody th { font-weight: 650; }
-.organization-team-packages tbody td:last-child { width: 68%; }
+.organization-team-tasks .organization-team-person { width: 22%; overflow-wrap: normal; word-break: normal; }
+.organization-team-packages tbody td:last-child { width: 60%; }
 .organization-team-packages h2 { margin: 0; }
 .organization-team-occurrence:not(:last-child)::after { content: "; "; }
 .organization-team-occurrence small { color: #48554e; }
@@ -137,6 +138,7 @@
   }
 
   .app-nav,
+  body:has(.organization-team-print-page) .app-footer,
   .organization-team-actions,
   .organization-team-copy-status,
   .organization-team-screen-details {
