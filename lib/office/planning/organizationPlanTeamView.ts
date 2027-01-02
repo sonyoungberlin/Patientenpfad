@@ -1,7 +1,7 @@
 import { contentKey, contentReference, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
 import { formatPlanningDate, PLANNING_TIME_ZONE } from "./dates";
 import { organizationPlanTaskKey, planTaskSuitability, type OrganizationPlanFunction, type OrganizationPlanGroupSnapshot, type OrganizationPlanPersonSnapshot, type OrganizationPlanSnapshot, type OrganizationPlanTask } from "./organizationPlanSnapshot";
-import { actualRegularAssignments, competingFunctionWindows, functionWorkCoverage, planningTaskAssignmentWindow, planningTaskOverlapsAssignment, regularStaffingWork, snapshotFunctionWindow, snapshotPlanningTasks } from "./impactAnalysis";
+import { actualRegularAssignments, compareFunctionStaffing, competingFunctionWindows, functionWorkCoverage, impactWorkFromBaseline, planningTaskAssignmentWindow, planningTaskOverlapsAssignment, regularStaffingWork, snapshotFunctionWindow, snapshotPlanningTasks, type ActualFunctionAssignment } from "./impactAnalysis";
 
 export type OrganizationPlanTeamTask = {
   id: string;
@@ -19,6 +19,7 @@ export type OrganizationPlanTeamTask = {
   displayGroup?: number;
   coverageNote?: string;
   possible?: true;
+  chainTitle?: string;
 };
 
 export type OrganizationPlanTeamAlternative = {
@@ -44,6 +45,9 @@ export type OrganizationPlanTeamView = {
   unassigned: OrganizationPlanTeamTask[];
   alternatives: OrganizationPlanTeamAlternative[];
   openQuestions: string[];
+  staffing: { date: string; functionName: string; person: string; time: string }[];
+  gaps: { date: string; functionName: string; time: string; missing: number; unconfirmed: number }[];
+  dutyStatus: string;
 };
 
 type PlanMeta = { id: string; title: string; version: number; start_date: Date | string; end_date: Date | string; updated_at: Date | string };
@@ -68,8 +72,9 @@ type PackageLike = {
 type FlatTask = OrganizationPlanTeamTask & { packageId: string; ref: OrganizationContentRef; taskId: string; replacementId?: string;
   context: string; profileCategory: "regular" | "additional"; assignedToIds?: OrganizationPlanPersonSnapshot[]; sourceGroupId?: string | null };
 
-export function buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot, sourceAvailable }: {
+export function buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot, sourceAvailable, timeZone }: {
   plan: PlanMeta; snapshot: OrganizationPlanSnapshot; sourceSnapshot: OrganizationPlanSnapshot | null; sourceAvailable: boolean;
+  timeZone?: string;
 }): OrganizationPlanTeamView {
   const startDate = dateKey(plan.start_date);
   const endDate = dateKey(plan.end_date);
@@ -94,13 +99,13 @@ export function buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot, 
         (baseline !== undefined || !prior || prior.time === task.time) ? "unchanged" as const : "changed" as const };
   });
   const displayGroups = new Map<string, number>();
-  const publicTasks: OrganizationPlanTeamTask[] = tasks.map(({ id, ref, processHref, title, packageId, packageName, context, date, time, areas, assignedTo, sourceAssignees, change, replacement, appliedAbsenceResponse, coverageNote, possible }) => {
+  const publicTasks: OrganizationPlanTeamTask[] = tasks.map(({ id, ref, processHref, title, packageId, packageName, context, date, time, areas, assignedTo, sourceAssignees, change, replacement, appliedAbsenceResponse, coverageNote, possible, chainTitle }) => {
     const key = JSON.stringify([title, packageId, context, date, areas]);
     const displayGroup = displayGroups.get(key) ?? displayGroups.size;
     displayGroups.set(key, displayGroup);
     return { id, title, ...(processHref ? { processHref } : ref.kind === "process" ? { processHref: `/practice/catalog/${encodeURIComponent(ref.id)}` } : {}),
       displayGroup, packageName, date, time, areas, assignedTo, sourceAssignees, change, replacement,
-      ...(appliedAbsenceResponse ? { appliedAbsenceResponse } : {}), coverageNote, ...(possible ? { possible } : {}) };
+      ...(appliedAbsenceResponse ? { appliedAbsenceResponse } : {}), coverageNote, ...(possible ? { possible } : {}), chainTitle };
   });
   const people = new Map<string, { id: string; name: string; tasks: OrganizationPlanTeamTask[]; regularTasks: OrganizationPlanTeamTask[]; additionalTasks: OrganizationPlanTeamTask[] }>();
   const unassigned: OrganizationPlanTeamTask[] = [];
@@ -120,12 +125,72 @@ export function buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot, 
   }
   const alternatives = collectAlternatives(snapshot);
   const openQuestions = collectOpenQuestions(snapshot, tasks, comparisonAvailable);
+  const staffingView = buildStaffingView(snapshot, sourceSnapshot, startDate, endDate, timeZone);
   return {
     id: plan.id, title: plan.title, version: plan.version, startDate, endDate,
     savedDate: dateKey(plan.updated_at), sourceAvailable,
     members: [...people.values()].sort((left, right) => left.name.localeCompare(right.name, "de")),
-    unassigned, alternatives, openQuestions,
+    unassigned, alternatives, openQuestions, ...staffingView,
   };
+}
+
+function buildStaffingView(snapshot: OrganizationPlanSnapshot, source: OrganizationPlanSnapshot | null, startDate: string, endDate: string, zone?: string) {
+  const regular = snapshot.regularStaffing ?? (snapshot.workloadBaseline ? undefined : source?.regularStaffing);
+  const baseline = regular ? undefined : snapshot.workloadBaseline ?? source?.workloadBaseline;
+  const evidence = regular?.source.period ?? baseline?.period;
+  const timeZone = zone ?? evidence?.timeZone ?? PLANNING_TIME_ZONE;
+  const coversPeriod = evidence && evidence.startDate <= startDate && evidence.endDate >= endDate && evidence.timeZone === timeZone;
+  const work = regular ? regularStaffingWork(regular) : impactWorkFromBaseline(baseline ?? null);
+  const provider = (regular?.source.provider ?? baseline?.source.provider) === "TIMEMONKEY" ? "TimeMonkey" : "Google Kalender";
+  const confirmedAt = regular?.confirmedAt ?? baseline?.capturedAt;
+  const dutyStatus = !confirmedAt ? "Kein bestätigter Dienstplanstand gespeichert."
+    : `${provider} · gespeichert bestätigt am ${formatPlanningDate(dateKey(confirmedAt))}${!coversPeriod ? " · Zeitraum oder Zeitzone stimmt nicht vollständig mit diesem Plan überein" : ""}${regular?.source.coverageUnproven ? " · nicht alle Arbeitszeiten nachgewiesen" : ""}.`;
+  const functions = [...snapshot.groups.flatMap((group) => group.functions.map((fn) => ({ fn, group }))),
+    ...snapshot.ungroupedFunctions.map((fn) => ({ fn, group: undefined }))];
+  const names = new Map(regular?.people.map(({ id, name }) => [id, name]));
+  const assignments: ActualFunctionAssignment[] = snapshot.regularStaffing ? actualRegularAssignments(snapshot.regularStaffing) : [];
+  const staffing: OrganizationPlanTeamView["staffing"] = [];
+  const dateTime = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", timeZone });
+  const time = ({ start, end }: { start: number; end: number }) => `${dateTime.format(start)}–${dateTime.format(end)}`;
+  for (const { fn, group } of functions) {
+    const date = group?.date ?? startDate;
+    const functionName = group ? `${group.name} · ${fn.title}` : fn.title;
+    const saved = fn.assignments?.length ? fn.assignments.map((segment) => ({ person: segment.person, segment }))
+      : fn.assignedPerson ? [{ person: fn.assignedPerson, segment: undefined }] : [];
+    if (!snapshot.regularStaffing) for (const { person, segment } of saved) {
+      names.set(person.id, person.name);
+      const window = snapshotFunctionWindow(fn, group, startDate, timeZone, segment);
+      if (window) assignments.push({ functionId: fn.id, personId: person.id, window });
+      else staffing.push({ date, functionName, person: person.name, time: "Keine Funktionszeit hinterlegt" });
+    }
+    for (const entry of assignments.filter(({ functionId }) => functionId === fn.id)) {
+      staffing.push({ date, functionName, person: names.get(entry.personId) ?? "Person nicht auflösbar", time: time(entry.window) });
+    }
+  }
+  const taskDraft = ({ content, assignedPerson, ...task }: OrganizationPlanTask) => ({ ...task, ref: content, assignedPersonId: assignedPerson?.id ?? null });
+  const functionDraft = (fn: OrganizationPlanFunction) => ({ ...fn, assignedPersonId: fn.assignedPerson?.id ?? null,
+    suggestedPersonId: fn.suggestedPerson?.id ?? null, tasks: fn.tasks?.map(taskDraft), assignments: undefined });
+  const plan = { snapshotVersion: 2 as const, groups: snapshot.groups.map((group) => ({ ...group, personIds: group.people.map(({ id }) => id),
+    packagePersonId: group.packagePerson === undefined ? undefined : group.packagePerson?.id ?? null,
+    tasks: group.tasks?.map(taskDraft), functions: group.functions.map(functionDraft) })), ungroupedFunctions: snapshot.ungroupedFunctions.map(functionDraft) };
+  const chains = new Map(functions.flatMap(({ fn }) => fn.content).concat(snapshot.groups.flatMap(({ content }) => content))
+    .filter(({ chainDefinition }) => chainDefinition).map((ref) => [contentKey(ref), ref]));
+  const result = compareFunctionStaffing({ plan, people: [], work, taskProfiles: snapshot.taskProfiles, chainContents: chains }, { startDate, endDate, timeZone }, assignments);
+  const gaps: OrganizationPlanTeamView["gaps"] = result.slots.flatMap(({ date, title, count, segments }) => {
+    const parts: { start: number; end: number; missing: number; unconfirmed: number }[] = [];
+    for (const segment of segments) {
+      const unconfirmed = Math.min(segment.unknown.length, Math.max(0, count - segment.covered.length));
+      const missing = Math.max(0, count - segment.covered.length - unconfirmed);
+      if (!missing && !unconfirmed) continue;
+      const previous = parts.at(-1);
+      if (previous?.end === segment.start && previous.missing === missing && previous.unconfirmed === unconfirmed) previous.end = segment.end;
+      else parts.push({ start: segment.start, end: segment.end, missing, unconfirmed });
+    }
+    return parts.map((part) => ({ date, functionName: title, time: time(part), missing: part.missing, unconfirmed: part.unconfirmed }));
+  });
+  const order = (left: { date: string; time: string; functionName: string }, right: typeof left) =>
+    left.date.localeCompare(right.date) || left.time.localeCompare(right.time) || left.functionName.localeCompare(right.functionName, "de");
+  return { staffing: staffing.sort(order), gaps: gaps.sort(order), dutyStatus };
 }
 
 function flattenTasks(snapshot: OrganizationPlanSnapshot, fallbackDate: string): (FlatTask & { assignedToIds?: OrganizationPlanPersonSnapshot[] })[] {
@@ -171,6 +236,7 @@ function flattenTasks(snapshot: OrganizationPlanSnapshot, fallbackDate: string):
       const identity = organizationPlanTaskKey(pkg.id, { ...task, ref });
       tasks.push({ id: identity, packageId: pkg.id, taskId: task.id, title: task.content.title, packageName, date, context: task.context, sourceGroupId,
         ...(task.content.processId ? { processHref: `/practice/catalog/${encodeURIComponent(task.content.processId)}` } : {}),
+        ...(task.content.stepId ? { chainTitle: [...pkg.content, ...parent?.content ?? []].find((item) => item.kind === "chain" && item.id === task.content.id && !item.stepId)?.title } : {}),
         ...(task.content.required === false && !task.chainScheduled || task.replacesTaskId && possibleIds.has(task.replacesTaskId) ? { possible: true as const } : {}),
         profileCategory: task.fromPackage ? "regular" : "additional",
         coverageNote: coverageNote || undefined,
@@ -238,7 +304,6 @@ function collectAlternatives(snapshot: OrganizationPlanSnapshot): OrganizationPl
 function collectOpenQuestions(snapshot: OrganizationPlanSnapshot, tasks: FlatTask[], sourceAvailable: boolean): string[] {
   const questions = new Set<string>();
   if (!sourceAvailable) questions.add("Der vorgesehene Ausgangsplan ist nicht verfügbar; Änderungen lassen sich nicht mit ihm vergleichen.");
-  if (!snapshot.workloadBaseline) questions.add("Für diesen Zeitraum ist kein bestätigter Dienstplanstand gespeichert.");
   for (const task of tasks) {
     if (task.appliedAbsenceResponse?.outcome === "restrict") {
       questions.add(`Versorgung eingeschränkt${task.appliedAbsenceResponse.note ? `: ${task.appliedAbsenceResponse.note}` : "."}`);

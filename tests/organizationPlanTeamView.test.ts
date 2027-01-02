@@ -89,6 +89,41 @@ it("zeigt bei flexiblen Aufgaben keine geerbten Gruppenzeiten", () => {
   expect(formatOrganizationTaskTime({ flexible: false, startMinuteOfDay: null, endMinuteOfDay: null }, 480, 600)).toBe("08:00–10:00");
 });
 
+it("prüft Funktionslücken unabhängig von Aufgaben gegen die gespeicherte reguläre Bestätigung", () => {
+  const date = "2027-01-04";
+  const timeZone = "Europe/Berlin";
+  const person = { id: "sam", name: "Sam", initials: "S", color: "#246b8e" };
+  const content = { kind: "process" as const, id: "intake", title: "Probenannahme", description: null, version: null, notices: [] };
+  const preparation = { ...content, id: "preparation", title: "Laborvorbereitung" };
+  const plan = { id: "operational", title: "Montag", version: 1, start_date: date, end_date: date, updated_at: date };
+  const shift = { id: "shift", personId: person.id, timeZone, startAt: `${date}T08:00:00Z`, endAt: `${date}T12:00:00Z` };
+  const snapshot: OrganizationPlanSnapshot = { snapshotVersion: 2, workloadBaseline: null, ungroupedFunctions: [],
+    taskProfiles: [{ personId: person.id, included: [content, preparation], excluded: [] }], groups: [{ id: "group", name: "MFA", date, sortOrder: 0,
+      sourceGroupId: null, startMinuteOfDay: 540, endMinuteOfDay: 780, areaIds: [], areaNames: [], people: [], note: "", content: [], functions: [{
+        id: "lab", title: "Labor", sortOrder: 0, note: "", assignedPerson: null, suggestedPerson: null, content: [content, preparation],
+        staffingRequirement: { count: 1, startMinuteOfDay: 540, endMinuteOfDay: 780 },
+        assignments: [{ id: "assigned", person, startMinuteOfDay: 600, endMinuteOfDay: 780 }],
+        tasks: [{ id: "task", content, context: "", startMinuteOfDay: 540, endMinuteOfDay: 600, assignedPerson: person, fromPackage: true }],
+      }] }],
+  };
+  const sourceSnapshot: OrganizationPlanSnapshot = { ...snapshot, regularStaffing: { version: 1, sourceWishPlanId: "wish", sourceWishPlanVersion: 1,
+    confirmedBy: "owner", confirmedAt: shift.startAt, people: [person], shifts: [shift], assignments: [],
+    source: { id: "source", provider: "TIMEMONKEY", capturedAt: shift.startAt, period: { startDate: date, endDate: date, timeZone }, coverageUnproven: true } } };
+  const view = buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot, sourceAvailable: true, timeZone });
+  expect(view.dutyStatus).toMatch(/TimeMonkey.*gespeichert bestätigt.*nicht alle Arbeitszeiten nachgewiesen/);
+  expect(view.staffing).toEqual([{ date, functionName: "MFA · Labor", person: "Sam", time: "10:00–13:00" }]);
+  expect(view.gaps).toEqual([{ date, functionName: "MFA · Labor", time: "09:00–10:00", missing: 1, unconfirmed: 0 }]);
+  expect(view.members[0].tasks[0]).toMatchObject({ title: "Probenannahme", time: "09:00–10:00" });
+  const withoutSource = buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot: null, sourceAvailable: false, timeZone });
+  expect(withoutSource.dutyStatus).toContain("Kein bestätigter Dienstplanstand gespeichert");
+  expect(withoutSource.gaps).toContainEqual({ date, functionName: "MFA · Labor", time: "10:00–13:00", missing: 0, unconfirmed: 1 });
+  const withDirectBaseline = buildOrganizationPlanTeamView({ plan: { ...plan, end_date: "2027-01-05" }, snapshot: { ...snapshot,
+    workloadBaseline: { baselineVersion: 1, completeness: "complete", capturedAt: shift.startAt,
+      source: { id: "calendar", provider: "GOOGLE_CALENDAR" }, period: { startDate: date, endDate: date, timeZone }, intervals: [] } },
+    sourceSnapshot, sourceAvailable: true, timeZone });
+  expect(withDirectBaseline.dutyStatus).toMatch(/Google Kalender.*nicht vollständig mit diesem Plan/);
+});
+
 it("erhält bei Ausfall die verbleibende Zeitzuordnung und weist nur das fehlende Zeitfenster aus", () => {
   const absent = { id: "alex", name: "Alex", initials: "A", color: "#456" };
   const remaining = { id: "sam", name: "Sam", initials: "S", color: "#654" };
@@ -183,21 +218,27 @@ it("behält die ärztliche Aufsicht als Prüffrage, nennt die ausgefallene Perso
   }
 });
 
-it("druckt den gespeicherten Teamstand und kopiert nur den praxisinternen Link", async () => {
+it("bündelt die Woche, filtert auf einen Tag und druckt bedingte Schritte nur auf Wunsch", async () => {
   const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   environment.IS_REACT_ACT_ENVIRONMENT = true;
   const print = jest.spyOn(window, "print").mockImplementation(() => {});
   const writeText = jest.fn().mockResolvedValue(undefined);
   const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-  const view: OrganizationPlanTeamView = { id: "operativ+1", title: "Operativer Montag", version: 4, startDate: "2026-12-28", endDate: "2026-12-28",
-    savedDate: "2026-12-27", sourceAvailable: true, members: [], unassigned: [], alternatives: [], openQuestions: [] };
-  const task = { id: "first", title: "Rückruf", processHref: "/practice/catalog/process-1", displayGroup: 1, packageName: "Paket nicht anzeigen", date: view.startDate, time: "08:00", areas: [],
+  const view: OrganizationPlanTeamView = { id: "operativ+1", title: "Operativer Montag", version: 4, startDate: "2026-12-28", endDate: "2026-12-29",
+    savedDate: "2026-12-27", sourceAvailable: true, members: [], unassigned: [], alternatives: [], openQuestions: [],
+    staffing: [], gaps: [], dutyStatus: "Kein bestätigter Dienstplanstand gespeichert." };
+  const task = { id: "first", title: "Rückruf", processHref: "/practice/catalog/process-1", displayGroup: 1, packageName: "Telefonpaket", date: view.startDate, time: "08:00", areas: [],
     assignedTo: ["Sam"], sourceAssignees: [], change: "unchanged" as const, replacement: false };
   const second = { ...task, id: "second", time: "09:00" };
   const independent = { ...task, id: "independent", displayGroup: 2, time: "10:00", change: "changed" as const };
   view.members.push({ id: "sam", name: "Sam", tasks: [task, second, independent], regularTasks: [task, second], additionalTasks: [independent] });
   view.unassigned.push({ ...task, id: "open", displayGroup: 3, title: "Offene Aufgabe", assignedTo: [] });
+  view.unassigned.push({ ...task, id: "conditional", possible: true, title: "Nur bei Bedarf", assignedTo: [] });
+  view.staffing.push({ date: view.startDate, functionName: "Telefon", person: "Sam", time: "08:00–09:00" },
+    { date: view.endDate, functionName: "Telefon", person: "Sam", time: "08:00–09:00" },
+    { date: view.endDate, functionName: "Telefon", person: "Sam", time: "10:00–11:00" });
+  view.gaps.push({ date: view.startDate, functionName: "Telefon", time: "09:00–10:00", missing: 1, unconfirmed: 0 });
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
   const button = (text: string) => [...container.querySelectorAll("button")].find((item) => item.textContent === text)!;
@@ -206,17 +247,27 @@ it("druckt den gespeicherten Teamstand und kopiert nur den praxisinternen Link",
     expect(container.querySelector(".organization-team-print-page")?.textContent).toContain("Version 4");
     expect(container.querySelector(".organization-team-print-page")?.textContent).toContain("Reguläre Aufgaben");
     expect(container.querySelector(".organization-team-print-page")?.textContent).toContain("Zusätzliche Aufgaben – Operativer Montag");
-    expect(container.querySelector(".organization-team-print-page")?.textContent).not.toContain("Paket nicht anzeigen");
-    expect(container.querySelector("table thead")?.textContent).toContain("Noch ohne Zuständigkeit");
-    expect(container.querySelectorAll(".organization-team-member tbody th[scope=row]")).toHaveLength(2);
-    expect(container.querySelector('.organization-team-member a[href="/practice/catalog/process-1"]')?.textContent).toBe("Rückruf");
-    const rows = [...container.querySelectorAll(".organization-team-member tbody tr")]
-      .filter((row) => row.querySelector(".organization-team-occurrence"));
-    expect(rows).toHaveLength(2);
-    expect(rows[0].querySelectorAll(".organization-team-occurrence")).toHaveLength(2);
-    expect(rows[0].textContent).toContain("08:00");
-    expect(rows[0].textContent).toContain("09:00");
-    expect(rows[1].textContent).toContain("10:00");
+    expect(container.querySelector(".organization-team-print-page")?.textContent).toContain("Telefonpaket");
+    expect(container.querySelector("table thead")?.textContent).toContain("Sollplätze");
+    expect(container.querySelector(".organization-team-unassigned thead")?.textContent).toContain("Noch ohne Zuständigkeit");
+    const roster = container.querySelector('[aria-label="Funktionsbesetzung"]')!;
+    expect(roster.querySelectorAll("tbody tr")).toHaveLength(2);
+    expect(roster.querySelector("tbody tr")?.textContent).toMatch(/28\.12.*29\.12.*08:00–09:00/);
+    const regular = [...container.querySelectorAll("table")].find((table) => table.tHead?.textContent?.includes("Reguläre Aufgaben"))!;
+    expect(regular.querySelector('a[href="/practice/catalog/process-1"]')?.textContent).toBe("Rückruf");
+    expect(regular.querySelectorAll("tbody tr")).toHaveLength(1);
+    expect(regular.querySelectorAll(".organization-team-occurrence")).toHaveLength(1);
+    expect(regular.tBodies[0].textContent).toMatch(/08:00; .*09:00/);
+    expect(container.querySelector(".organization-team-changes")?.textContent).toContain("10:00");
+    expect(container.querySelector("details")?.open).toBe(false);
+    expect(container.querySelector(".organization-team-appendix")).toBeNull();
+    await act(async () => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    expect(container.querySelector(".organization-team-appendix")?.textContent).toContain("Nur bei Bedarf");
+    const day = container.querySelector("select")!;
+    await act(async () => { day.value = view.endDate; day.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(container.textContent).toContain("Tagesübersicht");
+    expect(container.querySelector('[aria-label="Offene Besetzungslücken"]')).toBeNull();
+    expect(container.querySelector(".organization-team-appendix")).toBeNull();
     await act(async () => button("Drucken / PDF").click());
     expect(print).toHaveBeenCalledTimes(1);
     await act(async () => button("Link kopieren").click());

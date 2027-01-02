@@ -27,6 +27,7 @@ export default async function OrganizationPlanTeamPage({ params }: { params: Pro
     snapshot: plan.snapshot,
     sourceSnapshot,
     sourceAvailable: sourceSnapshot !== null,
+    timeZone: plan.time_zone,
   });
 
   return <>

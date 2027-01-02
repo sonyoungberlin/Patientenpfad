@@ -23,7 +23,8 @@
   justify-content: flex-end;
   align-items: center;
   gap: 0.65rem;
-  margin-bottom: 1.5rem;
+  margin-bottom: 0.8rem;
+  flex-wrap: wrap;
 }
 
 .organization-team-heading {
@@ -31,7 +32,7 @@
   justify-content: space-between;
   align-items: flex-start;
   gap: 2rem;
-  padding-bottom: 1.25rem;
+  padding-bottom: 0.65rem;
   border-bottom: 2px solid #536b60;
 }
 
@@ -49,90 +50,59 @@
 
 .organization-team-period {
   display: grid;
-  grid-template-columns: repeat(3, max-content);
-  gap: 1rem 1.4rem;
+  justify-items: end;
+  gap: 0.15rem;
   margin: 0;
 }
 
-.organization-team-period dt {
-  color: #58625e;
-  font-size: 0.8rem;
-}
-
-.organization-team-period dd {
-  margin: 0.2rem 0 0;
-  font-weight: 650;
-}
-
-.organization-team-readonly,
+.organization-team-period small,
 .organization-team-copy-status {
   color: #58625e;
 }
 
+.organization-team-duty {
+  margin: 0.55rem 0;
+}
+
 .organization-team-section {
-  padding: 1.2rem 0;
-  border-bottom: 1px solid #cbd2ce;
+  margin: 0.8rem 0;
 }
 
 .organization-team-section h2 {
-  margin: 0 0 0.8rem;
-  font-size: 1.2rem;
-}
-
-.organization-team-member,
-.organization-team-unassigned {
-  padding: 0.8rem 0;
-  border-top: 1px solid #e0e5e2;
-}
-
-.organization-team-member h3,
-.organization-team-unassigned h3 {
-  margin: 0 0 0.4rem;
-  font-size: 1rem;
+  margin: 0 0 0.3rem;
+  font-size: 1.08rem;
 }
 
 .organization-team-alternatives {
-  display: grid;
-  gap: 0.45rem;
   margin: 0;
   padding-left: 1.2rem;
 }
 
-.organization-team-tasks { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.organization-team-tasks { width: 100%; border-collapse: collapse; }
 .organization-team-tasks th,
-.organization-team-tasks td { padding: 0.3rem 0; text-align: left; overflow-wrap: anywhere; }
-.organization-team-tasks td { border-top: 1px solid var(--border); }
-.organization-team-tasks td > span,
-.organization-team-tasks td > small {
-  display: block;
-  margin-top: 0.2rem;
-  color: #58625e;
+.organization-team-tasks td { padding: 0.25rem 0.45rem; text-align: left; overflow-wrap: anywhere; vertical-align: top; }
+.organization-team-tasks thead tr:last-child { background: #edf2ef; border-bottom: 1px solid #8e9b95; }
+.organization-team-tasks tbody tr { border-bottom: 1px solid #d6ded9; }
+.organization-team-tasks tbody th { font-weight: 650; }
+.organization-team-packages tbody td:last-child { width: 68%; }
+.organization-team-packages h2 { margin: 0; }
+.organization-team-occurrence:not(:last-child)::after { content: "; "; }
+.organization-team-occurrence small { color: #48554e; }
+.organization-team-package-days { display: block; color: #48554e; }
+.organization-team-appendix { display: none; }
+.organization-team-gaps,
+.organization-team-changes {
+  border-left: 3px solid #a34a24;
+  padding-left: 0.55rem;
 }
 
-.organization-team-task-title,
-.organization-team-alternatives li > div {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.5rem;
+.organization-team-gaps {
+  color: #672a14;
 }
 
-.organization-team-change,
-.organization-team-alternatives li > div span {
-  color: #435c50;
-  font-size: 0.82rem;
+.organization-team-change {
+  color: #812f16;
   font-weight: 700;
-}
-.organization-team-change-open { font-weight: 700; }
-
-.organization-team-alternatives li p {
-  margin: 0.25rem 0;
-}
-
-.organization-team-footer {
-  padding-top: 1rem;
-  color: #58625e;
-  font-size: 0.82rem;
 }
 
 @media (max-width: 700px) {
@@ -148,12 +118,15 @@
   }
 
   .organization-team-period {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    justify-items: start;
   }
 }
 
-@page {
-  margin: 12mm;
+@page { margin: 12mm; }
+
+@page organization-team {
+  size: A4 portrait;
+  margin: 10mm 11mm;
 }
 
 @media print {
@@ -166,16 +139,17 @@
   .app-nav,
   .organization-team-actions,
   .organization-team-copy-status,
-  .organization-team-readonly,
-  .organization-team-empty-print,
-  .organization-team-footer {
+  .organization-team-screen-details {
     display: none !important;
   }
 
   .organization-team-print-page {
+    page: organization-team;
     width: 100%;
     margin: 0;
     color: #111;
+    font-size: 9.5pt;
+    line-height: 1.23;
   }
 
   .organization-team-heading,
@@ -185,22 +159,23 @@
   }
 
   .organization-team-section h2,
-  .organization-team-section h3 { break-after: avoid; }
+  .organization-team-tasks thead { break-after: avoid; }
   .organization-team-tasks thead { display: table-header-group; break-inside: avoid; }
   .organization-team-tasks th,
-  .organization-team-tasks td { padding-block: 0.12rem; }
+  .organization-team-tasks td { padding: 1mm 1.5mm; }
   .organization-team-heading,
   .organization-team-section,
-  .organization-team-member,
-  .organization-team-unassigned { margin-block: 0.35rem; padding-block: 0.2rem; }
-  .organization-team-change { border: 1px solid currentColor; padding-inline: 0.2em; color: #111; }
+  .organization-team-duty { margin-block: 2mm; }
+  .organization-team-change,
+  .organization-team-gaps { color: #111; }
+  .organization-team-appendix { display: block; break-before: page; }
 
   .organization-team-heading h1 {
-    font-size: 18pt;
+    font-size: 15pt;
   }
 
   .organization-team-section h2 {
-    font-size: 12pt;
+    font-size: 10.5pt;
   }
 
   a {

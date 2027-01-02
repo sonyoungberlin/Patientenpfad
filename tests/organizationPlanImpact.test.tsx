@@ -405,8 +405,8 @@ it.each([false, true])("führt USER vom geöffneten Plan über Personalausfall z
     const teamRoot = createRoot(teamContainer);
     try {
       await act(async () => teamRoot.render(<OrganizationPlanTeamShare view={view} />));
-      expect(teamContainer.querySelector("table thead")?.textContent).toContain("Noch ohne Zuständigkeit");
-      const printedRow = [...teamContainer.querySelectorAll("table tbody tr")].find((row) => row.textContent?.includes(taskContent.title));
+      expect(teamContainer.querySelector(".organization-team-unassigned thead")?.textContent).toContain("Noch ohne Zuständigkeit");
+      const printedRow = [...teamContainer.querySelectorAll(".organization-team-unassigned tbody tr")].find((row) => row.textContent?.includes(taskContent.title));
       expect(printedRow?.textContent).toContain("08:00–10:00");
       expect(printedRow?.textContent).toContain("Offen");
     } finally {
