@@ -112,9 +112,13 @@ describe("Organisationsplan-Snapshots", () => {
     expect(isOrganizationPlanSnapshot(snapshot)).toBe(true);
     const malformed = structuredClone(snapshot);
     malformed.groups[0].people[0].color = "red";
-    const oversized = { snapshotVersion: ORGANIZATION_PLAN_SNAPSHOT_VERSION, workloadBaseline: null, groups: [], ungroupedFunctions: [], padding: "x".repeat(800_000) };
+    const oversized = { snapshotVersion: ORGANIZATION_PLAN_SNAPSHOT_VERSION, workloadBaseline: null, groups: [], ungroupedFunctions: [], padding: "x".repeat(2_000_000) };
+    const onSizeLimitExceeded = jest.fn();
     expect(isOrganizationPlanSnapshot(malformed)).toBe(false);
-    expect(isOrganizationPlanSnapshot(oversized)).toBe(false);
+    expect(isOrganizationPlanSnapshot(oversized, onSizeLimitExceeded)).toBe(false);
+    expect(onSizeLimitExceeded).toHaveBeenCalledTimes(1);
+    expect(parseOrganizationPlanDraft(draft)).not.toBeNull();
+    expect(parseOrganizationPlanDraft({ ...draft, padding: "x".repeat(800_000) })).toBeNull();
   });
 
   it("lehnt nicht vergleichbare oder beschädigte Baseline-Intervalle ab", () => {

@@ -1094,6 +1094,18 @@ it("wendet passende Standardtage an und vergleicht sie ohne gespeicherten Plan m
     expect(variant.textContent).toContain("Ungespeicherter Planentwurf");
     expect(variant.textContent).toContain("Vorhandener externer Abruf");
     expect(buttonByName(variant, "Person im Zeitraum nicht einplanen")).toBeDefined();
+    const confirm = jest.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      await clickButton(container, "Variante beenden");
+      await clickButton(container, "1 · Wunschorganisation");
+      await clickButton(container, "Montag");
+    } finally {
+      confirm.mockRestore();
+    }
+    const groupToggles = container.querySelectorAll<HTMLButtonElement>('[id^="organization-plan-group-"] legend button');
+    expect(Array.from(groupToggles, (button) => button.getAttribute("aria-expanded"))).toEqual(["false"]);
+    await act(async () => groupToggles[0].click());
+    expect(groupToggles[0].getAttribute("aria-expanded")).toBe("true");
   } finally {
     await act(async () => root.unmount());
     container.remove();

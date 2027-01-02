@@ -336,8 +336,12 @@ export function parseOrganizationPlanDraft(value: unknown): OrganizationPlanDraf
   return ungroupedFunctions ? { snapshotVersion: ORGANIZATION_PLAN_SNAPSHOT_VERSION, groups, ungroupedFunctions } : null;
 }
 
-export function isOrganizationPlanSnapshot(value: unknown): value is OrganizationPlanSnapshot {
-  if (!withinSizeLimit(value) || !isRecord(value) || value.snapshotVersion !== ORGANIZATION_PLAN_SNAPSHOT_VERSION ||
+export function isOrganizationPlanSnapshot(value: unknown, onSizeLimitExceeded?: () => void): value is OrganizationPlanSnapshot {
+  if (!withinSizeLimit(value, 2_000_000)) {
+    onSizeLimitExceeded?.();
+    return false;
+  }
+  if (!isRecord(value) || value.snapshotVersion !== ORGANIZATION_PLAN_SNAPSHOT_VERSION ||
     !(value.workloadBaseline === null || isWorkloadBaseline(value.workloadBaseline)) ||
     !Array.isArray(value.groups) || value.groups.length > 100 || !Array.isArray(value.ungroupedFunctions) ||
     value.ungroupedFunctions.length > 200 || !validTaskProfiles(value.taskProfiles) || !validOrganizationRules(value.organizationRules) ||
@@ -728,10 +732,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function withinSizeLimit(value: unknown): boolean {
+function withinSizeLimit(value: unknown, maximum = 750_000): boolean {
   try {
     const serialized = JSON.stringify(value);
-    return typeof serialized === "string" && serialized.length <= 750_000;
+    return typeof serialized === "string" && serialized.length <= maximum;
   } catch {
     return false;
   }

@@ -245,8 +245,10 @@ export async function POST(request: NextRequest) {
           ?? createOrganizationPlanAssignmentBaseline(origin.snapshot);
       }
       assignmentBaseline ??= createOrganizationPlanAssignmentBaseline(source.snapshot);
+      let buildError: string | undefined;
       const snapshot = await buildOrganizationPlanSnapshot({
         practiceId,
+        onBuildError: (message) => { buildError ??= message; },
         startDate: source.start_date.toISOString().slice(0, 10),
         endDate: source.end_date.toISOString().slice(0, 10),
         timeZone: source.time_zone,
@@ -257,7 +259,7 @@ export async function POST(request: NextRequest) {
         sourceTemplateId: template?.id,
         operationalPlan: { sourcePlanId: source.snapshot.operationalPlan?.sourcePlanId ?? source.id, assignmentBaseline },
       });
-      if (!snapshot) return invalidReferences();
+      if (!snapshot) return invalidReferences(buildError);
       const plan = await prisma.practiceOrganizationPlan.create({ data: {
         practice_id: practiceId,
         title,
@@ -321,18 +323,18 @@ export async function POST(request: NextRequest) {
     const baselineResult = baselineAction === "capture"
       ? await captureOrganizationPlanWorkloadBaseline(practiceId, body.startDate as string, body.endDate as string)
       : { baseline: null };
-    let referenceError: string | undefined;
+    let buildError: string | undefined;
     const snapshot = await buildOrganizationPlanSnapshot({
       practiceId,
       startDate: body.startDate as string,
       endDate: body.endDate as string,
       draft,
-      onInvalidReference: (message) => { referenceError ??= message; },
+      onBuildError: (message) => { buildError ??= message; },
       sourceTemplateId: template?.id,
       workloadBaseline: baselineResult.baseline,
       strategicVariant,
     });
-    if (!snapshot) return invalidReferences(referenceError);
+    if (!snapshot) return invalidReferences(buildError);
     const plan = await prisma.practiceOrganizationPlan.create({ data: {
       practice_id: practiceId,
       title,

@@ -133,9 +133,9 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     const workloadBaseline = baselineAction === "capture"
       ? baselineResult.baseline ?? current.snapshot.workloadBaseline
       : baselineAction === "clear" ? null : current.snapshot.workloadBaseline;
-    let referenceError: string | undefined;
+    let buildError: string | undefined;
     const snapshot = await buildOrganizationPlanSnapshot({
-      onInvalidReference: (message) => { referenceError ??= message; },
+      onBuildError: (message) => { buildError ??= message; },
       practiceId,
       startDate: body.startDate as string,
       endDate: body.endDate as string,
@@ -146,7 +146,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       previous: current.snapshot,
       strategicVariant: current.snapshot.strategicVariant,
     });
-    if (!snapshot) return invalidReferences(referenceError);
+    if (!snapshot) return invalidReferences(buildError);
     const changed = await prisma.practiceOrganizationPlan.updateMany({
       where: { id, practice_id: practiceId, version: current.version },
       data: {

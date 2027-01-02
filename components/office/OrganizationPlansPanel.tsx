@@ -779,7 +779,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     }
     setDraft(next); setSelectedId(null); setVersion(null); setDirty(true); setError(""); setVersionConflict(false);
     setTemplateWarning(template.notices.join(" "));
-    setExpandedGroups(next.snapshot.groups.map((group) => group.id));
+    setExpandedGroups([]);
   }
 
   function requestBaselineCapture() {

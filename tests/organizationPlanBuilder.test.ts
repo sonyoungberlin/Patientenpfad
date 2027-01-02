@@ -201,6 +201,48 @@ describe("Organisationsplan-Snapshotbuilder", () => {
       groups: [group], areas: [], people: [], createId: () => "legacy" })?.groups).toEqual([]);
   });
 
+  it("speichert ein vollständiges Mo–Fr-Muster mit wiederholten umfangreichen Paketreferenzen und leeren Sollplätzen", async () => {
+    const startDate = "2027-01-04";
+    const endDate = "2027-01-08";
+    const groups = [["Rezeption", 7], ["MFA/Labor", 7], ["Ärzte", 4]].map(([name, count], index) => ({
+      id: `package-${index}`, name: String(name), startMinuteOfDay: 480, endMinuteOfDay: 1080, areaIds: [], personIds: [],
+      content: Array.from({ length: Number(count) }, (_, taskIndex) => ({ kind: "process" as const, id: `process-${index}-${taskIndex}` })),
+    }));
+    const slotNames = [["Rezeption Früh", "Rezeption Spät"], ["Labor", "Assistenz Früh", "Assistenz Spät"], ["Ärztlicher Dienst"]];
+    const template = { id: "weekly-template", title: "Musterplan", description: null, structure: { version: 3 as const,
+      standardWeekdays: [1, 2, 3, 4, 5], ungroupedFunctions: [], groups: groups.map((group, index) => ({ groupId: group.id,
+        sortOrder: index, sharedBlockIds: [], functions: slotNames[index].map((title, slotIndex) => ({
+          id: `slot-${index}-${slotIndex}`, title, blockIds: [], sortOrder: slotIndex, suggestedPersonId: null,
+          staffingRequirement: { count: 1, startMinuteOfDay: 480, endMinuteOfDay: 720 },
+        })),
+      })),
+    } };
+    db.practiceOrganizationGroup.findMany.mockResolvedValue(groups.map(({ id }) => ({ id, archived_at: null })));
+    db.practiceOrganizationTemplate.findFirst.mockResolvedValue(template);
+    db.practiceOrganizationTemplate.findMany.mockResolvedValue([template]);
+    db.practicePlanningPerson.findMany.mockResolvedValue([]);
+    mockReadLibrary.mockResolvedValue(groups.flatMap(({ content }) => content.map((ref) => ({ ...ref, title: ref.id,
+      description: null, version: 1, notices: [], availableForPlan: true, standards: Array.from({ length: 3 }, () => ({
+        title: "Arbeitsstandard", criteria: [], implementation: "Ausführlicher Standard. ".repeat(90),
+      })),
+    }))));
+    const materialize = (endDate: string) => materializeStandardOrganization({ startDate, endDate, groups, areas: [], people: [], templates: [template] })!;
+    expect(await build(materialize(startDate), { startDate, endDate: startDate, sourceTemplateId: template.id })).not.toBeNull();
+    const week = materialize(endDate);
+    for (const sourceTemplateId of [template.id, undefined]) {
+      const saved = await build(week, { startDate, endDate, sourceTemplateId });
+      expect(saved).not.toBeNull();
+      expect(JSON.stringify(saved).length).toBeGreaterThan(750_000);
+      expect(isOrganizationPlanSnapshot(JSON.parse(JSON.stringify(saved)))).toBe(true);
+      expect(new Set(saved?.groups.map(({ date }) => date)).size).toBe(5);
+      expect(saved?.groups.map(({ tasks }) => tasks?.map(({ content }) => content.id))).toEqual(
+        Array.from({ length: 5 }, () => groups.map(({ content }) => content.map(({ id }) => id))).flat(),
+      );
+      expect(saved?.groups.flatMap(({ functions }) => functions)).toHaveLength(30);
+      expect(saved?.groups.flatMap(({ functions }) => functions).every(({ assignedPerson, content }) => !assignedPerson && !content.length)).toBe(true);
+    }
+  });
+
   it("löst Praxisreferenzen auf und hält Vorschläge von manueller Besetzung getrennt", async () => {
     const result = await buildOrganizationPlanSnapshot({ practiceId: "practice-1", startDate: "2026-12-28", endDate: "2026-12-28", draft, workloadBaseline: null });
     expect(result?.groups[0]).toMatchObject({ areaNames: ["Empfang"], people: [{ name: "Alex Team" }] });

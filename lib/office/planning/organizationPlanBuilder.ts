@@ -41,7 +41,7 @@ export async function buildOrganizationPlanSnapshot(input: {
   strategicVariant?: OrganizationPlanStrategicVariant;
   operationalPlan?: OrganizationPlanSnapshot["operationalPlan"];
   loadAssignmentWork?: () => Promise<ImpactWork | undefined>;
-  onInvalidReference?: (message: string) => void;
+  onBuildError?: (message: string) => void;
 }): Promise<OrganizationPlanSnapshot | null> {
   if (!validDateKey(input.startDate) || !validDateKey(input.endDate) || input.endDate < input.startDate) return null;
   const dayCount = (Date.parse(`${input.endDate}T00:00:00Z`) - Date.parse(`${input.startDate}T00:00:00Z`)) / 86_400_000;
@@ -192,7 +192,7 @@ export async function buildOrganizationPlanSnapshot(input: {
   const unavailableGroup = groupIds.find((id) => !groups.some((group) => group.id === id && (!group.archived_at || retainedSourceGroupIds.has(id))));
   const unavailableArea = newlySelectedAreaIds.find((id) => !areas.some((area) => area.id === id));
   if (unavailableGroup || unavailableArea) {
-    input.onInvalidReference?.(unavailableGroup ? `Quellgruppe ${unavailableGroup} ist in dieser Praxis nicht verfügbar.`
+    input.onBuildError?.(unavailableGroup ? `Quellgruppe ${unavailableGroup} ist in dieser Praxis nicht verfügbar.`
       : `Bereich ${unavailableArea} ist in dieser Praxis nicht verfügbar.`);
     return null;
   }
@@ -218,7 +218,7 @@ export async function buildOrganizationPlanSnapshot(input: {
       if (ref.stepId) return null;
       const item = libraryByKey.get(contentVersionKey(ref));
       if (!item || !item.availableForPlan) {
-        if (packageId) input.onInvalidReference?.(`Bibliotheksreferenz ${ref.kind}:${ref.id} ist nicht planbar.`);
+        if (packageId) input.onBuildError?.(`Bibliotheksreferenz ${ref.kind}:${ref.id} ist nicht planbar.`);
         return null;
       }
       result.push({
@@ -458,5 +458,7 @@ export async function buildOrganizationPlanSnapshot(input: {
     ...(input.operationalPlan ?? previous?.operationalPlan ? { operationalPlan: input.operationalPlan ?? previous?.operationalPlan } : {}),
     ...(previous?.regularStaffing ? { regularStaffing: previous.regularStaffing } : {}),
   };
-  return isOrganizationPlanSnapshot(snapshot) ? snapshot : null;
+  return isOrganizationPlanSnapshot(snapshot, () => {
+    input.onBuildError?.("Der Organisationsplan ist zu umfangreich. Bitte speichere einen kürzeren Zeitraum oder reduziere die Inhalte.");
+  }) ? snapshot : null;
 }
