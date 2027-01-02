@@ -216,6 +216,12 @@ export function packageSnapshotTasks(pkg: { content: OrganizationPlanContentSnap
   }))];
 }
 
+export function groupTaskOwner<T>(ref: OrganizationContentRef, functions: readonly T[], hasTask: (fn: T, key: string) => boolean): T | undefined {
+  const key = contentKey(ref);
+  const owners = functions.filter((fn) => hasTask(fn, key));
+  return owners.length === 1 ? owners[0] : undefined;
+}
+
 export function planTaskSuitability(profiles: OrganizationPlanTaskProfile[] | undefined, personId: string, ref: OrganizationContentRef,
   category: "regular" | "additional" = "regular", sourceGroupId?: string | null) {
   const profile = profiles?.find((entry) => entry.personId === personId);

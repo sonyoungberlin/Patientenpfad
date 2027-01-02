@@ -41,6 +41,7 @@ export async function buildOrganizationPlanSnapshot(input: {
   strategicVariant?: OrganizationPlanStrategicVariant;
   operationalPlan?: OrganizationPlanSnapshot["operationalPlan"];
   loadAssignmentWork?: () => Promise<ImpactWork | undefined>;
+  onInvalidReference?: (message: string) => void;
 }): Promise<OrganizationPlanSnapshot | null> {
   if (!validDateKey(input.startDate) || !validDateKey(input.endDate) || input.endDate < input.startDate) return null;
   const dayCount = (Date.parse(`${input.endDate}T00:00:00Z`) - Date.parse(`${input.startDate}T00:00:00Z`)) / 86_400_000;
@@ -188,8 +189,14 @@ export async function buildOrganizationPlanSnapshot(input: {
     const previousGroup = priorGroups.get(group.id);
     return previousGroup?.sourceGroupId === group.sourceGroupId && group.sourceGroupId ? [group.sourceGroupId] : [];
   }));
-  if (groups.length !== groupIds.length || areas.length !== newlySelectedAreaIds.length || !hasOnlyRetainedArchivedPeople ||
-    groups.some((group) => group.archived_at && !retainedSourceGroupIds.has(group.id))) return null;
+  const unavailableGroup = groupIds.find((id) => !groups.some((group) => group.id === id && (!group.archived_at || retainedSourceGroupIds.has(id))));
+  const unavailableArea = newlySelectedAreaIds.find((id) => !areas.some((area) => area.id === id));
+  if (unavailableGroup || unavailableArea) {
+    input.onInvalidReference?.(unavailableGroup ? `Quellgruppe ${unavailableGroup} ist in dieser Praxis nicht verfügbar.`
+      : `Bereich ${unavailableArea} ist in dieser Praxis nicht verfügbar.`);
+    return null;
+  }
+  if (!hasOnlyRetainedArchivedPeople) return null;
   const groupIdSet = new Set(groups.map((group) => group.id));
   const areaById = new Map(areas.map((area) => [area.id, area.name]));
   const peopleById = new Map<string, OrganizationPlanPersonSnapshot>([
@@ -210,7 +217,10 @@ export async function buildOrganizationPlanSnapshot(input: {
       }
       if (ref.stepId) return null;
       const item = libraryByKey.get(contentVersionKey(ref));
-      if (!item || !item.availableForPlan) return null;
+      if (!item || !item.availableForPlan) {
+        if (packageId) input.onInvalidReference?.(`Bibliotheksreferenz ${ref.kind}:${ref.id} ist nicht planbar.`);
+        return null;
+      }
       result.push({
         ...contentReference(item),
         ...(item.origin ? { origin: item.origin } : {}),
@@ -285,10 +295,13 @@ export async function buildOrganizationPlanSnapshot(input: {
       const series = new Set<string>();
       for (const ref of expanded) {
         const processId = ref.kind === "process" ? ref.id : ref.processId;
-        if (processId && pinned.has(processId)) return null;
-        if (processId) pinned.add(processId);
-        if (ref.catalogSeriesId && series.has(ref.catalogSeriesId)) return null;
-        if (ref.catalogSeriesId) series.add(ref.catalogSeriesId);
+        const context = ref.kind === "chain" ? ref.id : null;
+        const pinKey = JSON.stringify([context, processId]);
+        const seriesKey = JSON.stringify([context, ref.catalogSeriesId]);
+        if (processId && pinned.has(pinKey)) return null;
+        if (processId) pinned.add(pinKey);
+        if (ref.catalogSeriesId && series.has(seriesKey)) return null;
+        if (ref.catalogSeriesId) series.add(seriesKey);
       }
     }
     const entries = packageTaskInputs(pkg.content, rawTasks, (ref) => byKey.get(contentVersionKey(ref)))

@@ -1,4 +1,4 @@
-import { analyzeOrganizationImpact, functionAssignmentConflicts, functionSuitability, functionWorkCoverage, impactIntervals, impactWorkFromBaseline, type ImpactState } from "@/lib/office/planning/impactAnalysis";
+import { analyzeOrganizationImpact, compareFunctionStaffing, functionAssignmentConflicts, functionSuitability, functionWorkCoverage, impactIntervals, impactWorkFromBaseline, projectPlanningTasks, type ImpactState } from "@/lib/office/planning/impactAnalysis";
 import type { OrganizationPlanDraft, OrganizationPlanRuleSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
 import { assumePersonAbsent, variantWork, variantWorkFromSchedule } from "@/lib/office/planning/organizationPlanVariant";
 
@@ -36,6 +36,42 @@ const state = (groups: OrganizationPlanDraft["groups"], rules: ImpactState["rule
 });
 const analyze = (after: ImpactState, before?: ImpactState, date = day) => analyzeOrganizationImpact({ startDate: date, endDate: date, timeZone: "Europe/Berlin", after, before });
 
+it("übernimmt nur eindeutig gebundene Gruppenaufgaben mit ihrem Aufgabenfenster", () => {
+  const blood = { id: "blood", content: [otherRef] };
+  const parent = { id: "mfa", sourceGroupId: "mfa", content: [otherRef, taskRef], functions: [blood],
+    tasks: [{ id: "blood-window", ref: otherRef, fromPackage: true as const, context: "", assignedPersonId: null,
+      startMinuteOfDay: 540, endMinuteOfDay: 660 }] };
+  expect(projectPlanningTasks(parent, parent).map(({ ref }) => ref)).toEqual([taskRef]);
+  expect(projectPlanningTasks(blood, parent)[0]).toMatchObject({ startMinuteOfDay: 540, endMinuteOfDay: 660 });
+  expect(functionSuitability(blood, parent, "alex", [{ personId: "alex", included: [otherRef], excluded: [taskRef] }], undefined)).toBe("included");
+  const ambiguous = { ...parent, functions: [blood, { ...blood, id: "assistance" }] };
+  expect(projectPlanningTasks(ambiguous, ambiguous).map(({ ref }) => ref)).toEqual([otherRef, taskRef]);
+});
+
+it("wertet neun gelieferte Intervalle ohne gesicherte Wochenabdeckung und ohne Wunschzuteilungen als Ist aus", () => {
+  const slot = { id: "labor", title: "Blutentnahme", sortOrder: 0, note: "", content: [otherRef],
+    assignedPersonId: "wish", suggestedPersonId: null, staffingRequirement: { count: 2, startMinuteOfDay: 540, endMinuteOfDay: 720 } };
+  const period = { startDate: day, endDate: day, timeZone: "Europe/Berlin" };
+  const shifts = ["alex", "bea", "chris", "deniz", "a", "b", "c", "d", "e"].map((personId, index) => ({
+    id: personId, personId, sourceId: "source", label: "", timeZone: period.timeZone, allDay: false,
+    startDate: day, startTime: "09:00", endDate: day, endTime: "12:00",
+    startAt: at("09:00"), endAt: at("12:00"), availabilityUnclear: index === 1,
+  }));
+  const work = variantWorkFromSchedule({ provider: "TIMEMONKEY", status: "incomplete", coverageUnproven: true,
+    period, sourceId: "source", shifts, people: [] }, period);
+  const active = { ...empty, plan: { ...empty.plan, ungroupedFunctions: [slot] }, work,
+    taskProfiles: [{ personId: "alex", included: [otherRef], excluded: [] }] };
+  expect(compareFunctionStaffing(active, period, []).free).toHaveLength(8);
+  const assignment = (functionId: string, personId: string, from: string, until: string) => ({ functionId, personId,
+    window: { start: Date.parse(at(from)), end: Date.parse(at(until)) } });
+  const result = compareFunctionStaffing(active, period, [assignment(slot.id, "alex", "09:00", "12:00"),
+    assignment("other", "alex", "10:00", "11:00"), assignment(slot.id, "bea", "11:00", "12:00")]);
+  expect(result.slots[0].segments).toMatchObject([
+    { covered: ["alex"], unassigned: 1 }, { covered: [], conflicts: ["alex"], unassigned: 1 }, { covered: ["alex"], unknown: ["bea"], unassigned: 0 },
+  ]);
+  expect(result.free.map(({ personId }) => personId)).not.toContain("bea");
+});
+
 it("bewertet Funktionsaufgaben vor Gruppeninhalten und respektiert Ergänzungen und Ausschlüsse", () => {
   const clinic = { ...group("Empfang", []), content: [taskRef] };
   const profiles = [
@@ -44,8 +80,8 @@ it("bewertet Funktionsaufgaben vor Gruppeninhalten und respektiert Ergänzungen 
     { personId: "chris", included: [taskRef], excluded: [otherRef] },
   ];
   const emptyFunction = { content: [] };
-  expect(functionSuitability(emptyFunction, clinic, "alex", profiles, undefined)).toBe("included");
-  expect(functionSuitability(emptyFunction, clinic, "bea", profiles, undefined)).toBe("pending");
+  expect(functionSuitability(emptyFunction, clinic, "alex", profiles, undefined)).toBe("unknown");
+  expect(functionSuitability({ content: [taskRef] }, clinic, "bea", profiles, undefined)).toBe("pending");
   expect(functionSuitability(emptyFunction, clinic, "deniz", profiles, undefined)).toBe("unknown");
   const own = { content: [otherRef] };
   expect(functionSuitability(own, clinic, "alex", profiles, undefined)).toBe("included");

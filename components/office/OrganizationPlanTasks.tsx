@@ -23,12 +23,13 @@ function displayTiming(task: OrganizationPlanTaskInput): TaskTiming | undefined 
   if (start !== null && end !== null) return { mode: "period", start, end, minimum: 1 };
 }
 
-export default function OrganizationPlanTasks({ id, sourceGroupId, content, entries, inheritedIds, people, profiles, library, replacements, onChange }: {
+export default function OrganizationPlanTasks({ id, sourceGroupId, content, entries, inheritedIds, projection, people, profiles, library, replacements, onChange }: {
   id?: string;
   sourceGroupId?: string | null;
   content: OrganizationContentRef[];
   entries: OrganizationPlanTaskInput[] | undefined;
-  inheritedIds: string[];
+  inheritedIds: string[] | ((task: OrganizationPlanTaskInput) => string[]);
+  projection?: OrganizationPlanTaskInput[];
   people: OrganizationPlanPersonSnapshot[];
   profiles: OrganizationPlanTaskProfile[] | undefined;
   library: OrganizationLibraryItem[];
@@ -44,18 +45,26 @@ export default function OrganizationPlanTasks({ id, sourceGroupId, content, entr
   });
   const steps = new Map(chains.flatMap(({ item }) => (organizationChainStepContents(item) ?? []).map((step) => [contentKey(step), step] as const)));
   const resolved = packageTaskInputs(content, entries, resolve);
-  const tasks = [...resolved.filter((task) => task.fromPackage), ...resolved.filter((task) => !task.fromPackage)];
+  const taskKey = (task: OrganizationPlanTaskInput) => task.fromPackage ? contentKey(task.ref) : task.id;
+  const projected = projection && new Map(projection.map((task) => [taskKey(task), task]));
+  const visible = projected ? resolved.filter((task) => projected.has(taskKey(task))) : resolved;
+  const tasks = [...visible.filter((task) => task.fromPackage), ...visible.filter((task) => !task.fromPackage)];
   const applicableRules = replacements.filter(({ task }) => !task || tasks.some((entry) => !entry.replacementId && contentKey(entry.ref) === contentKey(task)));
   const suitability = (task: OrganizationPlanTaskInput, personId: string) =>
     planTaskSuitability(profiles, personId, task.ref, task.fromPackage ? "regular" : "additional", sourceGroupId);
-  const statuses = (task: OrganizationPlanTaskInput) => (task.assignedPersonId ? [task.assignedPersonId] : task.replacementId || task.needsReassignment ? [] : inheritedIds)
-    .filter((id) => task.assignedPersonId || !task.excludedAssigneeIds?.includes(id))
-    .map((id) => ({ id, label: labels[suitability(task, id)] }));
+  const statuses = (task: OrganizationPlanTaskInput) => {
+    const effective = projected?.get(taskKey(task)) ?? task;
+    const ids = task.assignedPersonId ? [task.assignedPersonId] : task.replacementId || task.needsReassignment ? []
+      : typeof inheritedIds === "function" ? inheritedIds(effective) : inheritedIds;
+    return ids.filter((id) => task.assignedPersonId || !effective.excludedAssigneeIds?.includes(id))
+      .map((id) => ({ id, label: labels[suitability(effective, id)] }));
+  };
   const deviations = tasks.filter((task) => task.assignedPersonId && !task.replacementId).length;
   const review = tasks.filter((task) => statuses(task).some(({ label }) => label !== labels.included)).length;
 
   function changeTasks(next: OrganizationPlanTaskInput[]) {
-    onChange(next.map((task) => task.id ? task : { ...task, id: crypto.randomUUID() }));
+    const hidden = projected ? (entries ?? []).filter((task) => !projected.has(taskKey(task))) : [];
+    onChange([...hidden, ...next].map((task) => task.id ? task : { ...task, id: crypto.randomUUID() }));
   }
 
   return <details id={id ? `organization-plan-tasks-${id}` : undefined} className="organization-plan-tasks" onToggle={(event) => setOpen(event.currentTarget.open)}>

@@ -311,20 +311,22 @@ export async function POST(request: NextRequest) {
     const baselineAction = parseBaselineAction(body.workloadBaselineAction);
     if (!title || !dates || note === undefined || !draft || sourceTemplateId === undefined || !baselineAction) return invalidInput();
     const template = await readTemplate(practiceId, sourceTemplateId);
-    if (sourceTemplateId && !template) return invalidReferences();
+    if (sourceTemplateId && !template) return invalidReferences(`Vorlage ${sourceTemplateId} ist in dieser Praxis nicht verfügbar.`);
     const baselineResult = baselineAction === "capture"
       ? await captureOrganizationPlanWorkloadBaseline(practiceId, body.startDate as string, body.endDate as string)
       : { baseline: null };
+    let referenceError: string | undefined;
     const snapshot = await buildOrganizationPlanSnapshot({
       practiceId,
       startDate: body.startDate as string,
       endDate: body.endDate as string,
       draft,
+      onInvalidReference: (message) => { referenceError ??= message; },
       sourceTemplateId: template?.id,
       workloadBaseline: baselineResult.baseline,
       strategicVariant,
     });
-    if (!snapshot) return invalidReferences();
+    if (!snapshot) return invalidReferences(referenceError);
     const plan = await prisma.practiceOrganizationPlan.create({ data: {
       practice_id: practiceId,
       title,
@@ -360,7 +362,7 @@ function organizationPlanKind(snapshot: unknown): "wish" | "staffing" | "operati
 }
 
 function invalidInput() { return NextResponse.json({ ok: false, error: "Eingaben sind ungültig oder unvollständig." }, { status: 422 }); }
-function invalidReferences() { return NextResponse.json({ ok: false, error: "Eine Zuordnung gehört nicht zu dieser Praxis oder ist nicht mehr verfügbar." }, { status: 422 }); }
+function invalidReferences(error = "Eine Zuordnung gehört nicht zu dieser Praxis oder ist nicht mehr verfügbar.") { return NextResponse.json({ ok: false, error }, { status: 422 }); }
 function legacyCopyNotAllowed() {
   return NextResponse.json({ ok: false, error: "Dieser Plan enthält Altaufgaben und kann nicht kopiert werden. Der ursprüngliche Plan bleibt lesbar." }, { status: 422 });
 }

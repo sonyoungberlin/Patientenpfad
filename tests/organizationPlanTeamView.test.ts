@@ -6,6 +6,29 @@ import OrganizationPlanTeamShare from "@/components/office/OrganizationPlanTeamS
 import { buildOrganizationPlanTeamView, formatOrganizationTaskTime, type OrganizationPlanTeamView } from "@/lib/office/planning/organizationPlanTeamView";
 import type { OrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
 
+it("zeigt eine eindeutig gebundene Gruppenaufgabe nur im passenden Funktionsabschnitt", () => {
+  const early = { id: "early", name: "Alex", initials: "A", color: "#456" };
+  const late = { id: "late", name: "Sam", initials: "S", color: "#654" };
+  const blood = { kind: "process" as const, id: "blood", title: "Blutentnahme", description: null, version: 1, notices: [] };
+  const vaccine = { ...blood, id: "vaccine", title: "Impfung" };
+  const day = "2026-12-28";
+  const snapshot: OrganizationPlanSnapshot = { snapshotVersion: 2, workloadBaseline: null, ungroupedFunctions: [], groups: [{
+    id: "mfa", date: day, name: "MFA", sortOrder: 0, sourceGroupId: null, startMinuteOfDay: 480, endMinuteOfDay: 720,
+    areaIds: [], areaNames: [], people: [early, late], note: "", content: [blood, vaccine],
+    tasks: [{ id: "blood-task", content: blood, context: "", startMinuteOfDay: 540, endMinuteOfDay: 600, assignedPerson: null, fromPackage: true }],
+    functions: [{ id: "lab", title: "Labor", note: "", sortOrder: 0, assignedPerson: null, suggestedPerson: null, content: [blood], assignments: [
+      { id: "early-segment", person: early, startMinuteOfDay: 480, endMinuteOfDay: 600 },
+      { id: "late-segment", person: late, startMinuteOfDay: 600, endMinuteOfDay: 720 },
+    ] }],
+  }] };
+  const view = buildOrganizationPlanTeamView({ snapshot, sourceSnapshot: null, sourceAvailable: false,
+    plan: { id: "plan", title: "MFA", version: 1, start_date: day, end_date: day, updated_at: day } });
+  expect(view.members.flatMap(({ tasks }) => tasks).filter(({ title }) => title === blood.title)).toEqual([
+    expect.objectContaining({ assignedTo: [early.name], time: "09:00–10:00" }),
+  ]);
+  expect(view.unassigned).toEqual([expect.objectContaining({ title: vaccine.title })]);
+});
+
 it("zeigt operative Änderungen, Ersatzhandlungen, Schließungen und offene Fragen ohne interne Notizen", () => {
   const originalPerson = { id: "person-1", name: "Alex", initials: "A", color: "#456" };
   const assignedPerson = { id: "person-2", name: "Sam", initials: "S", color: "#654" };

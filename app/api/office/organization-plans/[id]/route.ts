@@ -123,14 +123,16 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     const template = sourceTemplateId === current.source_template_id
       ? { id: current.source_template_id, title: current.source_template_title ?? "" }
       : await readTemplate(practiceId, sourceTemplateId);
-    if (sourceTemplateId && !template) return invalidReferences();
+    if (sourceTemplateId && !template) return invalidReferences(`Vorlage ${sourceTemplateId} ist in dieser Praxis nicht verfügbar.`);
     const baselineResult = baselineAction === "capture"
       ? await captureOrganizationPlanWorkloadBaseline(practiceId, body.startDate as string, body.endDate as string)
       : { baseline: null };
     const workloadBaseline = baselineAction === "capture"
       ? baselineResult.baseline ?? current.snapshot.workloadBaseline
       : baselineAction === "clear" ? null : current.snapshot.workloadBaseline;
+    let referenceError: string | undefined;
     const snapshot = await buildOrganizationPlanSnapshot({
+      onInvalidReference: (message) => { referenceError ??= message; },
       practiceId,
       startDate: body.startDate as string,
       endDate: body.endDate as string,
@@ -141,7 +143,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       previous: current.snapshot,
       strategicVariant: current.snapshot.strategicVariant,
     });
-    if (!snapshot) return invalidReferences();
+    if (!snapshot) return invalidReferences(referenceError);
     const changed = await prisma.practiceOrganizationPlan.updateMany({
       where: { id, practice_id: practiceId, version: current.version },
       data: {
@@ -208,7 +210,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function invalidInput() { return NextResponse.json({ ok: false, error: "Eingaben sind ungültig oder unvollständig." }, { status: 422 }); }
-function invalidReferences() { return NextResponse.json({ ok: false, error: "Eine Zuordnung gehört nicht zu dieser Praxis oder ist nicht mehr verfügbar." }, { status: 422 }); }
+function invalidReferences(error = "Eine Zuordnung gehört nicht zu dieser Praxis oder ist nicht mehr verfügbar.") { return NextResponse.json({ ok: false, error }, { status: 422 }); }
 function notFound() { return NextResponse.json({ ok: false, error: "Der Plan wurde nicht gefunden." }, { status: 404 }); }
 function conflict(version: number) { return NextResponse.json({ ok: false, code: "VERSION_CONFLICT", version, error: "Der Plan wurde zwischenzeitlich geändert. Bitte neu laden." }, { status: 409 }); }
 function archivedPlan() { return NextResponse.json({ ok: false, code: "PLAN_ARCHIVED", error: "Der Plan ist archiviert. Stellen Sie ihn zuerst wieder her, bevor Sie ihn bearbeiten." }, { status: 409 }); }

@@ -47,9 +47,9 @@ beforeEach(() => {
 });
 
 describe("Organisationsplan-Snapshotbuilder", () => {
-  it("prüft Gruppen-Fallback fachlich, operative Teilzeiten zeitlich und lässt die Wunschplanung kalenderfrei", async () => {
+  it("prüft konkrete Funktionsaufgaben fachlich, operative Teilzeiten zeitlich und lässt die Wunschplanung kalenderfrei", async () => {
     const group = draft.groups[0];
-    const assigned = { ...group.functions[0], assignedPersonId: alex.id };
+    const assigned = { ...group.functions[0], content: [ref], assignedPersonId: alex.id };
     const plan = { ...draft, groups: [{ ...group, functions: [assigned] }] };
     db.practicePlanningPerson.findMany.mockResolvedValue([{ ...alex, task_profile: { ...emptyTaskProfile(), excluded: [ref] } }]);
     expect(await build(plan)).toBeNull();
@@ -77,7 +77,8 @@ describe("Organisationsplan-Snapshotbuilder", () => {
     const double = { ...split, groups: [{ ...split.groups[0], functions: [split.groups[0].functions[0], { ...assigned, id: "overlapping" }] }] };
     expect(await build(double, { previous: saved })).toBeNull();
     const historical = { ...saved!, groups: [{ ...saved!.groups[0], functions: [saved!.groups[0].functions[0],
-      { ...saved!.groups[0].functions[0], id: "overlapping", assignedPerson: alex, assignments: undefined }] }] };
+      { ...saved!.groups[0].functions[0], id: "overlapping", assignedPerson: alex, assignments: undefined,
+        tasks: saved!.groups[0].functions[0].tasks?.map((task) => ({ ...task, id: `overlapping-${task.id}` })) }] }] };
     expect(await build(double, { previous: historical })).not.toBeNull();
   });
 
@@ -104,9 +105,15 @@ describe("Organisationsplan-Snapshotbuilder", () => {
     const repeated = await build({ ...draft, groups: [group, { ...group, id: "anderer-kontext", sortOrder: 1 }] });
     expect(repeated?.groups.map((item) => item.tasks?.length)).toEqual([6, 6]);
     const pinnedProcess = { kind: "process" as const, id: "pin-v5" };
-    mockReadLibrary.mockResolvedValueOnce([...await mockReadLibrary(),
+    const library = await mockReadLibrary();
+    const otherChain = { kind: "chain" as const, id: "another-chain" };
+    const libraryChain = library.find((item: { kind: string }) => item.kind === "chain");
+    mockReadLibrary.mockResolvedValueOnce([...library, { ...libraryChain, ...otherChain },
       { ...pinnedProcess, title: "Start", description: null, version: 5, notices: [], availableForPlan: true }]);
-    expect(await build({ ...draft, groups: [{ ...group, content: [...group.content, pinnedProcess] }] })).toBeNull();
+    const sharedPin = await build({ ...draft, groups: [{ ...group, content: [...group.content, pinnedProcess, otherChain] }] });
+    expect(sharedPin?.groups[0].tasks?.filter(({ content }) => content.id === pinnedProcess.id || content.processId === pinnedProcess.id)).toHaveLength(3);
+    mockReadLibrary.mockResolvedValueOnce(library);
+    expect(await build({ ...draft, groups: [{ ...group, content: [...group.content, group.content.at(-1)!] }] })).toBeNull();
     mockReadLibrary.mockClear().mockResolvedValue([]);
     const restored = await build({ ...draft, groups: [group] }, { previous: saved });
     expect(restored?.groups[0].tasks).toEqual(saved?.groups[0].tasks);

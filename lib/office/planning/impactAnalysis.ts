@@ -1,7 +1,7 @@
 import { addDays, dateTimeInTimeZone, localDateTimeToInstant } from "./dates";
 import type { OrganizationPlanTaskInput } from "./organizationPlanSnapshot";
 import { contentKey, type OrganizationContentRef, type OrganizationRuleRef, type OrganizationWorkTimeFrame } from "@/lib/practiceOrganization/validation";
-import { organizationChainStepContents, packageTaskInputs, planTaskSuitability, validDateKey, type OrganizationPlanDraft, type OrganizationPlanFunction, type OrganizationPlanGroupSnapshot, type OrganizationPlanPersonSnapshot, type OrganizationPlanReplacement, type OrganizationPlanSnapshot, type OrganizationPlanWorkloadBaseline } from "./organizationPlanSnapshot";
+import { groupTaskOwner, organizationChainStepContents, packageSnapshotTasks, packageTaskInputs, planTaskSuitability, validDateKey, type OrganizationPlanDraft, type OrganizationPlanFunction, type OrganizationPlanGroupSnapshot, type OrganizationPlanPersonSnapshot, type OrganizationPlanReplacement, type OrganizationPlanSnapshot, type OrganizationPlanTask, type OrganizationPlanWorkloadBaseline } from "./organizationPlanSnapshot";
 
 type Interval = { start: number; end: number };
 type ImpactReplacement = Omit<OrganizationPlanReplacement, "content"> & { content?: OrganizationPlanReplacement["content"] };
@@ -13,6 +13,7 @@ export type ImpactState = {
   plan: OrganizationPlanDraft;
   people: ImpactPerson[];
   work?: ImpactWork;
+  actualAssignments?: ActualFunctionAssignment[];
   taskProfiles?: OrganizationPlanSnapshot["taskProfiles"];
   rules?: OrganizationPlanSnapshot["organizationRules"];
   replacements?: ReadonlyMap<string, readonly ImpactReplacement[]>;
@@ -48,7 +49,7 @@ function localInstant(date: string, minute: number, zone: string): number {
 }
 
 function windowFor(date: string, start: number | null, end: number | null, zone: string): Interval | null {
-  if (start === null || end === null || start === end) return null;
+  if (start === null || end === null || start === end || start < 0 || end < 0 || start >= 1440 || end >= 1440) return null;
   const from = localInstant(date, start, zone);
   const until = localInstant(end < start ? addDays(date, 1) : date, end, zone);
   return from < until ? { start: from, end: until } : null;
@@ -218,24 +219,47 @@ export function impactWorkFromBaseline(baseline: OrganizationPlanWorkloadBaselin
 type Availability = "planned" | "not_planned" | "unknown";
 type FunctionGroup = OrganizationPlanDraft["groups"][number];
 type FunctionDraft = FunctionGroup["functions"][number];
-type FunctionPackage = Pick<FunctionDraft, "content" | "tasks">;
+type FunctionPackage = Pick<FunctionDraft, "content" | "tasks"> & Partial<Pick<FunctionDraft, "id" | "staffingRequirement">>;
 type FunctionTiming = Pick<FunctionGroup, "date" | "startMinuteOfDay" | "endMinuteOfDay">;
-type FunctionRequirements = { fn: FunctionPackage; group?: FunctionPackage; chains?: ImpactState["chainContents"] };
+type TaskGroup = FunctionPackage & { functions?: FunctionPackage[]; packagePersonId?: string | null };
+type FunctionRequirements = { fn: FunctionPackage; group?: TaskGroup; chains?: ImpactState["chainContents"] };
+
+export function projectPlanningTasks(pkg: FunctionPackage, group?: TaskGroup, chains?: ImpactState["chainContents"]): OrganizationPlanTaskInput[] {
+  const resolve = (ref: OrganizationContentRef) => chains?.get(contentKey(ref)) ?? ref;
+  const own = packageTaskInputs(pkg.content, pkg.tasks, resolve);
+  if (!group?.functions?.length || group.packagePersonId !== undefined) return own;
+  const entries = new Map(group.functions.map((fn) => [fn, packageTaskInputs(fn.content, fn.tasks, resolve)]));
+  const owner = (task: OrganizationPlanTaskInput) => task.fromPackage && !task.assignedPersonId && !task.needsReassignment &&
+    !task.replacementId && !task.replacesTaskId && !task.appliedAbsenceResponse &&
+    groupTaskOwner(task.ref, group.functions!, (fn, key) => entries.get(fn)!.some((item) => item.fromPackage && contentKey(item.ref) === key));
+  if (pkg.id === group.id) return own.filter((task) => !owner(task));
+  const inherited = new Map(packageTaskInputs(group.content, group.tasks, resolve).flatMap((task) => {
+    const target = owner(task);
+    return target && target.id === pkg.id ? [[contentKey(task.ref), task] as const] : [];
+  }));
+  return own.map((task) => {
+    const source = task.fromPackage && inherited.get(contentKey(task.ref));
+    if (!source) return task;
+    const ownTime = task.timing || task.startMinuteOfDay !== null || task.endMinuteOfDay !== null;
+    return { ...task, ...(ownTime ? {} : { timing: source.timing, startMinuteOfDay: source.startMinuteOfDay,
+      endMinuteOfDay: source.endMinuteOfDay, flexible: source.flexible }), context: task.context || source.context,
+      chainScheduled: task.chainScheduled || source.chainScheduled,
+      excludedAssigneeIds: [...new Set([...(source.excludedAssigneeIds ?? []), ...(task.excludedAssigneeIds ?? [])])] };
+  });
+}
 
 function functionTasks({ fn, group, chains }: FunctionRequirements) {
-  const resolve = (ref: OrganizationContentRef) => chains?.get(contentKey(ref));
-  const own = packageTaskInputs(fn.content, fn.tasks, resolve);
-  const pkg = own.length || !group ? fn : group;
-  const optional = new Set(pkg.content.flatMap((ref) => organizationChainStepContents(resolve(ref) ?? ref) ?? [])
+  const resolve = (ref: OrganizationContentRef) => chains?.get(contentKey(ref)) ?? ref;
+  const optional = new Set(fn.content.flatMap((ref) => organizationChainStepContents(resolve(ref) ?? ref) ?? [])
     .filter(({ required }) => required === false).map(contentKey));
-  const tasks = pkg === fn ? own : packageTaskInputs(pkg.content, pkg.tasks, resolve);
+  const tasks = projectPlanningTasks(fn, group, chains);
   const replaced = new Set(tasks.flatMap(({ replacesTaskId }) => replacesTaskId ? [replacesTaskId] : []));
   const open = tasks.filter((task) => optional.has(contentKey(task.ref)) && !task.chainScheduled);
   return tasks.filter((task) => !open.includes(task) && !(task.replacesTaskId && open.some(({ id }) => id === task.replacesTaskId)) &&
     !(task.id && replaced.has(task.id)) && task.appliedAbsenceResponse?.outcome !== "omit" && task.appliedAbsenceResponse?.outcome !== "alternative");
 }
 
-export function functionSuitability(fn: FunctionPackage, group: (FunctionPackage & { sourceGroupId: string | null } & Partial<FunctionTiming>) | undefined,
+export function functionSuitability(fn: FunctionPackage, group: (TaskGroup & { sourceGroupId: string | null } & Partial<FunctionTiming>) | undefined,
   personId: string, profiles: ImpactState["taskProfiles"], chains: ImpactState["chainContents"], window?: Interval, date?: string, zone?: string) {
   const statuses = functionTasks({ fn, group, chains }).filter((task) => {
     if (!window || !date || !zone) return true;
@@ -255,6 +279,8 @@ export function functionSuitability(fn: FunctionPackage, group: (FunctionPackage
 export function functionAssignmentWindow(group: FunctionTiming, zone: string, segment?: Pick<NonNullable<FunctionDraft["assignments"]>[number], "startMinuteOfDay" | "endMinuteOfDay">,
   requirements?: FunctionRequirements) {
   if (segment) return windowFor(taskDate(group, segment.startMinuteOfDay), segment.startMinuteOfDay, segment.endMinuteOfDay, zone);
+  const required = requirements?.fn.staffingRequirement;
+  if (required) return windowFor(taskDate(group, required.startMinuteOfDay), required.startMinuteOfDay, required.endMinuteOfDay, zone);
   if (group.startMinuteOfDay !== null || group.endMinuteOfDay !== null) return windowFor(group.date, group.startMinuteOfDay, group.endMinuteOfDay, zone);
   const windows = requirements && functionTasks(requirements).map((task) => explicitTaskWindow(group.date, task, zone));
   if (!windows?.length || !windows.every((window): window is Interval => window !== null)) return null;
@@ -277,20 +303,104 @@ export function functionAssignmentConflicts(plan: OrganizationPlanDraft, zone: s
     left.functionId !== right.functionId && left.personId === right.personId && intersection(left.window, right.window) ? [{ left, right }] : []));
 }
 
+export type ActualFunctionAssignment = { functionId: string; personId: string; window: Interval };
+
+export function actualRegularAssignments(staffing: OrganizationPlanSnapshot["regularStaffing"]): ActualFunctionAssignment[] {
+  return staffing?.assignments.map(({ functionId, personId, startAt, endAt }) => ({ functionId, personId,
+    window: { start: instant(startAt), end: instant(endAt) } })) ?? [];
+}
+
+export function compareFunctionStaffing(state: ImpactState, period: Period & { timeZone: string }, assignments: ActualFunctionAssignment[]) {
+  const { startDate, endDate, timeZone } = period;
+  const requirements = [...state.plan.groups, { date: startDate, startMinuteOfDay: null, endMinuteOfDay: null,
+    functions: state.plan.ungroupedFunctions }].flatMap((timing) => timing.date < startDate || timing.date > endDate ? [] : timing.functions.flatMap((fn) => {
+    if (!fn.staffingRequirement) return [];
+    const group = "content" in timing ? timing : undefined;
+    const window = functionAssignmentWindow(timing, timeZone, undefined, { fn, group, chains: state.chainContents });
+    return [{ fn, timing, group, window, count: fn.staffingRequirement.count }];
+  }));
+  const coverageEdges = [...(state.work?.intervals ?? []), ...(state.work?.personCoverage ?? []),
+    ...(state.work?.assumedNotPlanned ?? []), ...(state.work?.completeFor ? [state.work.completeFor] : [])]
+    .flatMap(({ startAt, endAt }) => [instant(startAt), instant(endAt)]);
+  const assignmentEdges = assignments.flatMap(({ window }) => [window.start, window.end]);
+  const slots = requirements.map(({ fn, timing, group, window, count }) => {
+    const parts = window ? splitWindow(window, [...coverageEdges, ...assignmentEdges]) : [];
+    const segments = parts.map((part) => {
+      const active = assignments.filter((entry) => covers(entry.window, part));
+      const people = [...new Set(active.filter((entry) => entry.functionId === fn.id).map(({ personId }) => personId))];
+      const conflicts = people.filter((id) => active.some((entry) => entry.personId === id && entry.functionId !== fn.id));
+      const unknown: string[] = [];
+      const covered: string[] = [];
+      const notCovered: string[] = [];
+      for (const id of people) {
+        if (conflicts.includes(id)) continue;
+        const work = functionWorkCoverage(state.work, id, part).status;
+        const fit = functionSuitability(fn, group, id, state.taskProfiles, state.chainContents, part, timing.date, timeZone);
+        if (work === "none" || fit === "excluded") notCovered.push(id);
+        else if (work === "full" && fit === "included") covered.push(id);
+        else unknown.push(id);
+      }
+      return { ...part, covered, unknown, conflicts, notCovered, unassigned: Math.max(0, count - people.length) };
+    });
+    return { id: fn.id, title: group ? `${group.name} · ${fn.title}` : fn.title, date: timing.date, count, segments };
+  });
+  const range = windowForPeriod(startDate, endDate, timeZone);
+  const free = range ? [...new Set(state.work?.intervals.map(({ personId }) => personId) ?? [])].flatMap((personId) =>
+    functionWorkCoverage(state.work, personId, range, assignments.filter((entry) => entry.personId === personId).map(({ window }) => window))
+      .segments.map((part) => ({ ...part, personId }))) : [];
+  return { slots, free };
+}
+
+function splitWindow(window: Interval, boundaries: number[]) {
+  const edges = [...new Set([window.start, ...boundaries.filter((edge) => edge > window.start && edge < window.end), window.end])].sort((a, b) => a - b);
+  return edges.slice(1).map((end, index) => ({ start: edges[index], end }));
+}
+
+function windowForPeriod(startDate: string, endDate: string, zone: string) {
+  const start = localInstant(startDate, 0, zone);
+  const end = localInstant(addDays(endDate, 1), 0, zone);
+  return start < end ? { start, end } : null;
+}
+
 function snapshotFunctionPackage(pkg: OrganizationPlanFunction | OrganizationPlanGroupSnapshot): FunctionPackage {
-  return { content: pkg.content, tasks: pkg.tasks?.map(({ content, assignedPerson, ...task }) => ({ ...task, ref: content, assignedPersonId: assignedPerson?.id ?? null })) };
+  return { id: pkg.id, ...("staffingRequirement" in pkg ? { staffingRequirement: pkg.staffingRequirement } : {}), content: pkg.content,
+    tasks: pkg.tasks?.map(({ content, assignedPerson, ...task }) => ({ ...task, ref: content, assignedPersonId: assignedPerson?.id ?? null })) };
+}
+
+function snapshotTaskGroup(group: OrganizationPlanGroupSnapshot) {
+  return { ...snapshotFunctionPackage(group), functions: group.functions.map(snapshotFunctionPackage),
+    packagePersonId: group.packagePerson === undefined ? undefined : group.packagePerson?.id ?? null,
+    sourceGroupId: group.sourceGroupId, startMinuteOfDay: group.startMinuteOfDay, endMinuteOfDay: group.endMinuteOfDay };
+}
+
+export function snapshotPlanningTasks(pkg: OrganizationPlanFunction | OrganizationPlanGroupSnapshot, group?: OrganizationPlanGroupSnapshot): OrganizationPlanTask[] {
+  const source = new Map(packageSnapshotTasks(pkg).map((task) => [task.id || contentKey(task.content), task]));
+  return projectPlanningTasks(snapshotFunctionPackage(pkg), group && snapshotTaskGroup(group)).flatMap(({ ref, assignedPersonId, ...task }) => {
+    const original = source.get(task.id || contentKey(ref));
+    return original ? [{ ...original, ...task }] : [];
+  });
+}
+
+export function planningTaskOverlapsAssignment(task: OrganizationPlanTaskInput, assignment: Pick<NonNullable<FunctionDraft["assignments"]>[number], "startMinuteOfDay" | "endMinuteOfDay">,
+  timing: FunctionTiming, zone: string) {
+  const segment = functionAssignmentWindow(timing, zone, assignment);
+  return Boolean(segment && planningTaskOverlapsWindow(task, segment, timing, zone));
+}
+
+export function planningTaskOverlapsWindow(task: OrganizationPlanTaskInput, segment: Interval, timing: FunctionTiming, zone: string) {
+  const explicit = explicitTaskWindow(taskDate(timing, taskStart(task)), task, zone);
+  return !explicit || Boolean(intersection(segment, explicit));
 }
 
 export function snapshotFunctionWindow(fn: OrganizationPlanFunction, group: OrganizationPlanGroupSnapshot | undefined, startDate: string, zone: string,
   segment?: NonNullable<OrganizationPlanFunction["assignments"]>[number]) {
   return functionAssignmentWindow(group ?? { date: startDate, startMinuteOfDay: null, endMinuteOfDay: null }, zone, segment,
-    { fn: snapshotFunctionPackage(fn), group: group && snapshotFunctionPackage(group) });
+    { fn: snapshotFunctionPackage(fn), group: group && snapshotTaskGroup(group) });
 }
 
 export function snapshotFunctionSuitability(snapshot: Pick<OrganizationPlanSnapshot, "taskProfiles">, fn: OrganizationPlanFunction,
   group: OrganizationPlanGroupSnapshot | undefined, personId: string, window?: Interval, date?: string, zone?: string) {
-  const parent = group && { ...snapshotFunctionPackage(group), sourceGroupId: group.sourceGroupId,
-    startMinuteOfDay: group.startMinuteOfDay, endMinuteOfDay: group.endMinuteOfDay };
+  const parent = group && snapshotTaskGroup(group);
   return functionSuitability(snapshotFunctionPackage(fn), parent, personId, snapshot.taskProfiles, undefined, window, date, zone);
 }
 
@@ -447,7 +557,10 @@ function prepare(state: ImpactState, input: ImpactInput) {
   function addPackage(pkg: Pick<OrganizationPlanDraft["groups"][number], "id" | "content" | "tasks">, context: string, people: string[], refs: string[], window: Interval | null, date?: string, group?: OrganizationPlanDraft["groups"][number], assignments?: OrganizationPlanDraft["groups"][number]["functions"][number]["assignments"]) {
     const replacements = state.replacements?.get(pkg.id) ?? [];
     const groupId = group?.id;
-    const segments = assignments?.map((assignment, index) => ({
+    const actual = state.actualAssignments && group?.id !== pkg.id;
+    const segments = actual ? state.actualAssignments!.filter(({ functionId }) => functionId === pkg.id).map((assignment, index) => ({
+      key: `assignment:${index}`, people: [assignment.personId], window: window ? intersection(assignment.window, window) : assignment.window,
+    })) : assignments?.map((assignment, index) => ({
       key: `assignment:${index}`,
       people: [assignment.personId],
       window: (() => {
@@ -455,11 +568,12 @@ function prepare(state: ImpactState, input: ImpactInput) {
         return assigned && window ? intersection(assigned, window) : assigned ?? window;
       })(),
     }));
+    if (actual) people = [];
     const packageEntries = segments?.length ? segments : [{ key: "", people, window }];
     const resolve = (ref: OrganizationContentRef) => state.chainContents?.get(contentKey(ref));
     const steps = pkg.content.flatMap((ref) => organizationChainStepContents(resolve(ref) ?? ref) ?? []);
     const optional = new Map(steps.filter((step) => step.required === false).map((step) => [contentKey(step), step]));
-    const resolvedTasks = packageTaskInputs(pkg.content, pkg.tasks, resolve).map((task) =>
+    const resolvedTasks = projectPlanningTasks(pkg, group, state.chainContents).map((task) =>
       !task.id && !task.ref.stepId ? { ...task, flexible: undefined } : task);
     const skipped = new Set(resolvedTasks.filter((task) => task.appliedAbsenceResponse?.outcome === "omit" ||
       task.appliedAbsenceResponse?.outcome === "alternative").map((task) => contentKey(task.ref)));
@@ -528,21 +642,25 @@ function prepare(state: ImpactState, input: ImpactInput) {
     const refs = [...group.areaIds.map((id) => `area:${id}`), ...(group.sourceGroupId ? [`group:${group.sourceGroupId}`] : [])];
     const window = windowFor(group.date, group.startMinuteOfDay, group.endMinuteOfDay, input.timeZone);
     const label = group.name;
-    const inherited = group.packagePersonId === undefined ? group.personIds : group.packagePersonId ? [group.packagePersonId] : [];
+    const inherited = group.packagePersonId === undefined ? group.functions.length ? [] : group.personIds : group.packagePersonId ? [group.packagePersonId] : [];
     addPackage(group, label, inherited, refs, window, group.date, group);
     entries.push({ key: `roster:${group.id}`, title: label, date: group.date, window, refs, people: group.personIds, packageId: group.id, groupId: group.id, replacements: [] });
     for (const fn of group.functions) {
-      addPackage(fn, `${label} / ${fn.title}`, fn.assignedPersonId ? [fn.assignedPersonId] : [], refs, window, group.date, group, fn.assignments);
+      addPackage(fn, `${label} / ${fn.title}`, fn.assignedPersonId ? [fn.assignedPersonId] : [], refs,
+        functionAssignmentWindow(group, input.timeZone, undefined, { fn, group, chains: state.chainContents }) ?? window, group.date, group, fn.assignments);
       if (fn.staffingRequirement) {
         const requiredWindow = windowFor(group.date, fn.staffingRequirement.startMinuteOfDay, fn.staffingRequirement.endMinuteOfDay, input.timeZone);
         const slotWindow = window && requiredWindow ? intersection(window, requiredWindow) : requiredWindow;
-        const staffing = fn.assignments?.length ? fn.assignments.map((assignment) => {
+        const staffing = state.actualAssignments ? state.actualAssignments.filter(({ functionId }) => functionId === fn.id).map((assignment) => ({
+          people: [assignment.personId], window: slotWindow ? intersection(slotWindow, assignment.window) : null,
+        })) : fn.assignments?.length ? fn.assignments.map((assignment) => {
           const assigned = windowFor(taskDate(group, assignment.startMinuteOfDay), assignment.startMinuteOfDay, assignment.endMinuteOfDay, input.timeZone);
           return { people: [assignment.personId], window: assigned && slotWindow ? intersection(assigned, slotWindow) : null };
         }) : fn.assignedPersonId ? [{ people: [fn.assignedPersonId], window: slotWindow }] : undefined;
         entries.push({ key: `staffing:${fn.id}`, title: `Sollbesetzung · ${label} / ${fn.title}`,
           context: "Gleichzeitig erforderliche Funktionsplätze", date: group.date, window: slotWindow,
-          people: fn.assignedPersonId ? [fn.assignedPersonId] : (fn.assignments ?? []).map(({ personId }) => personId),
+          people: state.actualAssignments ? [...new Set(staffing?.flatMap((part) => part.people) ?? [])]
+            : fn.assignedPersonId ? [fn.assignedPersonId] : (fn.assignments ?? []).map(({ personId }) => personId),
           staffing, staffingRequirement: true, minimum: fn.staffingRequirement.count,
           groupId: group.id, packageId: fn.id, refs, replacements: [] });
       }

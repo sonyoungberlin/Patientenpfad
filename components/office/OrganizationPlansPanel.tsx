@@ -11,7 +11,7 @@ import { projectOrganizationChain } from "@/lib/practiceOrganization/chainProjec
 import OrganizationPlanTasks, { type PlanReplacementOption } from "./OrganizationPlanTasks";
 import OrganizationPlanImpact from "./OrganizationPlanImpact";
 import OrganizationPlanWorkloadComparison from "./OrganizationPlanWorkloadComparison";
-import { analyzeOrganizationImpact, functionAssignmentWindow, functionSuitability, functionWorkCoverage, impactWorkFromBaseline, timedFunctionAssignments, type ImpactInput, type ImpactState, type ImpactWorkInterval } from "@/lib/office/planning/impactAnalysis";
+import { actualRegularAssignments, analyzeOrganizationImpact, compareFunctionStaffing, functionAssignmentWindow, functionSuitability, functionWorkCoverage, impactWorkFromBaseline, planningTaskOverlapsAssignment, projectPlanningTasks, timedFunctionAssignments, type ImpactInput, type ImpactState, type ImpactWorkInterval } from "@/lib/office/planning/impactAnalysis";
 import { assumePersonAbsent, variantWork, variantWorkFromSchedule } from "@/lib/office/planning/organizationPlanVariant";
 import { formatOrganizationTaskTime, organizationPlanOptionLabel, organizationTaskCoverageNote } from "@/lib/office/planning/organizationPlanTeamView";
 import OrganizationPlanVariantControls, { type VariantPerson } from "./OrganizationPlanVariantControls";
@@ -764,7 +764,18 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
   function applyTemplate(template: Template) {
     if (variant || saving) return;
     if (dirty && !window.confirm("Ungespeicherte Änderungen verwerfen und Vorlage übernehmen?")) return;
+    const unavailable = template.structure.groups.find(({ groupId }) => !catalog?.groups.some((group) => group.id === groupId && !group.archived_at));
+    if (unavailable) {
+      setError(`Die Quellgruppe ${unavailable.groupId} ist nicht verfügbar.`);
+      return;
+    }
     const next = templateDraft(template, catalog!, draft.startDate);
+    if (template.structure.standardWeekdays?.length) {
+      const startDate = draft.startDate;
+      const endDate = draft.endDate === startDate ? addDays(startDate, 6) : draft.endDate;
+      next.snapshot = currentStandardDraft({ ...catalog!, templates: [template] }, startDate, endDate).snapshot;
+      next.endDate = endDate;
+    }
     setDraft(next); setSelectedId(null); setVersion(null); setDirty(true); setError(""); setVersionConflict(false);
     setTemplateWarning(template.notices.join(" "));
     setExpandedGroups(next.snapshot.groups.map((group) => group.id));
@@ -1024,8 +1035,10 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     if (!catalog?.canDelete && userAbsence) return { ...period, before: editorImpact(currentWork), after: editorImpact(assumePersonAbsent(
       currentWork, userAbsence.personId, userAbsence.startDate, userAbsence.endDate, period.timeZone,
     ), operationalSnapshot) };
-    const afterWork = catalog?.canDelete ? savedWork : currentWork;
-    return { before, after: editorImpact(afterWork, draft.snapshot),
+    const staffing = draft.baseSnapshot?.regularStaffing;
+    const afterWork = catalog?.canDelete && !staffing ? savedWork : currentWork;
+    const after = editorImpact(afterWork, draft.snapshot);
+    return { before, after: staffing ? { ...after, actualAssignments: actualRegularAssignments(staffing) } : after,
       startDate: draft.startDate, endDate: draft.endDate, beforePeriod: draft.basePeriod,
       timeZone: draft.basePeriod?.timeZone ?? catalog?.timeZone ?? PLANNING_TIME_ZONE };
   }, [variant, selectedId, period.startDate, period.endDate, period.timeZone, scheduleLoading, schedule,
@@ -1047,6 +1060,13 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     ? { id: selectedId, version, title: draft.title, start_date: draft.basePeriod.startDate,
       end_date: draft.basePeriod.endDate, snapshot: draft.baseSnapshot }
     : undefined;
+  const actualComparison = useMemo(() => {
+    if (!ownerStrategy || strategicStep !== "compare" || variant) return null;
+    const live = variantWorkFromSchedule(scheduleLoading ? null : schedule, period);
+    const assignments = draft.baseSnapshot?.regularStaffing ? actualRegularAssignments(draft.baseSnapshot.regularStaffing)
+      : draft.baseSnapshot?.operationalPlan ? timedFunctionAssignments(draft.snapshot, period.timeZone, period.startDate, chainContents) : [];
+    return { ...compareFunctionStaffing({ ...impactInput.after, work: live }, period, assignments), hasWork: Boolean(live) };
+  }, [ownerStrategy, strategicStep, variant, scheduleLoading, schedule, period.startDate, period.endDate, period.timeZone, draft.baseSnapshot, draft.snapshot, chainContents, impactInput.after]);
   const functionSelection: FunctionSelectionContext = {
     date: draft.startDate, timeZone, concrete: !ownerStrategy || Boolean(variant),
     work: ownerStrategy ? impactInput.after.work : scheduleLoading ? undefined : variantWorkFromSchedule(schedule, period), chains: chainContents,
@@ -1283,7 +1303,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
                 </select></label>
                 <label className="organization-plan-note">Gruppennotiz<textarea maxLength={1000} value={group.note} onChange={(event) => updateGroup(group.id, (current) => ({ ...current, note: event.target.value }))} /></label>
                 <ContentPicker items={planLibrary} selected={group.content} tasks={group.tasks} onChange={(content) => updateGroup(group.id, (current) => ({ ...current, content }))} label="Gemeinsame Inhalte" />
-                <OrganizationPlanTasks id={group.id} sourceGroupId={group.sourceGroupId} content={group.content} entries={group.tasks} inheritedIds={group.packagePersonId === undefined ? group.personIds : group.packagePersonId ? [group.packagePersonId] : []} people={planPeople} profiles={planProfiles} library={planLibrary}
+                <OrganizationPlanTasks id={group.id} sourceGroupId={group.sourceGroupId} content={group.content} entries={group.tasks} projection={projectPlanningTasks(group, group, chainContents)} inheritedIds={group.packagePersonId === undefined ? group.functions.length ? [] : group.personIds : group.packagePersonId ? [group.packagePersonId] : []} people={planPeople} profiles={planProfiles} library={planLibrary}
                   replacements={packageReplacements(group, group.sourceGroupId)} onChange={(tasks) => updateGroup(group.id, (current) => ({ ...current, tasks }))} />
                 <div className="organization-plan-functions-heading"><strong>Funktionen</strong><button type="button" onClick={() => updateGroup(group.id, (current) => ({ ...current, functions: [...current.functions, emptyFunction(current.functions.length)] }))}>Funktion hinzufügen</button></div>
                 {group.functions.map((fn) => <FunctionEditor key={fn.id} fn={fn} group={group} people={planPeople} items={planLibrary} profiles={planProfiles} selection={functionSelection} replacements={packageReplacements(fn, group.sourceGroupId)} onChange={(next) => updateFunction(group.id, fn.id, () => next)} onRemove={() => updateGroup(group.id, (current) => ({ ...current, functions: current.functions.filter((item) => item.id !== fn.id) }))} />)}
@@ -1297,8 +1317,9 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
           </section>
           </div>
 
-          {showAnalysis && <OrganizationPlanImpact key={variant ? `variant-${variantReset}` : selectedId ?? "regular"} title={ownerStrategy ? variant ? "Auswirkungen der strategischen Variante" : "Soll–Ist-Abgleich" : variant ? "Organisatorische Auswirkungen der Planungsvariante" : undefined} onNavigate={navigateToFinding} input={impactInput} areaNames={catalog.areas} settingsLinks provisional={!variant && !selectedId} />}
-          {showExternalContext && liveTimeMonkeyWork && <OrganizationPlanImpact title="Aktueller Organisationsabgleich mit TimeMonkey" onNavigate={navigateToFinding}
+          {actualComparison && <FunctionStaffingComparison comparison={actualComparison} timeZone={period.timeZone} people={planPeople} />}
+          {showAnalysis && <OrganizationPlanImpact key={variant ? `variant-${variantReset}` : selectedId ?? "regular"} title={ownerStrategy ? variant ? "Auswirkungen der strategischen Variante" : "Aufgaben und Risiken der Organisation" : variant ? "Organisatorische Auswirkungen der Planungsvariante" : undefined} onNavigate={navigateToFinding} input={impactInput} areaNames={catalog.areas} settingsLinks provisional={!variant && !selectedId} />}
+          {showExternalContext && liveTimeMonkeyWork && !actualComparison && <OrganizationPlanImpact title="Aktueller Organisationsabgleich mit TimeMonkey" onNavigate={navigateToFinding}
             input={{ ...period, after: editorImpact(liveTimeMonkeyWork) }} />}
           {showExternalContext && !variant && draft.baseSnapshot && draft.basePeriod && <OrganizationPlanWorkloadComparison
             baseline={draft.baseSnapshot.workloadBaseline} current={scheduleLoading ? null : schedule} period={draft.basePeriod}
@@ -1340,11 +1361,41 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
 type FunctionSelectionContext = { date: string; timeZone: string; concrete: boolean; work: ImpactState["work"];
   chains: ImpactState["chainContents"]; assignments: ReturnType<typeof timedFunctionAssignments> };
 
+function FunctionStaffingComparison({ comparison, timeZone, people }: { comparison: ReturnType<typeof compareFunctionStaffing> & { hasWork: boolean };
+  timeZone: string; people: Person[] }) {
+  const clock = (value: number) => dateTimeInTimeZone(new Date(value).toISOString(), timeZone).time;
+  const time = (start: number, end: number) => `${clock(start)}–${clock(end)}`;
+  const names = (ids: string[]) => ids.map((id) => people.find((person) => person.id === id)?.name ?? "Nicht auflösbare Person").join(", ");
+  return <section className="organization-plan-baseline" aria-label="Soll–Ist-Abgleich der Funktionen">
+    <h3>Soll–Ist-Abgleich</h3>
+    {!comparison.hasWork && <p role="status">Arbeitszeitdaten für diesen Zeitraum sind unbekannt.</p>}
+    {!comparison.slots.length && <p>Keine Sollbesetzung hinterlegt.</p>}
+    {comparison.slots.map(({ id, title, date, count, segments }) => <details key={id}>
+      <summary>{formatPlanningDate(date)} · {title} · Soll {count}</summary>
+      {!segments.length ? <p>Sollzeitfenster ist unklar.</p> : <ul>{segments.map((part) => <li key={part.start}>
+        <strong>{time(part.start, part.end)}</strong> · Bestätigt besetzt: {part.covered.length} von {count}
+        {part.unassigned > 0 && <span> · Soll-Plätze unbesetzt: {part.unassigned}</span>}
+        {part.conflicts.length > 0 && <span> · Doppelzuordnung: {names(part.conflicts)}</span>}
+        {part.unknown.length > 0 && <span> · Abdeckung unbekannt: {names(part.unknown)}</span>}
+        {part.notCovered.length > 0 && <span> · Nicht gedeckt: {names(part.notCovered)}</span>}
+      </li>)}</ul>}
+    </details>)}
+    <details open={comparison.free.length > 0}>
+      <summary>Bestätigte Arbeitszeit noch nicht zugeteilt ({comparison.free.length})</summary>
+      {comparison.free.length > 0 && <ul>{comparison.free.map(({ personId, start, end }) => <li key={`${personId}:${start}`}>
+        {formatPlanningDate(dateTimeInTimeZone(new Date(start).toISOString(), timeZone).date)} · {names([personId])} · {time(start, end)}
+      </li>)}</ul>}
+    </details>
+  </section>;
+}
+
 function FunctionEditor({ fn, group, people, items, profiles, selection, replacements, onChange, onRemove }: { fn: FunctionDraft; group?: GroupDraft; people: Person[]; items: LibraryItem[]; profiles: OrganizationPlanTaskProfile[] | undefined; selection: FunctionSelectionContext; replacements: PlanReplacementOption[]; onChange: (fn: FunctionDraft) => void; onRemove: () => void }) {
   const { concrete, timeZone, chains, work, assignments } = selection;
   const timing = group ?? { date: selection.date, startMinuteOfDay: null, endMinuteOfDay: null };
   const roleWindow = functionAssignmentWindow(timing, timeZone, undefined, { fn, group, chains });
   const time = (point: number) => dateTimeInTimeZone(new Date(point).toISOString(), timeZone).time;
+  const start = roleWindow ? minuteOfDay(time(roleWindow.start)) : null;
+  const end = roleWindow ? minuteOfDay(time(roleWindow.end)) : null;
   function addSection(startMinuteOfDay: number, endMinuteOfDay: number) {
     onChange({ ...fn, assignedPersonId: null, assignments: [...fn.assignments ?? [], {
       id: newId(), personId: "", startMinuteOfDay, endMinuteOfDay,
@@ -1362,6 +1413,7 @@ function FunctionEditor({ fn, group, people, items, profiles, selection, replace
         functionSuitability(fn, group, person.id, profiles, chains, part, timing.date, timeZone) === "included") : [];
       return { person, partial, conflict, reason: suitability === "excluded" ? "Fachlich ausgeschlossen" : suitability === "pending" ? "Eignung zu prüfen"
         : suitability === "unknown" ? "Eignung unbekannt" : conflict ? "Zeitgleich anderweitig besetzt" : outside ? "Außerhalb des Funktionsfensters"
+        : segment && !window ? "Zeitfenster fehlt"
         : !concrete || coverage.status === "full" ? null : coverage.status === "none" ? "Nicht eingeplant"
         : coverage.status === "partial" ? "Nur teilweise verfügbar" : "Verfügbarkeit unbekannt" };
     });
@@ -1395,20 +1447,22 @@ function FunctionEditor({ fn, group, people, items, profiles, selection, replace
   return <div className="organization-plan-function" id={`organization-plan-function-${fn.id}`} tabIndex={-1}>
     <label>Funktion<input maxLength={100} value={fn.title} onChange={(event) => onChange({ ...fn, title: event.target.value })} /></label>
     {!fn.assignments?.length && personSelect("Manuelle Zuteilung", fn.assignedPersonId ?? "", (id) => onChange({ ...fn, assignedPersonId: id || null }))}
-    {(group || concrete || Boolean(fn.assignments?.length)) && <fieldset className="organization-plan-checks"><legend>Personelle Zuständigkeit im Zeitverlauf</legend>
+    {(group || fn.staffingRequirement || concrete || Boolean(fn.assignments?.length)) && <fieldset className="organization-plan-checks"><legend>Personelle Zuständigkeit im Zeitverlauf</legend>
+      {fn.staffingRequirement && <p>Sollbesetzung: {fn.staffingRequirement.count} · {formatClockTime(fn.staffingRequirement.startMinuteOfDay)}–{formatClockTime(fn.staffingRequirement.endMinuteOfDay)}</p>}
       {fn.assignments?.map((assignment, index) => <div className="organization-plan-fields" key={assignment.id}>
         {personSelect("Person", assignment.personId, (id) => onChange({ ...fn, assignments: fn.assignments?.map((entry, position) => position === index ? { ...entry, personId: id } : entry) }), assignment)}
-        <label>Von <input type="time" value={formatClockTime(assignment.startMinuteOfDay)} onChange={(event) => onChange({ ...fn, assignments: fn.assignments?.map((entry, position) => position === index ? { ...entry, startMinuteOfDay: minuteOfDay(event.target.value) ?? 0 } : entry) })} /></label>
-        <label>Bis <input type="time" value={formatClockTime(assignment.endMinuteOfDay)} onChange={(event) => onChange({ ...fn, assignments: fn.assignments?.map((entry, position) => position === index ? { ...entry, endMinuteOfDay: minuteOfDay(event.target.value) ?? 0 } : entry) })} /></label>
+        <label>Von <input type="time" value={assignment.startMinuteOfDay < 0 ? "" : formatClockTime(assignment.startMinuteOfDay)} onChange={(event) => onChange({ ...fn, assignments: fn.assignments?.map((entry, position) => position === index ? { ...entry, startMinuteOfDay: minuteOfDay(event.target.value) ?? -1 } : entry) })} /></label>
+        <label>Bis <input type="time" value={assignment.endMinuteOfDay < 0 ? "" : formatClockTime(assignment.endMinuteOfDay)} onChange={(event) => onChange({ ...fn, assignments: fn.assignments?.map((entry, position) => position === index ? { ...entry, endMinuteOfDay: minuteOfDay(event.target.value) ?? -1 } : entry) })} /></label>
         <button type="button" aria-label={`Zeitabschnitt ${index + 1} entfernen`} onClick={() => onChange({ ...fn, assignments: fn.assignments?.filter((_, position) => position !== index) })}>Entfernen</button>
       </div>)}
-      <button type="button" disabled={!people.length} onClick={() => addSection(timing.startMinuteOfDay ?? 480, timing.endMinuteOfDay ?? 720)}>{fn.assignments?.length ? "Zeitabschnitt hinzufügen" : "Zeitabschnitte statt Einzelzuweisung verwenden"}</button>
+      <button type="button" disabled={!people.length} onClick={() => addSection(start ?? -1, end ?? -1)}>{fn.assignments?.length ? "Zeitabschnitt hinzufügen" : "Zeitabschnitte statt Einzelzuweisung verwenden"}</button>
       {fn.assignments?.length ? <p>Die Abschnitte ersetzen die einzelne Funktionszuweisung. Aufgaben werden ihnen zugeordnet, sofern keine manuelle Einzelzuweisung abweicht.</p> : null}
     </fieldset>}
     <label>Unverbindlich vorgeschlagene Person<select value={fn.suggestedPersonId ?? ""} onChange={(event) => onChange({ ...fn, suggestedPersonId: event.target.value || null })}><option value="">Keine Vorgabe</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
     <label>Funktionsnotiz<input maxLength={1000} value={fn.note} onChange={(event) => onChange({ ...fn, note: event.target.value })} /></label>
     <ContentPicker items={items} selected={fn.content} tasks={fn.tasks} onChange={(content) => onChange({ ...fn, content })} label="Inhalte" />
-    <OrganizationPlanTasks id={fn.id} sourceGroupId={group?.sourceGroupId} content={fn.content} entries={fn.tasks} inheritedIds={fn.assignments?.length ? [...new Set(fn.assignments.map(({ personId }) => personId).filter(Boolean))] : fn.assignedPersonId ? [fn.assignedPersonId] : []} people={people}
+    <OrganizationPlanTasks id={fn.id} sourceGroupId={group?.sourceGroupId} content={fn.content} entries={fn.tasks} projection={projectPlanningTasks(fn, group, chains)}
+      inheritedIds={(task) => fn.assignments?.length ? [...new Set(fn.assignments.filter((part) => part.personId && planningTaskOverlapsAssignment(task, part, timing, timeZone)).map(({ personId }) => personId))] : fn.assignedPersonId ? [fn.assignedPersonId] : []} people={people}
       profiles={profiles} library={items} replacements={replacements} onChange={(tasks) => onChange({ ...fn, tasks })} />
     <button type="button" className="button-subtle" onClick={onRemove}>Entfernen</button>
   </div>;

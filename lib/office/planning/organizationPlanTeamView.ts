@@ -1,6 +1,7 @@
 import { contentKey, contentReference, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
 import { formatPlanningDate, PLANNING_TIME_ZONE } from "./dates";
-import { organizationPlanTaskKey, packageSnapshotTasks, planTaskSuitability, type OrganizationPlanFunction, type OrganizationPlanGroupSnapshot, type OrganizationPlanPersonSnapshot, type OrganizationPlanSnapshot, type OrganizationPlanTask } from "./organizationPlanSnapshot";
+import { organizationPlanTaskKey, planTaskSuitability, type OrganizationPlanFunction, type OrganizationPlanGroupSnapshot, type OrganizationPlanPersonSnapshot, type OrganizationPlanSnapshot, type OrganizationPlanTask } from "./organizationPlanSnapshot";
+import { actualRegularAssignments, planningTaskOverlapsAssignment, planningTaskOverlapsWindow, snapshotPlanningTasks } from "./impactAnalysis";
 
 export type OrganizationPlanTeamTask = {
   id: string;
@@ -129,13 +130,25 @@ export function buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot, 
 
 function flattenTasks(snapshot: OrganizationPlanSnapshot, fallbackDate: string): (FlatTask & { assignedToIds?: OrganizationPlanPersonSnapshot[] })[] {
   const tasks: (FlatTask & { assignedToIds?: OrganizationPlanPersonSnapshot[] })[] = [];
-  const append = (pkg: PackageLike, packageName: string, date: string, areas: string[], inherited: OrganizationPlanPersonSnapshot[],
-    groupStart?: number | null, groupEnd?: number | null, sourceGroupId?: string | null) => {
-    const entries = packageSnapshotTasks(pkg);
+  const actual = snapshot.regularStaffing && actualRegularAssignments(snapshot.regularStaffing);
+  const actualPeople = new Map(snapshot.regularStaffing?.people.map((person) => [person.id, person]));
+  const append = (pkg: OrganizationPlanFunction | OrganizationPlanGroupSnapshot, packageName: string, date: string, areas: string[], inherited: OrganizationPlanPersonSnapshot[],
+    parent?: OrganizationPlanGroupSnapshot) => {
+    const groupStart = parent?.startMinuteOfDay ?? null;
+    const groupEnd = parent?.endMinuteOfDay ?? null;
+    const sourceGroupId = parent?.sourceGroupId;
+    const timing = { date, startMinuteOfDay: groupStart, endMinuteOfDay: groupEnd };
+    const entries = snapshotPlanningTasks(pkg, parent);
+    const assignments = "assignments" in pkg ? pkg.assignments : undefined;
     const possibleIds = new Set(entries.filter((task) => task.content.required === false && !task.chainScheduled).map(({ id }) => id));
     for (const task of entries) {
+      const input = { ...task, ref: task.content, assignedPersonId: task.assignedPerson?.id ?? null };
+      const candidates = actual && !("functions" in pkg) ? actual.flatMap((assignment) => {
+        const person = actualPeople.get(assignment.personId);
+        return person && assignment.functionId === pkg.id && planningTaskOverlapsWindow(input, assignment.window, timing, PLANNING_TIME_ZONE) ? [person] : [];
+      }) : assignments?.length ? assignments.filter((assignment) => planningTaskOverlapsAssignment(input, assignment, timing, PLANNING_TIME_ZONE)).map(({ person }) => person) : inherited;
       const people = task.assignedPerson ? [task.assignedPerson] : task.replacementId || task.needsReassignment ? []
-        : inherited.filter(({ id }) => !task.excludedAssigneeIds?.includes(id) && (!task.content.stepId ||
+        : [...new Map(candidates.map((person) => [person.id, person])).values()].filter(({ id }) => !task.excludedAssigneeIds?.includes(id) && (!task.content.stepId ||
           planTaskSuitability(snapshot.taskProfiles, id, task.content, "regular", sourceGroupId) !== "excluded"));
       const ref = contentReference(task.content);
       const identity = organizationPlanTaskKey(pkg.id, { ...task, ref });
@@ -143,8 +156,8 @@ function flattenTasks(snapshot: OrganizationPlanSnapshot, fallbackDate: string):
         ...(task.content.processId ? { processHref: `/practice/catalog/${encodeURIComponent(task.content.processId)}` } : {}),
         ...(task.content.required === false && !task.chainScheduled || task.replacesTaskId && possibleIds.has(task.replacesTaskId) ? { possible: true as const } : {}),
         profileCategory: task.fromPackage ? "regular" : "additional",
-        coverageNote: task.assignedPerson ? undefined : organizationTaskCoverageNote(task, pkg.assignments?.map(({ person, ...entry }) => ({ ...entry, personId: person.id }))),
-        time: formatOrganizationTaskTime(task, groupStart, groupEnd, pkg.assignments), areas, assignedTo: people.map(({ name }) => name), assignedToIds: people, sourceAssignees: [],
+        coverageNote: task.assignedPerson ? undefined : organizationTaskCoverageNote(task, assignments?.map(({ person, ...entry }) => ({ ...entry, personId: person.id }))),
+        time: formatOrganizationTaskTime(task, groupStart, groupEnd, assignments), areas, assignedTo: people.map(({ name }) => name), assignedToIds: people, sourceAssignees: [],
         change: "unchanged", replacement: Boolean(task.replacementId),
         ...(task.appliedAbsenceResponse ? { appliedAbsenceResponse: { outcome: task.appliedAbsenceResponse.outcome, ...(task.appliedAbsenceResponse.note ? { note: task.appliedAbsenceResponse.note } : {}) } } : {}),
         ...(task.replacementId ? { replacementId: task.replacementId } : {}), ref });
@@ -152,9 +165,9 @@ function flattenTasks(snapshot: OrganizationPlanSnapshot, fallbackDate: string):
   };
 
   for (const group of snapshot.groups) {
-    const inherited = group.packagePerson === undefined ? group.people : group.packagePerson ? [group.packagePerson] : [];
-    append(group, group.name, group.date, group.areaNames, inherited, group.startMinuteOfDay, group.endMinuteOfDay, group.sourceGroupId);
-    for (const fn of group.functions) append(fn, `${group.name} · ${fn.title}`, group.date, group.areaNames, functionPeople(fn), group.startMinuteOfDay, group.endMinuteOfDay, group.sourceGroupId);
+    const inherited = group.packagePerson === undefined ? group.functions.length ? [] : group.people : group.packagePerson ? [group.packagePerson] : [];
+    append(group, group.name, group.date, group.areaNames, inherited, group);
+    for (const fn of group.functions) append(fn, `${group.name} · ${fn.title}`, group.date, group.areaNames, functionPeople(fn), group);
   }
   for (const fn of snapshot.ungroupedFunctions) append(fn, fn.title, fallbackDate, [], functionPeople(fn));
   return tasks;

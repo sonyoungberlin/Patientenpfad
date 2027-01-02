@@ -484,7 +484,7 @@ it("öffnet freie Funktionen aus Befund und Personenansicht und wertet die manue
     await act(async () => { editor.open = false; editor.dispatchEvent(new Event("toggle")); });
 
     await clickButton(container, "3 · Soll–Ist-Abgleich");
-    const analysis = detailsByTitle(container, "Soll–Ist-Abgleich");
+    const analysis = detailsByTitle(container, "Aufgaben und Risiken der Organisation");
     await openDetails(analysis);
     const finding = [...analysis.querySelectorAll("details")].find((entry) => entry.querySelector("summary")?.textContent?.startsWith("Material vorbereiten"))!;
     expect(finding.textContent).toContain("Profilinformation zur Fähigkeit fehlt");
@@ -548,7 +548,7 @@ it("analysiert einen neuen Entwurf mit aktuellen Regeln und Aufgabenprofilen vor
     expect(tasks.textContent).toContain("Dana: Fähigkeit bestätigt");
     expect(container.textContent).toContain("Ungespeicherte Änderungen");
     await clickButton(container, "3 · Soll–Ist-Abgleich");
-    const analysis = [...container.querySelectorAll("details")].find((element) => element.firstChild?.textContent === "Soll–Ist-Abgleich")!;
+    const analysis = detailsByTitle(container, "Aufgaben und Risiken der Organisation");
     await act(async () => { analysis.open = true; analysis.dispatchEvent(new Event("toggle")); });
     expect(analysis.textContent).toContain("Vorläufige Analyse mit aktuell verfügbaren Organisationsregeln und Aufgabenprofilen");
     expect(analysis.textContent).toContain("Anmeldung");
@@ -816,7 +816,7 @@ it("öffnet einen umfangreichen gespeicherten Plan wiederholt und bündelt 66 Un
       await openSavedPlan(container, plan.title);
       expect(inputByLabel(container, "Titel")?.value).toBe(plan.title);
       await clickButton(container, "3 · Soll–Ist-Abgleich");
-      const analysis = detailsByTitle(container, "Soll–Ist-Abgleich");
+      const analysis = detailsByTitle(container, "Aufgaben und Risiken der Organisation");
       await openDetails(analysis);
       expect(analyze).toHaveBeenCalledTimes(attempt + 1);
       const uncertainty = [...analysis.querySelectorAll("details")].find((item) =>
@@ -879,7 +879,7 @@ it("füllt fehlende Wissensstände eines historischen Plans nicht aus dem aktuel
     await act(async () => root.render(<OrganizationPlansPanel />));
     await openSavedPlan(container, plan.title);
     await clickButton(container, "3 · Soll–Ist-Abgleich");
-    const analysis = [...container.querySelectorAll("details")].find((element) => element.firstChild?.textContent === "Soll–Ist-Abgleich")!;
+    const analysis = detailsByTitle(container, "Aufgaben und Risiken der Organisation");
     await act(async () => { analysis.open = true; analysis.dispatchEvent(new Event("toggle")); });
     expect(analysis.textContent).toContain("keine Organisationsregeln gespeichert");
     expect(analysis.textContent).toContain("keine Aufgabenprofile gespeichert");
@@ -953,7 +953,7 @@ it("trennt Dienstplanabweichungen von einer ungespeicherten Teamänderung ohne S
     await act(async () => root.render(<OrganizationPlansPanel />));
     await openSavedPlan(container, plan.title);
     await clickButton(container, "3 · Soll–Ist-Abgleich");
-    const analysis = [...container.querySelectorAll("details")].find((element) => element.firstChild?.textContent === "Soll–Ist-Abgleich")!;
+    const analysis = detailsByTitle(container, "Aufgaben und Risiken der Organisation");
     await act(async () => { analysis.open = true; analysis.dispatchEvent(new Event("toggle")); });
     expect(analysis.textContent).not.toContain("Neu entstandene Lücken");
     const external = detailsByTitle(container, "Externe Dienstplanabweichungen");
@@ -996,7 +996,7 @@ it("trennt Dienstplanabweichungen von einer ungespeicherten Teamänderung ohne S
     await clickButton(container, "3 · Soll–Ist-Abgleich");
     expect((await memberInput("Anmeldung")).checked).toBe(true);
     expect((await memberInput("Labor")).checked).toBe(false);
-    const returnedAnalysis = detailsByTitle(container, "Soll–Ist-Abgleich");
+    const returnedAnalysis = detailsByTitle(container, "Aufgaben und Risiken der Organisation");
     await openDetails(returnedAnalysis);
     const returnedExternal = detailsByTitle(container, "Externe Dienstplanabweichungen");
     await openDetails(returnedExternal);
@@ -1078,7 +1078,8 @@ it("wendet passende Standardtage an und vergleicht sie ohne gespeicherten Plan m
     expect(container.textContent).toContain("Dana (1)");
     await clickButton(container, "3 · Soll–Ist-Abgleich");
     expect(fetchMock.mock.calls.some(([path]) => path === `/api/office/planning?start=${period.startDate}&end=${period.endDate}`)).toBe(true);
-    const analysis = detailsByTitle(container, "Soll–Ist-Abgleich");
+    expect(container.querySelector('[aria-label="Soll–Ist-Abgleich der Funktionen"]')?.textContent).toContain("Bestätigte Arbeitszeit noch nicht zugeteilt (1)");
+    const analysis = detailsByTitle(container, "Aufgaben und Risiken der Organisation");
     await openDetails(analysis);
     expect(analysis.textContent).toContain("Keine zugeordnete Person ist in diesem Zeitraum eingeplant.");
     expect(buttonByName(analysis, "Zuständigkeit manuell bearbeiten")).toBeDefined();
