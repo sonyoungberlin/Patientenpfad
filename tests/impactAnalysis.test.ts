@@ -76,6 +76,30 @@ it("übernimmt nur eindeutig gebundene Gruppenaufgaben mit ihrem Aufgabenfenster
   expect(projectPlanningTasks(ambiguous, ambiguous).map(({ ref }) => ref)).toEqual([otherRef, taskRef]);
 });
 
+it("bewertet geerbte Paketinhalte nur in der passenden Schicht und lässt optionale Kettenschritte offen", () => {
+  const chain = { kind: "chain" as const, id: "reception-chain" };
+  const chains: ImpactState["chainContents"] = new Map([["chain:reception-chain", {
+    ...chain, chainDefinition: { startStepId: "optional", steps: [{ id: "optional", catalogEntryId: "optional-process" }], transitions: [] },
+    steps: [{ id: "optional", processId: "optional-process", title: "Optionaler Rückruf", version: 1, standards: [], required: false }],
+  }]]);
+  const slot = (id: string, startMinuteOfDay: number, endMinuteOfDay: number) => ({ id, title: id, sortOrder: 0, note: "", content: [],
+    assignedPersonId: null, suggestedPersonId: null, staffingRequirement: { count: 1, startMinuteOfDay, endMinuteOfDay } });
+  const early = slot("früh", 480, 540);
+  const late = slot("spät", 540, 600);
+  const reception = { ...group("Rezeption", []), content: [otherRef, chain], functions: [early, late], tasks: [{
+    id: "late-only", ref: otherRef, fromPackage: true as const, context: "", assignedPersonId: null, startMinuteOfDay: null, endMinuteOfDay: null,
+    timing: { mode: "period" as const, start: 540, end: 600, minimum: 1 },
+  }] };
+  const after = { ...state([reception], []), chainContents: chains,
+    taskProfiles: [{ personId: "alex", included: [otherRef], excluded: [] }], actualAssignments: [] };
+  const window = (from: string, until: string) => ({ start: Date.parse(at(from)), end: Date.parse(at(until)) });
+  expect(functionSuitability(early, reception, "alex", after.taskProfiles, chains, window("08:00", "09:00"), day, "Europe/Berlin")).toBe("unknown");
+  expect(functionSuitability(late, reception, "alex", after.taskProfiles, chains, window("09:00", "10:00"), day, "Europe/Berlin")).toBe("included");
+  const result = analyze(after);
+  expect(result.findings.filter(({ key }) => key.startsWith("task:")).map(({ key }) => key)).toEqual([`task:spät:process:${otherRef.id}`]);
+  expect(result.potentialGaps?.every(({ title }) => title === "Optionaler Rückruf")).toBe(true);
+});
+
 it("wertet neun gelieferte Intervalle ohne gesicherte Wochenabdeckung und ohne Wunschzuteilungen als Ist aus", () => {
   const slot = { id: "labor", title: "Blutentnahme", sortOrder: 0, note: "", content: [otherRef],
     assignedPersonId: "wish", suggestedPersonId: null, staffingRequirement: { count: 2, startMinuteOfDay: 540, endMinuteOfDay: 720 } };

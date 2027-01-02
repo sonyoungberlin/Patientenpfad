@@ -228,21 +228,41 @@ type FunctionTiming = Pick<FunctionGroup, "date" | "startMinuteOfDay" | "endMinu
 type TaskGroup = FunctionPackage & { functions?: FunctionPackage[]; packagePersonId?: string | null };
 type FunctionRequirements = { fn: FunctionPackage; group?: TaskGroup; chains?: ImpactState["chainContents"] };
 
-export function projectPlanningTasks(pkg: FunctionPackage, group?: TaskGroup, chains?: ImpactState["chainContents"]): OrganizationPlanTaskInput[] {
+type ProjectedTask = OrganizationPlanTaskInput & { inheritedPackage?: true };
+
+export function projectPlanningTasks(pkg: FunctionPackage, group?: TaskGroup, chains?: ImpactState["chainContents"]): ProjectedTask[] {
   const resolve = (ref: OrganizationContentRef) => chains?.get(contentKey(ref)) ?? ref;
-  const steps = new Map(pkg.content.flatMap((ref) => organizationChainStepContents(resolve(ref)) ?? [])
-    .map((step) => [contentKey(step), step.processId]));
-  const own = packageTaskInputs(pkg.content, pkg.tasks, resolve).map((task) => {
-    const processId = steps.get(contentKey(task.ref));
-    return processId ? { ...task, ref: { ...task.ref, processId } } : task;
-  });
+  const read = (entry: FunctionPackage) => {
+    const steps = new Map(entry.content.flatMap((ref) => organizationChainStepContents(resolve(ref)) ?? [])
+      .map((step) => [contentKey(step), step.processId]));
+    return packageTaskInputs(entry.content, entry.tasks, resolve).map((task) => {
+      const processId = steps.get(contentKey(task.ref));
+      return processId ? { ...task, ref: { ...task.ref, processId } } : task;
+    });
+  };
+  const own = read(pkg);
   if (!group?.functions?.length || group.packagePersonId !== undefined) return own;
   const entries = new Map(group.functions.map((fn) => [fn, packageTaskInputs(fn.content, fn.tasks, resolve)]));
-  const owner = (task: OrganizationPlanTaskInput) => task.fromPackage && !task.assignedPersonId && !task.needsReassignment &&
-    !task.replacementId && !task.replacesTaskId && !task.appliedAbsenceResponse &&
-    groupTaskOwner(task.ref, group.functions!, (fn, key) => entries.get(fn)!.some((item) => item.fromPackage && contentKey(item.ref) === key));
-  if (pkg.id === group.id) return own.filter((task) => !owner(task));
-  const inherited = new Map(packageTaskInputs(group.content, group.tasks, resolve).flatMap((task) => {
+  const unscoped = group.functions.filter((fn) => !fn.content.length && !fn.tasks?.length);
+  const shiftRanges = (fn: FunctionPackage) => {
+    const slot = fn.staffingRequirement;
+    if (!slot || slot.startMinuteOfDay === slot.endMinuteOfDay) return [];
+    const { startMinuteOfDay: start, endMinuteOfDay: end } = slot;
+    return end > start ? [{ start, end }] : [{ start, end: 1440 }, { start: 0, end }];
+  };
+  const disjoint = unscoped.every((fn, index) => shiftRanges(fn).length && unscoped.slice(index + 1).every((other) =>
+    !shiftRanges(fn).some((range) => shiftRanges(other).some((part) => intersection(range, part)))));
+  const packageShifts = disjoint ? unscoped : [];
+  const shareable = (task: OrganizationPlanTaskInput) => task.fromPackage && !task.assignedPersonId && !task.needsReassignment &&
+    !task.replacementId && !task.replacesTaskId && !task.appliedAbsenceResponse;
+  const claims = (fn: FunctionPackage, key: string) => entries.get(fn)!.some((item) => item.fromPackage && contentKey(item.ref) === key);
+  const owner = (task: OrganizationPlanTaskInput) => shareable(task) && groupTaskOwner(task.ref, group.functions!, claims);
+  const shared = (task: OrganizationPlanTaskInput) => shareable(task) && packageShifts.length > 0 &&
+    !group.functions!.some((fn) => claims(fn, contentKey(task.ref)));
+  if (pkg.id === group.id) return own.filter((task) => !owner(task) && !shared(task));
+  const groupTasks = read(group);
+  if (packageShifts.some(({ id }) => id === pkg.id)) return groupTasks.filter(shared).map((task) => ({ ...task, inheritedPackage: true }));
+  const inherited = new Map(groupTasks.flatMap((task) => {
     const target = owner(task);
     return target && target.id === pkg.id ? [[contentKey(task.ref), task] as const] : [];
   }));
@@ -258,20 +278,28 @@ export function projectPlanningTasks(pkg: FunctionPackage, group?: TaskGroup, ch
 }
 
 function functionTasks({ fn, group, chains }: FunctionRequirements) {
-  const resolve = (ref: OrganizationContentRef) => chains?.get(contentKey(ref)) ?? ref;
-  const optional = new Set(fn.content.flatMap((ref) => organizationChainStepContents(resolve(ref) ?? ref) ?? [])
-    .filter(({ required }) => required === false).map(contentKey));
   const tasks = projectPlanningTasks(fn, group, chains);
   const replaced = new Set(tasks.flatMap(({ replacesTaskId }) => replacesTaskId ? [replacesTaskId] : []));
-  const open = tasks.filter((task) => optional.has(contentKey(task.ref)) && !task.chainScheduled);
+  const optional = optionalPackageSteps(fn, chains);
+  const inheritedOptional = group && optionalPackageSteps(group, chains);
+  const open = tasks.filter((task) => (task.inheritedPackage ? inheritedOptional : optional)?.has(contentKey(task.ref)) && !task.chainScheduled);
   return tasks.filter((task) => !open.includes(task) && !(task.replacesTaskId && open.some(({ id }) => id === task.replacesTaskId)) &&
     !(task.id && replaced.has(task.id)) && task.appliedAbsenceResponse?.outcome !== "omit" && task.appliedAbsenceResponse?.outcome !== "alternative");
 }
 
+function optionalPackageSteps(pkg: FunctionPackage, chains: ImpactState["chainContents"]) {
+  return new Map(pkg.content.flatMap((ref) => organizationChainStepContents(chains?.get(contentKey(ref)) ?? ref) ?? [])
+    .filter((step) => step.required === false).map((step) => [contentKey(step), step]));
+}
+
 export function functionSuitabilityDetails(fn: FunctionPackage, group: (TaskGroup & { sourceGroupId: string | null } & Partial<FunctionTiming>) | undefined,
   personId: string, profiles: ImpactState["taskProfiles"], chains: ImpactState["chainContents"], window?: Interval, date?: string, zone?: string) {
+  const slot = fn.staffingRequirement;
+  const timing = date && { date, startMinuteOfDay: group?.startMinuteOfDay ?? null, endMinuteOfDay: group?.endMinuteOfDay ?? null };
+  const shift = timing && zone && slot && windowFor(taskDate(timing, slot.startMinuteOfDay), slot.startMinuteOfDay, slot.endMinuteOfDay, zone);
   const tasks = functionTasks({ fn, group, chains }).filter((task) => {
     if (!window || !date || !zone) return true;
+    if (task.inheritedPackage && (!shift || !covers(shift, window))) return false;
     const taskWindow = explicitTaskWindow(group?.startMinuteOfDay != null && group.endMinuteOfDay != null
       ? taskDate({ date, startMinuteOfDay: group.startMinuteOfDay, endMinuteOfDay: group.endMinuteOfDay }, taskStart(task)) : date, task, zone);
     return !taskWindow || Boolean(intersection(taskWindow, window));
@@ -405,10 +433,12 @@ function snapshotTaskGroup(group: OrganizationPlanGroupSnapshot) {
     sourceGroupId: group.sourceGroupId, startMinuteOfDay: group.startMinuteOfDay, endMinuteOfDay: group.endMinuteOfDay };
 }
 
-export function snapshotPlanningTasks(pkg: OrganizationPlanFunction | OrganizationPlanGroupSnapshot, group?: OrganizationPlanGroupSnapshot): OrganizationPlanTask[] {
-  const source = new Map(packageSnapshotTasks(pkg).map((task) => [task.id || contentKey(task.content), task]));
+export function snapshotPlanningTasks(pkg: OrganizationPlanFunction | OrganizationPlanGroupSnapshot, group?: OrganizationPlanGroupSnapshot): (OrganizationPlanTask & { inheritedPackage?: true })[] {
+  const index = (entry: typeof pkg) => new Map(packageSnapshotTasks(entry).map((task) => [task.id || contentKey(task.content), task]));
+  const source = index(pkg);
+  const inherited = group && index(group);
   return projectPlanningTasks(snapshotFunctionPackage(pkg), group && snapshotTaskGroup(group)).flatMap(({ ref, assignedPersonId, ...task }) => {
-    const original = source.get(task.id || contentKey(ref));
+    const original = (task.inheritedPackage ? inherited : source)?.get(task.id || contentKey(ref));
     return original ? [{ ...original, ...task }] : [];
   });
 }
@@ -615,20 +645,22 @@ function prepare(state: ImpactState, input: ImpactInput) {
     if (actual) people = [];
     const packageEntries = actual ? [{ key: "", people: [...new Set(segments?.flatMap((segment) => segment.people) ?? [])], window, staffing: segments }]
       : segments?.length ? segments : [{ key: "", people, window }];
-    const resolve = (ref: OrganizationContentRef) => state.chainContents?.get(contentKey(ref));
-    const steps = pkg.content.flatMap((ref) => organizationChainStepContents(resolve(ref) ?? ref) ?? []);
-    const optional = new Map(steps.filter((step) => step.required === false).map((step) => [contentKey(step), step]));
+    const optional = optionalPackageSteps(pkg, state.chainContents);
+    const inheritedOptional = group && optionalPackageSteps(group, state.chainContents);
+    const optionalStep = (task: ProjectedTask) => (task.inheritedPackage ? inheritedOptional : optional)?.get(contentKey(task.ref));
     const resolvedTasks = projectPlanningTasks(pkg, group, state.chainContents).map((task) =>
-      !task.id && !task.ref.stepId ? { ...task, flexible: undefined } : task);
+      !task.inheritedPackage && !task.id && !task.ref.stepId ? { ...task, flexible: undefined } : task);
     const skipped = new Set(resolvedTasks.filter((task) => task.appliedAbsenceResponse?.outcome === "omit" ||
       task.appliedAbsenceResponse?.outcome === "alternative").map((task) => contentKey(task.ref)));
     const replacedIds = new Set(resolvedTasks.flatMap((task) => task.replacesTaskId ? [task.replacesTaskId] : []));
-    const open = resolvedTasks.filter((task) => optional.has(contentKey(task.ref)) && !task.chainScheduled);
+    const open = resolvedTasks.filter((task) => optionalStep(task) && !task.chainScheduled);
     for (const task of open) {
       if (skipped.has(contentKey(task.ref)) || replacedIds.has(task.id)) continue;
-      const step = optional.get(contentKey(task.ref))!;
+      const step = optionalStep(task)!;
       const day = group ? taskDate(group, taskStart(task)) : date ?? input.startDate;
-      const frame = explicitTaskWindow(day, task, input.timeZone) ?? window ?? windowFor(day, 0, 1439, input.timeZone);
+      const explicit = explicitTaskWindow(day, task, input.timeZone);
+      const frame = task.inheritedPackage && explicit && window ? intersection(explicit, window) : explicit ?? window ?? windowFor(day, 0, 1439, input.timeZone);
+      if (task.inheritedPackage && !frame) continue;
       const covered = state.people.some(({ id }) => !task.excludedAssigneeIds?.includes(id) &&
         planTaskSuitability(state.taskProfiles, id, task.ref, "regular", group?.sourceGroupId) === "included" &&
         frame && work.get(id)?.some((range) => intersection(range, frame)));
@@ -646,7 +678,9 @@ function prepare(state: ImpactState, input: ImpactInput) {
     for (const task of tasks) {
       const key = contentKey(task.ref);
       const day = group ? taskDate(group, taskStart(task)) : date;
-      const explicitWindow = day ? explicitTaskWindow(day, task, input.timeZone) : null;
+      const explicit = day ? explicitTaskWindow(day, task, input.timeZone) : null;
+      const explicitWindow = task.inheritedPackage && explicit && window ? intersection(explicit, window) : explicit;
+      if (task.inheritedPackage && explicit && !explicitWindow) continue;
       const currentPeople = (ids: string[]) => ids.filter((id) => !task.excludedAssigneeIds?.includes(id));
       const currentSegments = segments?.map((segment) => ({ ...segment, people: currentPeople(segment.people) }));
       const taskSegments = task.assignedPersonId ? [{ key: "", people: [task.assignedPersonId], window: null }] : task.replacementId || task.needsReassignment ? [{ key: "", people: [], window: null }] :
@@ -656,7 +690,7 @@ function prepare(state: ImpactState, input: ImpactInput) {
         : explicitWindow ?? segment.window ?? window;
       if (task.timing || isFlexible(task) || actual) {
         const flexible = isFlexible(task);
-        const requiredWindow = !flexible || taskStart(task) !== null;
+        const requiredWindow = Boolean(task.inheritedPackage) || !flexible || taskStart(task) !== null;
         entries.push({ key: `task:${pkg.id}:${task.fromPackage ? key : task.id}`, task: true, ref: task.ref, refs: [...refs, key],
           title: state.contentTitles?.get(key) ?? "Bibliotheksaufgabe", context: task.context ? `${context}: ${task.context}` : context,
           date: day, window: requiredWindow ? explicitWindow ?? (taskStart(task) === null ? window : null) : task.timing ? null : window,
@@ -666,7 +700,7 @@ function prepare(state: ImpactState, input: ImpactInput) {
           staffing: !task.assignedPersonId && !task.replacementId && !task.needsReassignment && currentSegments?.length ? currentSegments : undefined,
           people: [...new Set(taskSegments.flatMap((segment) => segment.people))], groupId, sourceGroupId: group?.sourceGroupId, packageId: pkg.id, flexible, requiredWindow,
           minimum: task.timing && task.timing.mode !== "flexible" ? task.timing.minimum : undefined, point: task.timing?.mode === "point",
-          explicitTaskTime: Boolean(explicitWindow),
+          explicitTaskTime: Boolean(explicit),
           replacements: replacements.filter((rule) => !rule.task || contentKey(rule.task) === key),
         });
         continue;

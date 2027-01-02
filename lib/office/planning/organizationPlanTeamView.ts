@@ -1,7 +1,7 @@
 import { contentKey, contentReference, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
 import { formatPlanningDate, PLANNING_TIME_ZONE } from "./dates";
 import { organizationPlanTaskKey, planTaskSuitability, type OrganizationPlanFunction, type OrganizationPlanGroupSnapshot, type OrganizationPlanPersonSnapshot, type OrganizationPlanSnapshot, type OrganizationPlanTask } from "./organizationPlanSnapshot";
-import { actualRegularAssignments, competingFunctionWindows, functionWorkCoverage, planningTaskAssignmentWindow, planningTaskOverlapsAssignment, regularStaffingWork, snapshotPlanningTasks } from "./impactAnalysis";
+import { actualRegularAssignments, competingFunctionWindows, functionWorkCoverage, planningTaskAssignmentWindow, planningTaskOverlapsAssignment, regularStaffingWork, snapshotFunctionWindow, snapshotPlanningTasks } from "./impactAnalysis";
 
 export type OrganizationPlanTeamTask = {
   id: string;
@@ -145,9 +145,12 @@ function flattenTasks(snapshot: OrganizationPlanSnapshot, fallbackDate: string):
     const possibleIds = new Set(entries.filter((task) => task.content.required === false && !task.chainScheduled).map(({ id }) => id));
     for (const task of entries) {
       const input = { ...task, ref: task.content, assignedPersonId: task.assignedPerson?.id ?? null };
+      const shift = task.inheritedPackage && !("functions" in pkg) ? snapshotFunctionWindow(pkg, parent, date, zone) : null;
+      if (shift && !planningTaskAssignmentWindow(input, shift, timing, zone)) continue;
       const actualCandidates = actual && !("functions" in pkg) ? actual.flatMap((assignment) => {
         const person = actualPeople.get(assignment.personId);
-        const window = planningTaskAssignmentWindow(input, assignment.window, timing, zone);
+        const part = shift ? { start: Math.max(shift.start, assignment.window.start), end: Math.min(shift.end, assignment.window.end) } : assignment.window;
+        const window = part.start < part.end && planningTaskAssignmentWindow(input, part, timing, zone);
         return person && assignment.functionId === pkg.id && window ? [{ person, window }] : [];
       }) : undefined;
       const candidates = actualCandidates ? actualCandidates.map(({ person }) => person)

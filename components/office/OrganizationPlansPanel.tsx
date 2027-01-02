@@ -1392,6 +1392,8 @@ function FunctionStaffingComparison({ comparison, timeZone, people }: { comparis
 
 function FunctionEditor({ fn, group, people, items, profiles, selection, replacements, onChange, onRemove }: { fn: FunctionDraft; group?: GroupDraft; people: Person[]; items: LibraryItem[]; profiles: OrganizationPlanTaskProfile[] | undefined; selection: FunctionSelectionContext; replacements: PlanReplacementOption[]; onChange: (fn: FunctionDraft) => void; onRemove: () => void }) {
   const { concrete, timeZone, chains, work, assignments } = selection;
+  const projectedTasks = projectPlanningTasks(fn, group, chains);
+  const inheritedTasks = projectedTasks.filter((task) => task.inheritedPackage);
   const timing = group ?? { date: selection.date, startMinuteOfDay: null, endMinuteOfDay: null };
   const roleWindow = functionAssignmentWindow(timing, timeZone, undefined, { fn, group, chains });
   const time = (point: number) => dateTimeInTimeZone(new Date(point).toISOString(), timeZone).time;
@@ -1468,7 +1470,8 @@ function FunctionEditor({ fn, group, people, items, profiles, selection, replace
     <label>Unverbindlich vorgeschlagene Person<select value={fn.suggestedPersonId ?? ""} onChange={(event) => onChange({ ...fn, suggestedPersonId: event.target.value || null })}><option value="">Keine Vorgabe</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
     <label>Funktionsnotiz<input maxLength={1000} value={fn.note} onChange={(event) => onChange({ ...fn, note: event.target.value })} /></label>
     <ContentPicker items={items} selected={fn.content} tasks={fn.tasks} onChange={(content) => onChange({ ...fn, content })} label="Inhalte" />
-    <OrganizationPlanTasks id={fn.id} sourceGroupId={group?.sourceGroupId} content={fn.content} entries={fn.tasks} projection={projectPlanningTasks(fn, group, chains)}
+    {inheritedTasks.length > 0 && <p>Aus dem Paket „{group?.name}“ übernommen: {inheritedTasks.length} Aufgaben und mögliche Kettenschritte.</p>}
+    <OrganizationPlanTasks id={fn.id} sourceGroupId={group?.sourceGroupId} content={fn.content} entries={fn.tasks} projection={projectedTasks}
       inheritedIds={(task) => fn.assignments?.length ? [...new Set(fn.assignments.filter((part) => part.personId && planningTaskOverlapsAssignment(task, part, timing, timeZone)).map(({ personId }) => personId))] : fn.assignedPersonId ? [fn.assignedPersonId] : []} people={people}
       profiles={profiles} library={items} replacements={replacements} onChange={(tasks) => onChange({ ...fn, tasks })} />
     <button type="button" className="button-subtle" onClick={onRemove}>Entfernen</button>

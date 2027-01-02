@@ -1,4 +1,7 @@
-import { compareRegularStaffingWeek, createRegularStaffingSnapshot, isUsableTimeMonkeyWeek, timeMonkeyWeekSignature } from "@/lib/office/planning/regularStaffing";
+import { compareRegularStaffingWeek, createRegularStaffingSnapshot, isUsableTimeMonkeyWeek, staffingFunctionOptions, staffingFunctionSuitability, timeMonkeyWeekSignature } from "@/lib/office/planning/regularStaffing";
+import { snapshotPlanningTasks } from "@/lib/office/planning/impactAnalysis";
+import { buildOrganizationPlanTeamView } from "@/lib/office/planning/organizationPlanTeamView";
+import type { OrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
 import type { PlanningDataResult } from "@/lib/office/planning/types";
 
 const week = {
@@ -14,6 +17,46 @@ const week = {
 } satisfies PlanningDataResult;
 
 describe("Reguläre Personalbesetzung", () => {
+  it("verwendet das Gruppenpaket für Rezeption, MFA-Assistenz und ärztlichen Dienst, aber nicht für explizites Labor", () => {
+    const process = (id: string) => ({ kind: "process" as const, id, title: id, description: null, version: null, notices: [] });
+    const [reception, assistance, laboratory, doctor] = ["Terminannahme", "Impfung", "Blutentnahme", "Ärztliche Prüfung"].map(process);
+    const slot = (id: string, startMinuteOfDay: number, endMinuteOfDay: number, content: ReturnType<typeof process>[] = []) => ({
+      id, title: id, content, sortOrder: 0, note: "", assignedPerson: null, suggestedPerson: null,
+      staffingRequirement: { count: 1, startMinuteOfDay, endMinuteOfDay },
+    });
+    const date = week.period.startDate;
+    const planGroup = (id: string, content: ReturnType<typeof process>[], functions: ReturnType<typeof slot>[]): OrganizationPlanSnapshot["groups"][number] => ({
+      id, name: id, date, sourceGroupId: id, sortOrder: 0, note: "", startMinuteOfDay: 480, endMinuteOfDay: 1080,
+      areaIds: [], areaNames: [], people: [], content, functions,
+    });
+    const plan: OrganizationPlanSnapshot = { snapshotVersion: 2, workloadBaseline: null, ungroupedFunctions: [], groups: [
+      planGroup("Rezeption", [reception], [slot("Rezeption Früh", 480, 840), slot("Rezeption Spät", 840, 1080)]),
+      planGroup("MFA/Labor", [assistance, laboratory], [slot("Labor", 540, 780, [laboratory]), slot("Assistenz Früh", 540, 780), slot("Assistenz Spät", 780, 1020)]),
+      planGroup("Ärzte", [doctor], [slot("Ärztlicher Dienst", 540, 1050)]),
+      planGroup("Mehrdeutig", [reception], [slot("Parallel 1", 480, 840), slot("Parallel 2", 540, 840)]),
+    ], taskProfiles: [{ personId: "person-1", included: [reception, assistance, laboratory, doctor], excluded: [] }] };
+    const options = staffingFunctionOptions(plan);
+    expect(options.map(({ fn, group }) => snapshotPlanningTasks(fn, group).map(({ content }) => content.id))).toEqual([
+      [reception.id], [reception.id], [laboratory.id], [assistance.id], [assistance.id], [doctor.id], [], [],
+    ]);
+    const assignment = { id: "assignment", sourceShiftId: "shift-1", functionId: options[0].fn.id, personId: "person-1",
+      startAt: "2026-12-28T08:00:00.000Z", endAt: "2026-12-28T09:00:00.000Z" };
+    expect(options.map((option) => {
+      const startAt = Date.parse(`${date}T00:00:00+01:00`) + option.fn.staffingRequirement!.startMinuteOfDay * 60_000;
+      return staffingFunctionSuitability(plan, option, { ...assignment, startAt: new Date(startAt).toISOString(), endAt: new Date(startAt + 60_000).toISOString() }, week.period.timeZone);
+    }))
+      .toEqual(["included", "included", "included", "included", "included", "included", "unknown", "unknown"]);
+    expect(staffingFunctionSuitability(plan, options[1], assignment, week.period.timeZone)).toBe("unknown");
+    const regularStaffing = createRegularStaffingSnapshot({ wishPlanId: "wish-1", wishPlanVersion: 1, confirmedBy: "owner-1", schedule: week,
+      functionIds: new Set(options.map(({ fn }) => fn.id)), assignments: [assignment], plan });
+    expect(regularStaffing?.assignments).toHaveLength(1);
+    const team = buildOrganizationPlanTeamView({ snapshot: { ...plan, regularStaffing: regularStaffing! }, sourceSnapshot: null, sourceAvailable: false,
+      plan: { id: "staffing", title: "Besetzung", start_date: date, end_date: date, updated_at: date, version: 1 } });
+    expect(team.members.flatMap(({ tasks }) => tasks)).toEqual([expect.objectContaining({ title: reception.title, packageName: "Rezeption · Rezeption Früh" })]);
+    expect(plan.groups[0].functions.every(({ content }) => content.length === 0)).toBe(true);
+    expect(snapshotPlanningTasks(plan.groups[3], plan.groups[3])).toHaveLength(1);
+  });
+
   it("nimmt nur eine explizit als unvollständig markierte TimeMonkey-Woche an", () => {
     expect(isUsableTimeMonkeyWeek(week)).toBe(true);
     expect(isUsableTimeMonkeyWeek({ ...week, coverageUnproven: false })).toBe(false);
