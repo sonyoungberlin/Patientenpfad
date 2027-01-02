@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { getCurrentPracticeRole } from "@/lib/authz";
 import { addDays, getWeekDateKeys, PLANNING_TIME_ZONE } from "@/lib/office/planning/dates";
 import { getPlanningDataForRange } from "@/lib/office/planning/data";
+import { operationalStaffingSnapshot } from "@/lib/office/planning/impactAnalysis";
 import { requireOrganizationPlanAccess } from "@/lib/office/planning/organizationPlanAccess";
 import { isOperationalPlanChange, parseBaselineAction, parseNote, parseRange, parseTitle, readOperationalAssignmentWork, readTemplate } from "@/lib/office/planning/organizationPlanApi";
 import { captureOrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanBaseline";
@@ -230,8 +231,9 @@ export async function POST(request: NextRequest) {
       const note = parseNote(body.note);
       const draft = parseOrganizationPlanDraft(body.snapshot);
       if (!title || !dates || note === undefined || !draft) return invalidInput();
+      const operationalSource = operationalStaffingSnapshot(source.snapshot, source.time_zone);
       if (dates.start.getTime() !== source.start_date.getTime() || dates.end.getTime() !== source.end_date.getTime() ||
-        !isOperationalPlanChange(draft, source.snapshot)) {
+        !isOperationalPlanChange(draft, operationalSource)) {
         return NextResponse.json({ ok: false, error: "Nur operative Zuteilungen und vorbereitete Ersatzhandlungen dürfen abweichend gespeichert werden." }, { status: 403 });
       }
       const template = source.source_template_id ? await readTemplate(practiceId, source.source_template_id) : null;
@@ -242,9 +244,9 @@ export async function POST(request: NextRequest) {
           where: { id: source.snapshot.operationalPlan.sourcePlanId, practice_id: practiceId },
         });
         if (origin && isOrganizationPlanSnapshot(origin.snapshot)) assignmentBaseline = origin.snapshot.operationalPlan?.assignmentBaseline
-          ?? createOrganizationPlanAssignmentBaseline(origin.snapshot);
+          ?? createOrganizationPlanAssignmentBaseline(operationalStaffingSnapshot(origin.snapshot, origin.time_zone));
       }
-      assignmentBaseline ??= createOrganizationPlanAssignmentBaseline(source.snapshot);
+      assignmentBaseline ??= createOrganizationPlanAssignmentBaseline(operationalSource);
       let buildError: string | undefined;
       const snapshot = await buildOrganizationPlanSnapshot({
         practiceId,
@@ -255,7 +257,7 @@ export async function POST(request: NextRequest) {
         loadAssignmentWork: () => readOperationalAssignmentWork(practiceId, body.startDate as string, body.endDate as string, source.time_zone),
         draft,
         workloadBaseline: source.snapshot.workloadBaseline,
-        previous: source.snapshot,
+        previous: operationalSource,
         sourceTemplateId: template?.id,
         operationalPlan: { sourcePlanId: source.snapshot.operationalPlan?.sourcePlanId ?? source.id, assignmentBaseline },
       });

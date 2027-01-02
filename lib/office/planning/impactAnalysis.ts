@@ -360,6 +360,44 @@ export function regularStaffingWork(staffing: NonNullable<OrganizationPlanSnapsh
   return { intervals: staffing.shifts.filter(({ availabilityUnclear }) => !availabilityUnclear) };
 }
 
+export function operationalStaffingSnapshot(snapshot: OrganizationPlanSnapshot, zone: string): OrganizationPlanSnapshot {
+  if (!snapshot.regularStaffing) return snapshot;
+  const { regularStaffing, ...base } = snapshot;
+  const people = new Map(regularStaffing.people.map((person) => [person.id, person]));
+  const minute = (instant: string) => {
+    const [hour, minute] = dateTimeInTimeZone(instant, zone).time.split(":").map(Number);
+    return hour * 60 + minute;
+  };
+  const project = (fn: OrganizationPlanFunction): OrganizationPlanFunction => ({ ...fn, assignedPerson: null,
+    assignments: regularStaffing.assignments.filter(({ functionId }) => functionId === fn.id).flatMap(({ id, personId, startAt, endAt }) => {
+      const person = people.get(personId);
+      return person ? [{ id, person, startMinuteOfDay: minute(startAt), endMinuteOfDay: minute(endAt) }] : [];
+    }),
+  });
+  return { ...base, groups: base.groups.map((group) => {
+    const remaining = new Set(snapshotPlanningTasks(group, group).map(({ content }) => contentKey(content)));
+    const inheritedKeys = new Set<string>();
+    const functions = group.functions.map((fn) => {
+      const timing = snapshotFunctionWindow(fn, group, group.date, zone);
+      const inherited = snapshotPlanningTasks(fn, group).filter((task) => task.inheritedPackage && timing &&
+        planningTaskOverlapsWindow({ ...task, ref: task.content, assignedPersonId: null }, timing, group, zone));
+      if (!inherited.length) return project(fn);
+      const tasks = inherited.map(({ inheritedPackage, ...task }, index) => {
+        inheritedKeys.add(contentKey(task.content));
+        return { ...task, id: `${fn.id.slice(0, 155)}:package:${index}` };
+      });
+      return { ...project(fn), content: [...fn.content, ...tasks.map(({ content }) => content)], tasks: [...fn.tasks ?? [], ...tasks] };
+    });
+    if (!inheritedKeys.size) return { ...group, functions };
+    const transferred = (ref: OrganizationContentRef) => inheritedKeys.has(contentKey(ref)) && !remaining.has(contentKey(ref));
+    return { ...group, functions,
+      content: group.content.filter((ref) => !(organizationChainStepContents(ref) ?? [ref]).every(transferred)),
+      tasks: group.tasks?.filter(({ content, fromPackage }) => !fromPackage || !transferred(content)),
+    };
+  }),
+    ungroupedFunctions: base.ungroupedFunctions.map(project) };
+}
+
 export function competingFunctionWindows(assignments: ActualFunctionAssignment[], functionId: string, personId: string) {
   return assignments.filter((entry) => entry.personId === personId && entry.functionId !== functionId).map(({ window }) => window);
 }

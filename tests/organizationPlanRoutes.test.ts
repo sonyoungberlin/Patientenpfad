@@ -618,6 +618,50 @@ describe("Organisationsplan-Routen", () => {
     expect(mockPlanCreate).toHaveBeenCalledTimes(1);
   });
 
+  it("speichert den Ausfall aus der Grundbesetzung separat und behält bestätigte Fremdsegmente", async () => {
+    mockState.role = "USER";
+    const first = { id: "person-1", name: "Alex", initials: "A", color: "#246b8e" };
+    const second = { id: "person-2", name: "Sam", initials: "S", color: "#246b8e" };
+    const day = "2027-01-04";
+    const timeZone = "Europe/Berlin";
+    const period = { startDate: day, endDate: "2027-01-10", timeZone };
+    const ref = { kind: "process", id: "intake" };
+    const content = { ...ref, title: "Probenannahme", description: null, version: null, notices: [] };
+    const functions = [first, second].map((person, index) => ({ id: `slot-${index}`, title: person.name, sortOrder: index,
+      assignedPerson: null, suggestedPerson: null, note: "", content: [], staffingRequirement: { count: 1,
+        startMinuteOfDay: 480 + index * 120, endMinuteOfDay: 600 + index * 120 } }));
+    const shifts = [first, second].map(({ id }, index) => ({ id: `shift-${index}`, personId: id,
+      startAt: `${day}T0${7 + index * 2}:00:00.000Z`, endAt: `${day}T${index ? "11" : "09"}:00:00.000Z`, timeZone }));
+    const assignments = shifts.map(({ id, personId, startAt, endAt }, index) => ({ id: `assignment-${index}`, sourceShiftId: id,
+      functionId: functions[index].id, personId, startAt, endAt, startMinuteOfWeek: 480 + index * 120, endMinuteOfWeek: 600 + index * 120 }));
+    const group = { id: "reception", sourceGroupId: null, date: day, name: "Rezeption", sortOrder: 0, note: "", startMinuteOfDay: 480,
+      endMinuteOfDay: 720, areaIds: [], areaNames: [], people: [], content: [content], functions };
+    const source = { id: "staffing", practice_id: "practice-1", start_date: new Date(day), end_date: new Date(period.endDate), time_zone: timeZone,
+      source_template_id: null, source_template_title: null, snapshot: { snapshotVersion: 2, workloadBaseline: null,
+        groups: [group], ungroupedFunctions: [], regularStaffing: { version: 1, sourceWishPlanId: "wish", sourceWishPlanVersion: 1,
+          confirmedBy: "owner", confirmedAt: shifts[0].startAt, shifts, assignments, people: [first, second],
+          source: { provider: "TIMEMONKEY", id: "source", capturedAt: shifts[0].startAt, coverageUnproven: true, period } } } };
+    mockPlanFindFirst.mockResolvedValue(source);
+    mockPeopleFindMany.mockResolvedValue([first, second]);
+    const draft = { snapshotVersion: 2, groups: [{ ...group, content: [], personIds: [], functions: functions.map((fn, index) => ({
+      ...fn, assignedPersonId: null, suggestedPersonId: null, content: [ref], assignments: index ? [{ id: assignments[1].id,
+        personId: second.id, startMinuteOfDay: 600, endMinuteOfDay: 720 }] : [], tasks: [{ id: `${fn.id}:package:0`, ref, context: "",
+        startMinuteOfDay: null, endMinuteOfDay: null, flexible: true, fromPackage: true, assignedPersonId: null,
+        ...(index ? {} : { needsReassignment: true, excludedAssigneeIds: [first.id] }) }],
+    })) }], ungroupedFunctions: [] };
+    const response = await createPlan(request("https://patientenpfad.teamwork.contact/api/office/organization-plans", "POST", {
+      operationalFromId: source.id, title: "Operativer Ausfall", startDate: day, endDate: period.endDate, snapshot: draft,
+    }));
+    expect(response.status).toBe(201);
+    const stored = mockPlanCreate.mock.calls[0][0].data.snapshot;
+    expect(stored.regularStaffing).toBeUndefined();
+    expect(stored.operationalPlan.sourcePlanId).toBe(source.id);
+    expect(stored.groups[0].functions).toMatchObject([{ assignments: [], tasks: [{ needsReassignment: true }] },
+      { assignments: [{ id: "assignment-1", person: { id: second.id } }] }]);
+    expect(mockPlanUpdateMany).not.toHaveBeenCalled();
+    expect(source.snapshot.regularStaffing.assignments).toHaveLength(2);
+  });
+
   it("lehnt alle USER-PATCHes ab, damit operative Änderungen als eigener Plan gespeichert werden", async () => {
     mockState.role = "USER";
     const person = { id: "person-1", name: "Alex", initials: "A", color: "#246b8e" };

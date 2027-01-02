@@ -247,7 +247,7 @@ it("öffnet gespeicherte strategische Varianten ohne doppelte hypothetische Pers
   }
 });
 
-it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum separaten operativen Plan", async () => {
+it.each([false, true])("führt USER vom geöffneten Plan über Personalausfall zum separaten operativen Plan (Grundbesetzung: %s)", async (staffing) => {
   const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   environment.IS_REACT_ACT_ENVIRONMENT = true;
   const originalFetch = globalThis.fetch;
@@ -261,17 +261,39 @@ it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum s
     groupName: null, areaName: null, content: replacementContent,
     closure: { areaId: "area-1", startMinuteOfDay: 720, endMinuteOfDay: 840 }, closureAreaName: "Sprechzimmer" };
   const metadata = { id: "source-plan", title: "Vorgesehene Organisation", start_date: day, end_date: day, source_template_title: null };
-  const snapshot = { snapshotVersion: 2 as const, workloadBaseline: {
+  const confirmedShift = { personId: first.id, personName: first.name, startAt: `${day}T07:00:00.000Z`, endAt: `${day}T09:00:00.000Z`, timeZone: "Europe/Berlin" };
+  const afternoon = { ...confirmedShift, startAt: `${day}T13:00:00.000Z`, endAt: `${day}T16:00:00.000Z` };
+  const retained = { ...afternoon, personId: second.id, startAt: `${day}T16:00:00.000Z`, endAt: `${day}T17:00:00.000Z` };
+  const inherited = { ...taskContent, id: "sample-intake", title: "Probenannahme" };
+  const snapshot = { snapshotVersion: 2 as const, ...(staffing ? { regularStaffing: {
+    version: 1 as const, sourceWishPlanId: "wish", sourceWishPlanVersion: 1, confirmedAt: confirmedShift.startAt, confirmedBy: "owner",
+    source: { provider: "TIMEMONKEY" as const, id: "source", capturedAt: confirmedShift.startAt, coverageUnproven: true,
+      period: { startDate: day, endDate: day, timeZone: confirmedShift.timeZone } }, people: [first, second],
+    shifts: [{ ...confirmedShift, id: "shift" }, { ...afternoon, id: "late" }, { ...retained, id: "retained" }], assignments: [
+      { ...confirmedShift, id: "confirmed-assignment", functionId: "function-1", sourceShiftId: "shift", startMinuteOfWeek: 480, endMinuteOfWeek: 600 },
+      { ...afternoon, id: "late-assignment", functionId: "intake", sourceShiftId: "late", startMinuteOfWeek: 840, endMinuteOfWeek: 1020 },
+      { ...retained, id: "other-assignment", functionId: "other", sourceShiftId: "retained", startMinuteOfWeek: 1020, endMinuteOfWeek: 1080 },
+    ],
+  } } : {}), workloadBaseline: {
     baselineVersion: 1 as const, completeness: "complete" as const, capturedAt: `${day}T06:00:00.000Z`,
     source: { provider: "GOOGLE_CALENDAR" as const, id: "calendar" },
     period: { startDate: day, endDate: day, timeZone: "Europe/Berlin" },
     intervals: [{ personId: first.id, personName: first.name, startAt: `${day}T07:00:00.000Z`, endAt: `${day}T11:00:00.000Z`, timeZone: "Europe/Berlin" }],
   }, groups: [{ id: "group-1", sourceGroupId: null, date: day, name: "Empfang", sortOrder: 0,
     startMinuteOfDay: 480, endMinuteOfDay: 600, areaIds: ["area-1"], areaNames: ["Sprechzimmer"], people: [first], note: "", content: [],
-    functions: [{ id: "function-1", title: "Telefon", sortOrder: 0, assignedPerson: first, suggestedPerson: null, note: "",
+    functions: [{ id: "function-1", title: "Telefon", sortOrder: 0, assignedPerson: staffing ? null : first, suggestedPerson: null, note: "",
+      ...(staffing ? { staffingRequirement: { count: 1, startMinuteOfDay: 480, endMinuteOfDay: 600 } } : {}),
       content: [taskContent], tasks: [{ id: "task-1", content: taskContent, context: "", startMinuteOfDay: null, endMinuteOfDay: null,
-        assignedPerson: first, flexible: false, fromPackage: true as const }], replacements: [replacement] }] }], ungroupedFunctions: [],
-    taskProfiles: [{ personId: first.id, included: [content], excluded: [] }, { personId: second.id, included: [content], excluded: [] }], organizationRules: [] };
+        assignedPerson: staffing ? null : first, flexible: false, fromPackage: true as const }], replacements: [replacement] }] }, ...(staffing ? [{
+      id: "reception", sourceGroupId: null, date: day, name: "Rezeption", sortOrder: 1, startMinuteOfDay: 840, endMinuteOfDay: 1080,
+      areaIds: [], areaNames: [], people: [], note: "", content: [inherited], functions: [
+        { id: "intake", title: "Probenannahme", sortOrder: 0, assignedPerson: null, suggestedPerson: null, note: "", content: [],
+          staffingRequirement: { count: 1, startMinuteOfDay: 840, endMinuteOfDay: 1020 } },
+        { id: "other", title: "Rezeption danach", sortOrder: 1, assignedPerson: null, suggestedPerson: null, note: "", content: [],
+          staffingRequirement: { count: 1, startMinuteOfDay: 1020, endMinuteOfDay: 1080 } },
+      ],
+    }] : [])], ungroupedFunctions: [],
+    taskProfiles: [{ personId: first.id, included: [content, inherited], excluded: [] }, { personId: second.id, included: [content, inherited], excluded: [] }], organizationRules: [] };
   const plan = { ...metadata, time_zone: "Europe/Berlin", note: "", source_template_id: null, snapshot, version: 1, updated_at: day };
   const catalog = { ok: true, people: [first, second], areas: [{ id: "area-1", name: "Sprechzimmer" }], groups: [], templates: [], library: [{ ...taskContent,
     selectable: true, availableForPlan: true }, { ...replacementContent, selectable: true, availableForPlan: true }], taskProfiles: snapshot.taskProfiles, organizationRules: [], canDelete: false, timeZone: "Europe/Berlin" };
@@ -282,7 +304,7 @@ it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum s
       ref: typeof content; assignedPersonId: string | null; [key: string]: unknown;
     }) => ({ ...task, content: ref.id === replacementContent.id ? replacementContent : taskContent,
       assignedPerson: [first, second].find((person) => person.id === assignedPersonId) ?? null }));
-    return { ...snapshot, operationalPlan: { sourcePlanId: plan.id }, groups: [{ ...snapshot.groups[0], functions: [{
+    return { ...snapshot, regularStaffing: undefined, operationalPlan: { sourcePlanId: plan.id }, groups: [{ ...snapshot.groups[0], functions: [{
       ...snapshot.groups[0].functions[0], tasks: savedTasks,
     }] }] };
   };
@@ -344,8 +366,10 @@ it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum s
     expect(container.textContent).toContain("fällt vom");
     const impact = detailsByTitle(container, "Ersatzpersonen und verbleibende Probleme");
     expect(container.querySelector('[aria-label="Betroffene Aufgaben"]')?.textContent).toContain("Telefonische Rückmeldung");
+    if (staffing) expect(container.querySelector('[aria-label="Betroffene Aufgaben"]')?.textContent).toContain("Probenannahme");
     expect(detailsByTitle(container, "Vollständige Aufgabenliste").open).toBe(false);
     await openDetails(impact);
+    if (staffing) expect(impact.textContent).toContain("Sollbesetzung · Rezeption · Probenannahme");
     expect(impact.textContent).toContain("Telefonische Rückmeldung");
     expect(impact.textContent).toContain("Mögliche Ersatzpersonen (nicht zugeteilt)");
     expect(impact.textContent).toContain("Vorbereitete Ersatzvorgaben");
@@ -363,6 +387,11 @@ it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum s
     expect(body.operationalFromId).toBe(plan.id);
     expect(body.snapshot.groups[0].functions[0].tasks[0]).toMatchObject({ assignedPersonId: null, needsReassignment: true, excludedAssigneeIds: [first.id] });
     expect(body.snapshot.groups[0].functions[0].tasks[1]).toMatchObject({ replacementId: "rule-1", assignedPersonId: null });
+    if (staffing) {
+      expect(body.snapshot.groups[1].functions[0]).toMatchObject({ assignments: [], tasks: [{ needsReassignment: true }] });
+      expect(body.snapshot.groups[1].functions[1].assignments).toEqual([{ id: "other-assignment", personId: second.id, startMinuteOfDay: 1020, endMinuteOfDay: 1080 }]);
+      expect(snapshot.regularStaffing?.assignments).toHaveLength(3);
+    }
     expect(fetchMock.mock.calls.some(([, options]) => options?.method === "PATCH")).toBe(false);
     expect(container.textContent).toContain("Die vorgesehene Organisation blieb unverändert.");
     expect(container.textContent).toContain("Gespeicherter Teamstand · Version 1");
