@@ -46,6 +46,7 @@ const ABSENCE_STATUSES = new Set(["approved", "requested", "rejected", "cancella
 
 function parseAbsence(value: unknown) {
   const row = timeMonkeyRecord(value);
+  if (row.type === "ProfessionalSchool") return null;
   if (typeof row.status !== "string" || !ABSENCE_STATUSES.has(row.status)) throw invalidTimeMonkeyData();
   if (row.status !== "approved") return null;
   if (!Array.isArray(row.halfDays)) throw invalidTimeMonkeyData();

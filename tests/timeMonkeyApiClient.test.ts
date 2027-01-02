@@ -1,6 +1,7 @@
 import { createTimeMonkeyClient } from "@/lib/timeMonkey/apiClient";
 import { fetchTimeMonkeySchedule } from "@/lib/timeMonkey/shifts";
 import { decryptTimeMonkeyKey, encryptTimeMonkeyKey } from "@/lib/timeMonkey/secrets";
+import { localDateTimeToInstant } from "@/lib/office/planning/dates";
 import { variantWorkFromSchedule } from "@/lib/office/planning/organizationPlanVariant";
 
 const originalFetch = global.fetch;
@@ -46,7 +47,7 @@ const overnight = {
 
 test("clips a shared overnight shift at Berlin midnight and subtracts overlapping breaks and approved absences", async () => {
   fetchMock.mockResolvedValueOnce(page([overnight], null)).mockResolvedValueOnce(page([
-    { employeeId: "employee-alex", start: "2026-03-29T01:00:00Z", end: "2026-03-29T02:00:00Z", status: "approved", halfDays: [], name: "sensitive" },
+    { employeeId: "employee-alex", type: "Vacation", start: "2026-03-29T01:00:00Z", end: "2026-03-29T02:00:00Z", status: "approved", halfDays: [], name: "sensitive" },
     { employeeId: "employee-sam", status: "requested" },
   ], null));
   const result = await fetchTimeMonkeySchedule(createTimeMonkeyClient("test-key"), request);
@@ -63,7 +64,7 @@ test("clips a shared overnight shift at Berlin midnight and subtracts overlappin
 
 test("keeps half-day shifts visible but excludes them from positive availability", async () => {
   fetchMock.mockResolvedValueOnce(page([overnight], null)).mockResolvedValueOnce(page([
-    { employeeId: "employee-alex", start: "2026-03-28T23:00:00Z", end: "2026-03-29T22:00:00Z", status: "approved", halfDays: ["2026-03-29"] },
+    { employeeId: "employee-alex", type: "Vacation", start: "2026-03-28T23:00:00Z", end: "2026-03-29T22:00:00Z", status: "approved", halfDays: ["2026-03-29"] },
   ], null));
   const result = await fetchTimeMonkeySchedule(createTimeMonkeyClient("test-key"), request);
   expect(result.shifts.filter(({ availabilityUnclear }) => availabilityUnclear)).toHaveLength(2);
@@ -74,6 +75,45 @@ test("keeps half-day shifts visible but excludes them from positive availability
   }, period);
   expect(work?.intervals.map(({ personId }) => personId)).toEqual(["sam", "sam"]);
   expect(work?.personCoverage ?? []).toHaveLength(0);
+});
+
+test.each([
+  { scenario: "full days", halfDays: [] },
+  { scenario: "a half day", halfDays: ["2027-01-04"] },
+])("preserves published practice shifts despite professional school covering $scenario", async ({ halfDays }) => {
+  const interval = (date: string, start: string, end: string) => ({
+    start: localDateTimeToInstant(date, start), end: localDateTimeToInstant(date, end),
+  });
+  const shift = (personId: string, date: string, start: string, end: string, pause?: [string, string]) => ({
+    id: `${personId}-${date}`, weekplanId: "weekplan", employeeIds: [`employee-${personId}`],
+    ...interval(date, start, end), breaks: pause ? [interval(date, ...pause)] : [],
+  });
+  fetchMock.mockResolvedValueOnce(page([
+    ...["2027-01-04", "2027-01-05", "2027-01-06"].map((date) => shift("apprentice-a", date, "08:00", "17:00", ["13:00", "14:00"])),
+    shift("apprentice-b", "2027-01-04", "08:00", "10:30"),
+    shift("apprentice-b", "2027-01-05", "08:00", "17:00", ["13:00", "14:00"]),
+    shift("apprentice-b", "2027-01-07", "09:00", "18:00", ["13:00", "14:00"]),
+    shift("apprentice-b", "2027-01-08", "08:00", "14:00", ["12:00", "12:30"]),
+    shift("colleague", "2027-01-04", "08:00", "13:00"),
+    shift("colleague", "2027-01-08", "08:00", "13:00"),
+  ], null)).mockResolvedValueOnce(page(["apprentice-a", "apprentice-b", "no-shifts"].map((personId) => ({
+    employeeId: `employee-${personId}`, type: "ProfessionalSchool", status: "approved", halfDays,
+    start: localDateTimeToInstant("2027-01-04", "00:00"), end: localDateTimeToInstant("2027-01-10", "23:59"),
+  })), null));
+
+  const result = await fetchTimeMonkeySchedule(createTimeMonkeyClient("test-key"), {
+    ...request, startDate: "2027-01-04", endDate: "2027-01-09",
+    resources: ["apprentice-a", "apprentice-b", "colleague", "no-shifts"].map((personId) => ({
+      personId, externalResourceId: `employee-${personId}`, timeZone: "Europe/Berlin",
+    })),
+  });
+  const hoursByPerson: Record<string, number> = {};
+  for (const { personId, startAt, endAt, availabilityUnclear } of result.shifts) {
+    expect(availabilityUnclear).toBe(false);
+    hoursByPerson[personId] = (hoursByPerson[personId] ?? 0) + (Date.parse(endAt) - Date.parse(startAt)) / 3_600_000;
+  }
+  expect(hoursByPerson).toEqual({ "apprentice-a": 24, "apprentice-b": 24, colleague: 10 });
+  expect(result.shifts).toHaveLength(15);
 });
 
 test("does not confirm an empty period or promote shifts when absences were throttled", async () => {
