@@ -151,8 +151,14 @@ function buildStaffingView(snapshot: OrganizationPlanSnapshot, source: Organizat
   const work = regular ? regularStaffingWork(regular) : impactWorkFromBaseline(baseline ?? null);
   const provider = (regular?.source.provider ?? baseline?.source.provider) === "TIMEMONKEY" ? "TimeMonkey" : "Google Kalender";
   const confirmedAt = regular?.confirmedAt ?? baseline?.capturedAt;
+  const periodNotice = !coversPeriod ? " Zeitraum oder Zeitzone stimmt nicht vollständig mit diesem Plan überein." : "";
+  const regularPeople = new Set(regular?.people.map(({ id }) => id));
+  const peopleWithConfirmedShifts = new Set(regular?.shifts.filter(({ personId, availabilityUnclear }) =>
+    regularPeople.has(personId) && !availabilityUnclear).map(({ personId }) => personId));
   const dutyStatus = !confirmedAt ? "Kein bestätigter Dienstplanstand gespeichert."
-    : `${provider} · gespeichert bestätigt am ${formatPlanningDate(dateKey(confirmedAt))}${!coversPeriod ? " · Zeitraum oder Zeitzone stimmt nicht vollständig mit diesem Plan überein" : ""}${regular?.source.coverageUnproven ? " · nicht alle Arbeitszeiten nachgewiesen" : ""}.`;
+    : regular?.source.coverageUnproven
+      ? `${provider}: Bestätigte Schichtintervalle für ${peopleWithConfirmedShifts.size} von ${regularPeople.size} Personen gespeichert. Vollständigkeit des Wochenplans nicht nachgewiesen.${periodNotice}`
+      : `${provider} · gespeichert bestätigt am ${formatPlanningDate(dateKey(confirmedAt))}.${periodNotice}`;
   const functions = [...snapshot.groups.flatMap((group) => group.functions.map((fn) => ({ fn, group }))),
     ...snapshot.ungroupedFunctions.map((fn) => ({ fn, group: undefined }))];
   const names = new Map(regular?.people.map(({ id, name }) => [id, name]));
@@ -224,13 +230,6 @@ function buildStaffingView(snapshot: OrganizationPlanSnapshot, source: Organizat
     if (remainingStart < window.end) {
       const missingPart = { start: remainingStart, end: window.end };
       if (functionWorkCoverage(work, personId, missingPart).status === "unknown") addUnproven(personId, missingPart);
-    }
-  }
-  const coverage = regular?.source.coverage ?? (baseline?.baselineVersion === 2 ? baseline.coverage : undefined);
-  for (const entry of coverage?.people ?? []) {
-    const person = names.get(entry.personId);
-    if (entry.status !== "complete" && person && !unprovenWork.some((row) => row.person === person)) {
-      unprovenWork.push({ person, date: "", time: "Kein genauer Zeitraum nachgewiesen" });
     }
   }
   const uniqueWork = [...new Map(unprovenWork.map((row) => [JSON.stringify(row), row])).values()];

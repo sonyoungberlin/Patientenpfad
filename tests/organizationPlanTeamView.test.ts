@@ -95,7 +95,7 @@ it("prüft Funktionslücken unabhängig von Aufgaben gegen die gespeicherte regu
   const person = { id: "sam", name: "Sam", initials: "S", color: "#246b8e" };
   const content = { kind: "process" as const, id: "intake", title: "Probenannahme", description: null, version: null, notices: [] };
   const preparation = { ...content, id: "preparation", title: "Laborvorbereitung" };
-  const plan = { id: "operational", title: "Montag", version: 1, start_date: date, end_date: date, updated_at: date };
+  const plan = { id: "operational", title: "Woche", version: 1, start_date: date, end_date: "2027-01-10", updated_at: date };
   const shift = { id: "shift", personId: person.id, timeZone, startAt: `${date}T08:00:00Z`, endAt: `${date}T12:00:00Z` };
   const snapshot: OrganizationPlanSnapshot = { snapshotVersion: 2, workloadBaseline: null, ungroupedFunctions: [],
     taskProfiles: [{ personId: person.id, included: [content, preparation], excluded: [] }], groups: [{ id: "group", name: "MFA", date, sortOrder: 0,
@@ -106,11 +106,14 @@ it("prüft Funktionslücken unabhängig von Aufgaben gegen die gespeicherte regu
         tasks: [{ id: "task", content, context: "", startMinuteOfDay: 540, endMinuteOfDay: 600, assignedPerson: person, fromPackage: true }],
       }] }],
   };
+  const people = [person, ...Array.from({ length: 12 }, (_, index) => ({ ...person, id: `person-${index}`, name: `Person ${index}` }))];
   const sourceSnapshot: OrganizationPlanSnapshot = { ...snapshot, regularStaffing: { version: 1, sourceWishPlanId: "wish", sourceWishPlanVersion: 1,
-    confirmedBy: "owner", confirmedAt: shift.startAt, people: [person], shifts: [shift], assignments: [],
-    source: { id: "source", provider: "TIMEMONKEY", capturedAt: shift.startAt, period: { startDate: date, endDate: date, timeZone }, coverageUnproven: true } } };
+    confirmedBy: "owner", confirmedAt: shift.startAt, people, shifts: [shift, ...people.slice(0, 12).map(({ id }) => ({ ...shift, id: `shift-${id}`, personId: id }))], assignments: [],
+    source: { id: "source", provider: "TIMEMONKEY", capturedAt: shift.startAt, period: { startDate: date, endDate: plan.end_date, timeZone }, coverageUnproven: true,
+      coverage: { sourceKey: "source", people: people.map(({ id }) => ({ personId: id, status: "incomplete" })) } } } };
   const view = buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot, sourceAvailable: true, timeZone });
-  expect(view.dutyStatus).toMatch(/TimeMonkey.*gespeichert bestätigt.*nicht alle Arbeitszeiten nachgewiesen/);
+  expect(view.dutyStatus).toBe("TimeMonkey: Bestätigte Schichtintervalle für 12 von 13 Personen gespeichert. Vollständigkeit des Wochenplans nicht nachgewiesen.");
+  expect(view.unprovenWork).toEqual([]);
   expect(view.staffing).toEqual([{ date, functionName: "MFA · Labor", person: "Sam", time: "10:00–13:00" }]);
   expect(view.gaps).toEqual([{ date, functionName: "MFA · Labor", time: "09:00–10:00", missing: 1, unconfirmed: 0 }]);
   expect(view.members[0].tasks[0]).toMatchObject({ title: "Probenannahme", time: "09:00–10:00" });
