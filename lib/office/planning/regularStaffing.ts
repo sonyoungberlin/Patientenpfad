@@ -67,6 +67,7 @@ export function createRegularStaffingSnapshot(input: {
   assignments: RegularStaffingAssignmentInput[];
   functionIds: ReadonlySet<string>;
   plan?: OrganizationPlanSnapshot;
+  onInvalid?: (message: string) => void;
 }): OrganizationPlanRegularStaffing | null {
   if (!isUsableTimeMonkeyWeek(input.schedule)) return null;
   const assignments = validateRegularStaffingAssignments({
@@ -75,6 +76,7 @@ export function createRegularStaffingSnapshot(input: {
     assignments: input.assignments,
     functionIds: input.functionIds,
     plan: input.plan,
+    onInvalid: input.onInvalid,
   });
   if (!assignments) return null;
   return {
@@ -105,6 +107,7 @@ export function validateRegularStaffingAssignments(input: {
   assignments: RegularStaffingAssignmentInput[];
   functionIds: ReadonlySet<string>;
   plan?: OrganizationPlanSnapshot;
+  onInvalid?: (message: string) => void;
 }): OrganizationPlanRegularStaffing["assignments"] | null {
   const start = Date.parse(`${input.period.startDate}T00:00:00Z`);
   const shifts = new Map(input.shifts.map((shift) => [shift.id, shift]));
@@ -113,22 +116,29 @@ export function validateRegularStaffingAssignments(input: {
   const prior = new Map(input.plan?.regularStaffing?.assignments.map((entry) => [entry.id, entry]));
   const options = new Map(input.plan && staffingFunctionOptions(input.plan).map((option) => [option.fn.id, option]));
   const assignments: OrganizationPlanRegularStaffing["assignments"] = [];
+  const fail = (reason: string) => {
+    input.onInvalid?.(`Zugeordneter Abschnitt ${assignments.length + 1}: ${reason}`);
+    return null;
+  };
   for (const entry of input.assignments) {
     const shift = shifts.get(entry.sourceShiftId);
-    if (!shift || ids.has(entry.id) || !input.functionIds.has(entry.functionId) || shift.personId !== entry.personId ||
-      !isCanonicalMinute(entry.startAt) || !isCanonicalMinute(entry.endAt) || entry.startAt < shift.startAt || entry.endAt > shift.endAt ||
-      entry.startAt >= entry.endAt || shift.timeZone !== input.period.timeZone) return null;
+    if (!isShortId(entry.id) || ids.has(entry.id)) return fail("Die Abschnittskennung ist ungültig oder doppelt. Bitte teilen Sie die Schicht erneut auf.");
+    if (!shift || shift.personId !== entry.personId) return fail("Die ausgewählte Person passt nicht zur TimeMonkey-Schicht.");
+    if (!input.functionIds.has(entry.functionId)) return fail("Die Funktion gehört nicht zur gewählten Wunschorganisation.");
+    if (!isCanonicalMinute(entry.startAt) || !isCanonicalMinute(entry.endAt) || entry.startAt < shift.startAt || entry.endAt > shift.endAt ||
+      entry.startAt >= entry.endAt || shift.timeZone !== input.period.timeZone) return fail("Beginn und Ende müssen minutengenau innerhalb derselben TimeMonkey-Schicht liegen.");
     const startMinuteOfWeek = minuteOfWeek(entry.startAt, input.period.startDate, start, input.period.timeZone);
     const endMinuteOfWeek = minuteOfWeek(entry.endAt, input.period.startDate, start, input.period.timeZone);
-    if (startMinuteOfWeek === null || endMinuteOfWeek === null || startMinuteOfWeek < 0 || endMinuteOfWeek > 10_080 || startMinuteOfWeek >= endMinuteOfWeek) return null;
+    if (startMinuteOfWeek === null || endMinuteOfWeek === null || startMinuteOfWeek < 0 || endMinuteOfWeek > 10_080 || startMinuteOfWeek >= endMinuteOfWeek) return fail("Die Zeiten liegen außerhalb der Referenzwoche oder sind zeitlich nicht eindeutig.");
     const original = prior.get(entry.id);
     const retained = original?.personId === entry.personId && original.sourceShiftId === entry.sourceShiftId &&
       original.functionId === entry.functionId && original.startAt === entry.startAt && original.endAt === entry.endAt;
     const option = options.get(entry.functionId);
-    if (!retained && (shift.availabilityUnclear || input.plan && (!option || staffingFunctionSuitability(input.plan, option, entry, input.period.timeZone) !== "included"))) return null;
+    if (!retained && shift.availabilityUnclear) return fail("Die Verfügbarkeit für diesen Abschnitt ist nicht bestätigt.");
+    if (!retained && input.plan && (!option || staffingFunctionSuitability(input.plan, option, entry, input.period.timeZone) !== "included")) return fail("Die fachliche Eignung für diese Funktion und Zeit ist nicht bestätigt.");
     const ranges = occupied.get(entry.personId) ?? [];
     if (ranges.some(({ entry: other, retained: otherRetained }) => entry.startAt < other.endAt && entry.endAt > other.startAt &&
-      (entry.sourceShiftId === other.sourceShiftId || entry.functionId !== other.functionId && !(retained && otherRetained)))) return null;
+      (entry.sourceShiftId === other.sourceShiftId || entry.functionId !== other.functionId && !(retained && otherRetained)))) return fail("Die Person ist in diesem Zeitraum bereits zugeteilt.");
     ranges.push({ entry, retained });
     occupied.set(entry.personId, ranges);
     ids.add(entry.id);
@@ -137,12 +147,21 @@ export function validateRegularStaffingAssignments(input: {
   return assignments;
 }
 
-export function regularStaffingAssignmentInput(value: unknown): RegularStaffingAssignmentInput[] | null {
-  if (!Array.isArray(value) || value.length > 20_000) return null;
+export function regularStaffingAssignmentInput(value: unknown, onInvalid?: (message: string) => void): RegularStaffingAssignmentInput[] | null {
+  if (!Array.isArray(value) || value.length > 20_000) {
+    onInvalid?.("Die Liste der zugeordneten Abschnitte fehlt oder ist zu groß.");
+    return null;
+  }
   const result: RegularStaffingAssignmentInput[] = [];
   for (const entry of value) {
     if (!isRecord(entry) || !isShortId(entry.id) || !isShortId(entry.sourceShiftId) || !isShortId(entry.functionId) ||
-      !isShortId(entry.personId) || typeof entry.startAt !== "string" || typeof entry.endAt !== "string") return null;
+      !isShortId(entry.personId) || typeof entry.startAt !== "string" || typeof entry.endAt !== "string") {
+      const reason = isRecord(entry) && !isShortId(entry.id)
+        ? "Die Abschnittskennung fehlt oder ist zu lang. Bitte teilen Sie die Schicht erneut auf."
+        : "Schicht, Funktion, Person oder Zeitangaben fehlen oder sind ungültig.";
+      onInvalid?.(`Zugeordneter Abschnitt ${result.length + 1}: ${reason}`);
+      return null;
+    }
     result.push({ id: entry.id, sourceShiftId: entry.sourceShiftId, functionId: entry.functionId,
       personId: entry.personId, startAt: entry.startAt, endAt: entry.endAt });
   }
@@ -211,7 +230,7 @@ function isCanonicalMinute(value: string): boolean {
 }
 
 function isShortId(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= 191;
+  return typeof value === "string" && value.trim().length > 0 && value.length <= 191;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

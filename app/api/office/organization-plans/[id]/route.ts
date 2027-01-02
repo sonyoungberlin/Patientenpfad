@@ -73,8 +73,10 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
         Object.keys(body).some((key) => !["version", "regularStaffingAssignments"].includes(key))) {
         return NextResponse.json({ ok: false, error: "Diese Personalbesetzung kann nur von der Praxisleitung separat geändert werden." }, { status: 403 });
       }
-      const assignmentInput = regularStaffingAssignmentInput(body.regularStaffingAssignments);
-      if (!assignmentInput) return invalidInput();
+      let staffingError = "Die reguläre Besetzung konnte nicht geprüft werden.";
+      const onInvalid = (message: string) => { staffingError = message; };
+      const assignmentInput = regularStaffingAssignmentInput(body.regularStaffingAssignments, onInvalid);
+      if (!assignmentInput) return invalidInput(staffingError);
       const functionIds = new Set([
         ...current.snapshot.groups.flatMap((group) => group.functions.map(({ id }) => id)),
         ...current.snapshot.ungroupedFunctions.map(({ id }) => id),
@@ -85,10 +87,11 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
         assignments: assignmentInput,
         functionIds,
         plan: current.snapshot,
+        onInvalid,
       });
-      if (!assignments) return invalidInput();
+      if (!assignments) return invalidInput(staffingError);
       const snapshot = { ...current.snapshot, regularStaffing: { ...current.snapshot.regularStaffing, assignments } };
-      if (!isOrganizationPlanSnapshot(snapshot)) return invalidInput();
+      if (!isOrganizationPlanSnapshot(snapshot)) return invalidInput("Die Abschnitte ergeben mit der gespeicherten Referenz keinen speicherbaren Planstand.");
       const changed = await prisma.practiceOrganizationPlan.updateMany({
         where: { id, practice_id: practiceId, version: current.version },
         data: { snapshot: snapshot as Prisma.InputJsonValue, version: { increment: 1 } },
@@ -209,7 +212,7 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-function invalidInput() { return NextResponse.json({ ok: false, error: "Eingaben sind ungültig oder unvollständig." }, { status: 422 }); }
+function invalidInput(error = "Eingaben sind ungültig oder unvollständig.") { return NextResponse.json({ ok: false, error }, { status: 422 }); }
 function invalidReferences(error = "Eine Zuordnung gehört nicht zu dieser Praxis oder ist nicht mehr verfügbar.") { return NextResponse.json({ ok: false, error }, { status: 422 }); }
 function notFound() { return NextResponse.json({ ok: false, error: "Der Plan wurde nicht gefunden." }, { status: 404 }); }
 function conflict(version: number) { return NextResponse.json({ ok: false, code: "VERSION_CONFLICT", version, error: "Der Plan wurde zwischenzeitlich geändert. Bitte neu laden." }, { status: 409 }); }

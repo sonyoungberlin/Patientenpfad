@@ -152,10 +152,15 @@ export async function POST(request: NextRequest) {
     const sourceWishPlanId = typeof body.regularStaffingFromId === "string" ? body.regularStaffingFromId : "";
     const weekStart = typeof body.weekStart === "string" ? body.weekStart : "";
     const expectedSchedule = body.expectedSchedule as Parameters<typeof isUsableTimeMonkeyWeek>[0];
-    const assignments = regularStaffingAssignmentInput(body.assignments);
-    if (!sourceWishPlanId || !validDateKey(weekStart) || !assignments || body.confirmed !== true || !isUsableTimeMonkeyWeek(expectedSchedule)) return invalidInput();
+    let staffingError = "Die reguläre Besetzung konnte nicht geprüft werden.";
+    const onInvalid = (message: string) => { staffingError = message; };
+    if (!sourceWishPlanId) return invalidInput("Bitte wählen Sie zuerst eine gespeicherte Wunschorganisation.");
+    if (body.confirmed !== true) return invalidInput("Bitte bestätigen Sie die geladene TimeMonkey-Referenzwoche.");
+    if (!validDateKey(weekStart) || !isUsableTimeMonkeyWeek(expectedSchedule)) return invalidInput("Bitte laden Sie eine gültige TimeMonkey-Referenzwoche erneut.");
+    const assignments = regularStaffingAssignmentInput(body.assignments, onInvalid);
+    if (!assignments) return invalidInput(staffingError);
     const weekDates = getWeekDateKeys(weekStart);
-    if (weekDates[0] !== weekStart || expectedSchedule.period.startDate !== weekStart || expectedSchedule.period.endDate !== weekDates[6]) return invalidInput();
+    if (weekDates[0] !== weekStart || expectedSchedule.period.startDate !== weekStart || expectedSchedule.period.endDate !== weekDates[6]) return invalidInput("Die ausgewählte Woche stimmt nicht mit der geladenen TimeMonkey-Referenz überein.");
 
     try {
       const source = await prisma.practiceOrganizationPlan.findFirst({ where: { id: sourceWishPlanId, practice_id: practiceId } });
@@ -178,14 +183,15 @@ export async function POST(request: NextRequest) {
         assignments,
         functionIds,
         plan: source.snapshot,
+        onInvalid,
       });
-      if (!regularStaffing) return invalidInput();
+      if (!regularStaffing) return invalidInput(staffingError);
       const sourceStart = source.start_date.toISOString().slice(0, 10);
       const offset = (Date.parse(`${weekStart}T00:00:00Z`) - Date.parse(`${sourceStart}T00:00:00Z`)) / 86_400_000;
       const groups = source.snapshot.groups.map((group) => ({ ...group, date: addDays(group.date, offset) }));
-      if (groups.some((group) => group.date < weekStart || group.date > weekDates[6])) return invalidInput();
+      if (groups.some((group) => group.date < weekStart || group.date > weekDates[6])) return invalidInput("Die Wunschorganisation enthält Gruppen, die nicht in die gewählte Referenzwoche passen.");
       const snapshot = { ...source.snapshot, workloadBaseline: null, groups, regularStaffing };
-      if (!isOrganizationPlanSnapshot(snapshot)) return invalidInput();
+      if (!isOrganizationPlanSnapshot(snapshot)) return invalidInput("Wunschorganisation und TimeMonkey-Referenz ergeben zusammen keinen speicherbaren Planstand.");
       const plan = await prisma.practiceOrganizationPlan.create({ data: {
         practice_id: practiceId,
         title: `Grundbesetzung · ${source.title}`.slice(0, 100),
@@ -361,7 +367,7 @@ function organizationPlanKind(snapshot: unknown): "wish" | "staffing" | "operati
   return "wish";
 }
 
-function invalidInput() { return NextResponse.json({ ok: false, error: "Eingaben sind ungültig oder unvollständig." }, { status: 422 }); }
+function invalidInput(error = "Eingaben sind ungültig oder unvollständig.") { return NextResponse.json({ ok: false, error }, { status: 422 }); }
 function invalidReferences(error = "Eine Zuordnung gehört nicht zu dieser Praxis oder ist nicht mehr verfügbar.") { return NextResponse.json({ ok: false, error }, { status: 422 }); }
 function legacyCopyNotAllowed() {
   return NextResponse.json({ ok: false, error: "Dieser Plan enthält Altaufgaben und kann nicht kopiert werden. Der ursprüngliche Plan bleibt lesbar." }, { status: 422 });

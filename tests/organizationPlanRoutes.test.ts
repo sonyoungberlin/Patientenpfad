@@ -362,6 +362,42 @@ describe("Organisationsplan-Routen", () => {
     expect(mockGetPlanningData).toHaveBeenCalledTimes(1);
   });
 
+  it("speichert Montag in Teilabschnitten und lässt die restliche TimeMonkey-Woche frei", async () => {
+    const person = { id: "person-1", name: "Alex", initials: "A", color: "#246b8e" };
+    const process = { kind: "process" as const, id: "reception" };
+    const shift = (id: string, date: string) => ({ id, personId: person.id, sourceId: "source-1", timeZone: "Europe/Berlin",
+      startAt: `${date}T07:00:00.000Z`, endAt: `${date}T13:00:00.000Z` });
+    const shifts = [shift("a".repeat(64), "2027-01-04"), shift("b".repeat(64), "2027-01-05")];
+    const schedule = { status: "incomplete", provider: "TIMEMONKEY", sourceId: "source-1", retrievedAt: "2027-01-02T09:00:00.000Z",
+      period: { startDate: "2027-01-04", endDate: "2027-01-10", timeZone: "Europe/Berlin" }, coverageUnproven: true, people: [person], shifts };
+    const monday = { id: "monday", sourceGroupId: null, date: "2027-01-04", name: "Empfang", sortOrder: 0,
+      startMinuteOfDay: null, endMinuteOfDay: null, areaIds: [], areaNames: [], people: [], note: "", content: [],
+      functions: [{ id: "function-1", title: "Empfang", sortOrder: 0, assignedPerson: null, suggestedPerson: null, note: "",
+        content: [{ ...process, title: "Empfang", description: null, version: null, notices: [] }] }] };
+    mockPlanFindFirst.mockResolvedValue({ id: "wish-1", practice_id: "practice-1", title: "Wunschorganisation", version: 1,
+      start_date: new Date("2027-01-04"), snapshot: { snapshotVersion: 2, workloadBaseline: null, groups: [monday, {
+        ...monday, id: "tuesday", date: "2027-01-05", functions: [{ ...monday.functions[0], id: "function-2" }],
+      }], ungroupedFunctions: [], taskProfiles: [{ personId: person.id, included: [process], excluded: [] }] } });
+    mockGetPlanningData.mockResolvedValue(schedule);
+    const section = { id: "section-1", sourceShiftId: shifts[0].id, functionId: "function-1", personId: person.id,
+      startAt: shifts[0].startAt, endAt: "2027-01-04T09:00:00.000Z" };
+    const submit = (assignments: typeof section[]) => createPlan(request("https://patientenpfad.teamwork.contact/api/office/organization-plans", "POST", {
+      regularStaffingFromId: "wish-1", weekStart: "2027-01-04", confirmed: true, expectedSchedule: schedule, assignments,
+    }));
+    const oldId = `${shifts[0].id}-segment${"-split-1799067600000".repeat(7)}`;
+    const invalid = await submit([{ ...section, id: oldId }]);
+    expect(invalid.status).toBe(422);
+    expect(await invalid.json()).toMatchObject({ error: expect.stringContaining("Abschnittskennung fehlt oder ist zu lang") });
+    expect(mockPlanCreate).not.toHaveBeenCalled();
+
+    expect((await submit([section, { ...section, id: "section-2", startAt: section.endAt, endAt: "2027-01-04T11:00:00.000Z" }])).status).toBe(201);
+    const staffing = mockPlanCreate.mock.calls[0][0].data.snapshot.regularStaffing;
+    expect(staffing.shifts).toHaveLength(2);
+    expect(staffing.assignments).toMatchObject([{ startMinuteOfWeek: 480, endMinuteOfWeek: 600 }, { startMinuteOfWeek: 600, endMinuteOfWeek: 720 }]);
+    expect((await submit([])).status).toBe(201);
+    expect(mockPlanCreate.mock.calls[1][0].data.snapshot.regularStaffing.assignments).toEqual([]);
+  });
+
   it("speichert strategische Varianten separat und nur für OWNER", async () => {
     const hypothetical = { id: "variant:extra", name: "Zusätzliche MFA", initials: "ZM", color: "#64748b", areaIds: [],
       profile: { personId: "variant:extra", included: [], excluded: [] } };

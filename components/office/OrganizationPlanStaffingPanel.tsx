@@ -106,8 +106,10 @@ export default function OrganizationPlanStaffingPanel({ sourceWish, savedPlan, p
   const comparison = saved ? compareRegularStaffingWeek(saved, comparisonSchedule) : null;
   const assignedSegments = segments.filter(({ functionId }) => functionId);
   const period = saved?.source.period ?? schedule?.period;
+  let assignmentError = "";
   const validAssignments = period && validateRegularStaffingAssignments({ period, shifts, assignments: assignedSegments,
-    functionIds: new Set(functionOptions.map(({ fn }) => fn.id)), plan: planSnapshot });
+    functionIds: new Set(functionOptions.map(({ fn }) => fn.id)), plan: planSnapshot,
+    onInvalid: (message) => { assignmentError = message; } });
 
   function functionSelect(segment: SegmentDraft, shift: typeof shifts[number], emptyLabel: string) {
     const options = functionOptions.map((option) => {
@@ -185,7 +187,7 @@ export default function OrganizationPlanStaffingPanel({ sourceWish, savedPlan, p
     const end = Date.parse(segment.endAt);
     const middle = start + Math.floor((end - start) / 120_000) * 60_000;
     if (middle <= start || middle >= end) return;
-    const right: SegmentDraft = { ...segment, id: `${segment.id}-split-${Date.now()}`, functionId: "", startAt: new Date(middle).toISOString() };
+    const right: SegmentDraft = { ...segment, id: crypto.randomUUID(), functionId: "", startAt: new Date(middle).toISOString() };
     setSegments((current) => current.flatMap((entry) => entry.id === segment.id
       ? [{ ...entry, endAt: right.startAt }, right] : [entry]));
     setMessage("");
@@ -199,7 +201,7 @@ export default function OrganizationPlanStaffingPanel({ sourceWish, savedPlan, p
   }
 
   async function save() {
-    if (saving || !editing || !assignedSegments.length || !validAssignments) return;
+    if (saving || !editing || !validAssignments) return;
     if (!saved && (!sourceWish || !schedule || !confirmed || stale || !hasUsableSchedule)) return;
     setSaving(true);
     setError("");
@@ -334,7 +336,7 @@ export default function OrganizationPlanStaffingPanel({ sourceWish, savedPlan, p
         </div>
         {editing && <>
           <div className="organization-plan-actions">
-            <button type="button" onClick={() => void save()} disabled={saving || !assignedSegments.length || !validAssignments}>{saving ? "Speichern …" : "Besetzung speichern"}</button>
+            <button type="button" onClick={() => void save()} disabled={saving || !validAssignments}>{saving ? "Speichern …" : "Besetzung speichern"}</button>
             <button type="button" className="button-subtle" onClick={() => { setSegments(saved.assignments.map(({ startAt, endAt, ...assignment }) => ({ ...assignment, startAt, endAt }))); setEditing(false); }}>Abbrechen</button>
           </div>
         </>}
@@ -383,14 +385,14 @@ export default function OrganizationPlanStaffingPanel({ sourceWish, savedPlan, p
             Ich bestätige diese angezeigte Woche als Referenz für die reguläre Personalbesetzung.
           </label>}
           <div className="organization-plan-actions">
-            <button type="button" onClick={() => void save()} disabled={saving || !confirmed || stale || !hasUsableSchedule || !assignedSegments.length || !validAssignments}>
+            <button type="button" onClick={() => void save()} disabled={saving || !confirmed || stale || !hasUsableSchedule || !validAssignments}>
               {saving ? "Speichern …" : "Reguläre Besetzung separat speichern"}
             </button>
             {stale && <button type="button" className="button-subtle" onClick={() => void fetchWeek(weekStart)}>Abruf erneut laden und prüfen</button>}
           </div>
         </>}
       </>}
-      {error && <p role="alert">{error}</p>}
+      {(error || assignmentError) && <p role="alert">{error || assignmentError}</p>}
       {message && <p role="status">{message}</p>}
     </section>
   );
