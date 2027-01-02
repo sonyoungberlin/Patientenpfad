@@ -222,15 +222,16 @@ export function groupTaskOwner<T>(ref: OrganizationContentRef, functions: readon
   return owners.length === 1 ? owners[0] : undefined;
 }
 
-export function planTaskSuitability(profiles: OrganizationPlanTaskProfile[] | undefined, personId: string, ref: OrganizationContentRef,
+export function planTaskSuitability(profiles: OrganizationPlanTaskProfile[] | undefined, personId: string, ref: OrganizationContentRef & { processId?: string },
   category: "regular" | "additional" = "regular", sourceGroupId?: string | null) {
   const profile = profiles?.find((entry) => entry.personId === personId);
   if (ref.stepId && sourceGroupId && profile?.chainExclusions?.some((entry) => entry.groupId === sourceGroupId && contentKey(entry.ref) === contentKey(ref))) return "excluded";
-  const key = contentKey(ref.stepId ? { kind: "chain", id: ref.id } : ref);
-  if (profile?.excluded.some((entry) => contentKey(entry) === key)) return "excluded";
+  const keys = new Set([contentKey(ref.stepId ? { kind: "chain", id: ref.id } : ref)]);
+  if (ref.kind === "chain" && ref.stepId && ref.processId) keys.add(contentKey({ kind: "process", id: ref.processId }));
+  if (profile?.excluded.some((entry) => keys.has(contentKey(entry)))) return "excluded";
   const eligible = category === "additional" ? [...profile?.included ?? [], ...profile?.additional ?? []] : profile?.included;
-  if (eligible?.some((entry) => contentKey(entry) === key)) return "included";
-  if (category === "regular" && profile?.pending?.some((entry) => contentKey(entry) === key)) return "pending";
+  if (eligible?.some((entry) => keys.has(contentKey(entry)))) return "included";
+  if (category === "regular" && profile?.pending?.some((entry) => keys.has(contentKey(entry)))) return "pending";
   return "unknown";
 }
 

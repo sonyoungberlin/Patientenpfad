@@ -84,9 +84,9 @@ export default function OrganizationPlanImpact({ input, provisional = false, tit
                   {(entry.groupId || entry.packageId) && onNavigate && <button type="button" onClick={() => onNavigate(entry.groupId, entry.packageId)}>Zuständigkeit manuell bearbeiten</button>}
                   {entry.previousPeople && <p>Vorher zugeordnet: {entry.previousPeople.join(", ") || "niemand"}</p>}
                   {entry.triggerRequired !== undefined && entry.triggerPlanned !== undefined && <p>Auslöser: mindestens {entry.triggerRequired}; {count(entry.triggerPlanned, entry.triggerPossible)}.</p>}
-                  {entry.required !== undefined && entry.planned !== undefined && <p>Besetzung: mindestens {entry.required} erforderlich; {count(entry.planned, entry.possible)}{entry.previousPlanned === undefined ? "" : `, vorher ${entry.previousPlanned} zeitlich belegt`}.</p>}
+                  {entry.required !== undefined && entry.planned !== undefined && <p>Besetzung: mindestens {entry.required} erforderlich; {count(entry.planned, entry.possible)}{entry.previousPlanned === undefined ? "" : `, vorher ${count(entry.previousPlanned)}`}.</p>}
                   {!!entry.people?.length && <p>Zugeordnete Planpersonen: {entry.people.join(", ")}</p>}
-                  {!!entry.candidates?.length && <details open={operational && (entry.status === "gap" || entry.change === "movable") ? true : undefined}><summary>Eignung und mögliche Ersatzpersonen</summary>
+                  {!!entry.candidates?.length && <details open={operational && (entry.status === "gap" || entry.change === "movable") ? true : undefined}><summary>Mögliche Ersatzpersonen (nicht zugeteilt)</summary>
                     {operational && !entry.candidates.some(readyCandidate) && <p>Kein Ersatz ist zugleich als geeignet, zeitlich eingeplant und ohne weitere Zuordnung bestätigt.</p>}
                     <ul>{[...entry.candidates].sort((left, right) => Number(readyCandidate(right)) - Number(readyCandidate(left))).map((person) => <li key={person.id}>
                     <strong>{person.name}</strong> · {suitability[person.suitability]} · {availability[person.availability]}
@@ -141,7 +141,7 @@ function formatInterval(entry: ImpactFinding, time: Intl.DateTimeFormat | null):
 }
 
 function count(planned: number, possible?: number): string {
-  return possible !== undefined && possible !== planned ? `${planned} zeitlich belegt, bis zu ${possible} möglich` : `${planned} zeitlich belegt`;
+  return possible !== undefined && possible !== planned ? `${planned} bestätigt besetzt, bis zu ${possible} möglich` : `${planned} bestätigt besetzt`;
 }
 
 function formatClock(minute: number): string {

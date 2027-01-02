@@ -102,6 +102,7 @@ function periodIntervals(input: ImpactInput): Interval[] {
     for (const entry of [...(state.work?.intervals ?? []), ...(state.work?.personCoverage ?? []), ...(state.work?.assumedNotPlanned ?? []), ...(state.work?.completeFor ? [state.work.completeFor] : [])]) {
       workEdges.push(instant(entry.startAt), instant(entry.endAt));
     }
+    for (const { window } of state.actualAssignments ?? []) workEdges.push(window.start, window.end);
     const add = (date: string, from: number | null, until: number | null) => {
       const range = windowFor(date, from, until, timeZone);
       if (range) windows.push(range);
@@ -127,6 +128,9 @@ function periodIntervals(input: ImpactInput): Interval[] {
         const weekday = new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
         if (window.weekday === weekday) add(date, window.startMinuteOfDay, window.endMinuteOfDay);
       }
+    }
+    for (const fn of state.plan.ungroupedFunctions) if (fn.staffingRequirement) {
+      add(startDate, fn.staffingRequirement.startMinuteOfDay, fn.staffingRequirement.endMinuteOfDay);
     }
     for (let date = startDate; date <= endDate; date = addDays(date, 1)) {
       for (const task of state.plan.ungroupedFunctions.flatMap((fn) => fn.tasks ?? [])) {
@@ -226,7 +230,12 @@ type FunctionRequirements = { fn: FunctionPackage; group?: TaskGroup; chains?: I
 
 export function projectPlanningTasks(pkg: FunctionPackage, group?: TaskGroup, chains?: ImpactState["chainContents"]): OrganizationPlanTaskInput[] {
   const resolve = (ref: OrganizationContentRef) => chains?.get(contentKey(ref)) ?? ref;
-  const own = packageTaskInputs(pkg.content, pkg.tasks, resolve);
+  const steps = new Map(pkg.content.flatMap((ref) => organizationChainStepContents(resolve(ref)) ?? [])
+    .map((step) => [contentKey(step), step.processId]));
+  const own = packageTaskInputs(pkg.content, pkg.tasks, resolve).map((task) => {
+    const processId = steps.get(contentKey(task.ref));
+    return processId ? { ...task, ref: { ...task.ref, processId } } : task;
+  });
   if (!group?.functions?.length || group.packagePersonId !== undefined) return own;
   const entries = new Map(group.functions.map((fn) => [fn, packageTaskInputs(fn.content, fn.tasks, resolve)]));
   const owner = (task: OrganizationPlanTaskInput) => task.fromPackage && !task.assignedPersonId && !task.needsReassignment &&
@@ -259,21 +268,30 @@ function functionTasks({ fn, group, chains }: FunctionRequirements) {
     !(task.id && replaced.has(task.id)) && task.appliedAbsenceResponse?.outcome !== "omit" && task.appliedAbsenceResponse?.outcome !== "alternative");
 }
 
-export function functionSuitability(fn: FunctionPackage, group: (TaskGroup & { sourceGroupId: string | null } & Partial<FunctionTiming>) | undefined,
+export function functionSuitabilityDetails(fn: FunctionPackage, group: (TaskGroup & { sourceGroupId: string | null } & Partial<FunctionTiming>) | undefined,
   personId: string, profiles: ImpactState["taskProfiles"], chains: ImpactState["chainContents"], window?: Interval, date?: string, zone?: string) {
-  const statuses = functionTasks({ fn, group, chains }).filter((task) => {
+  const tasks = functionTasks({ fn, group, chains }).filter((task) => {
     if (!window || !date || !zone) return true;
     const taskWindow = explicitTaskWindow(group?.startMinuteOfDay != null && group.endMinuteOfDay != null
       ? taskDate({ date, startMinuteOfDay: group.startMinuteOfDay, endMinuteOfDay: group.endMinuteOfDay }, taskStart(task)) : date, task, zone);
     return !taskWindow || Boolean(intersection(taskWindow, window));
   }).map((task) => {
-    if (task.excludedAssigneeIds?.includes(personId)) return "excluded";
     const regular = planTaskSuitability(profiles, personId, task.ref, "regular", group?.sourceGroupId);
-    return regular === "unknown" ? planTaskSuitability(profiles, personId, task.ref, "additional", group?.sourceGroupId) : regular;
+    const status = task.excludedAssigneeIds?.includes(personId) ? "excluded" : regular === "unknown"
+      ? planTaskSuitability(profiles, personId, task.ref, "additional", group?.sourceGroupId) : regular;
+    return { ref: task.ref, status } as const;
   });
-  if (statuses.includes("excluded")) return "excluded";
-  if (statuses.includes("pending")) return "pending";
-  return statuses.length && statuses.every((status) => status === "included") ? "included" : "unknown";
+  const excluded = tasks.filter(({ status }) => status === "excluded").map(({ ref }) => ref);
+  const excludedKeys = new Set(excluded.map(contentKey));
+  const remaining = tasks.filter(({ ref }) => !excludedKeys.has(contentKey(ref)));
+  const status = remaining.some((task) => task.status === "pending") ? "pending"
+    : !tasks.length || remaining.some((task) => task.status === "unknown") ? "unknown"
+    : remaining.some((task) => task.status === "included") ? "included" : "excluded";
+  return { status, excluded, tasks } as const;
+}
+
+export function functionSuitability(...args: Parameters<typeof functionSuitabilityDetails>) {
+  return functionSuitabilityDetails(...args).status;
 }
 
 export function functionAssignmentWindow(group: FunctionTiming, zone: string, segment?: Pick<NonNullable<FunctionDraft["assignments"]>[number], "startMinuteOfDay" | "endMinuteOfDay">,
@@ -310,6 +328,14 @@ export function actualRegularAssignments(staffing: OrganizationPlanSnapshot["reg
     window: { start: instant(startAt), end: instant(endAt) } })) ?? [];
 }
 
+export function regularStaffingWork(staffing: NonNullable<OrganizationPlanSnapshot["regularStaffing"]>): ImpactWork {
+  return { intervals: staffing.shifts.filter(({ availabilityUnclear }) => !availabilityUnclear) };
+}
+
+export function competingFunctionWindows(assignments: ActualFunctionAssignment[], functionId: string, personId: string) {
+  return assignments.filter((entry) => entry.personId === personId && entry.functionId !== functionId).map(({ window }) => window);
+}
+
 export function compareFunctionStaffing(state: ImpactState, period: Period & { timeZone: string }, assignments: ActualFunctionAssignment[]) {
   const { startDate, endDate, timeZone } = period;
   const requirements = [...state.plan.groups, { date: startDate, startMinuteOfDay: null, endMinuteOfDay: null,
@@ -324,18 +350,24 @@ export function compareFunctionStaffing(state: ImpactState, period: Period & { t
     .flatMap(({ startAt, endAt }) => [instant(startAt), instant(endAt)]);
   const assignmentEdges = assignments.flatMap(({ window }) => [window.start, window.end]);
   const slots = requirements.map(({ fn, timing, group, window, count }) => {
-    const parts = window ? splitWindow(window, [...coverageEdges, ...assignmentEdges]) : [];
+    const taskEdges = functionTasks({ fn, group, chains: state.chainContents }).flatMap((task) => {
+      const frame = explicitTaskWindow(taskDate(timing, taskStart(task)), task, timeZone);
+      return frame ? [frame.start, frame.end] : [];
+    });
+    const parts = window ? splitWindow(window, [...coverageEdges, ...assignmentEdges, ...taskEdges]) : [];
     const segments = parts.map((part) => {
       const active = assignments.filter((entry) => covers(entry.window, part));
       const people = [...new Set(active.filter((entry) => entry.functionId === fn.id).map(({ personId }) => personId))];
-      const conflicts = people.filter((id) => active.some((entry) => entry.personId === id && entry.functionId !== fn.id));
+      const conflicts = people.filter((id) => competingFunctionWindows(assignments, fn.id, id).some((window) => intersection(window, part)));
       const unknown: string[] = [];
       const covered: string[] = [];
       const notCovered: string[] = [];
       for (const id of people) {
         if (conflicts.includes(id)) continue;
         const work = functionWorkCoverage(state.work, id, part).status;
-        const fit = functionSuitability(fn, group, id, state.taskProfiles, state.chainContents, part, timing.date, timeZone);
+          const fits = active.filter((entry) => entry.functionId === fn.id && entry.personId === id)
+            .map((entry) => functionSuitability(fn, group, id, state.taskProfiles, state.chainContents, entry.window, timing.date, timeZone));
+          const fit = fits.includes("included") ? "included" : fits.every((status) => status === "excluded") ? "excluded" : "unknown";
         if (work === "none" || fit === "excluded") notCovered.push(id);
         else if (work === "full" && fit === "included") covered.push(id);
         else unknown.push(id);
@@ -388,8 +420,12 @@ export function planningTaskOverlapsAssignment(task: OrganizationPlanTaskInput, 
 }
 
 export function planningTaskOverlapsWindow(task: OrganizationPlanTaskInput, segment: Interval, timing: FunctionTiming, zone: string) {
+  return Boolean(planningTaskAssignmentWindow(task, segment, timing, zone));
+}
+
+export function planningTaskAssignmentWindow(task: OrganizationPlanTaskInput, segment: Interval, timing: FunctionTiming, zone: string) {
   const explicit = explicitTaskWindow(taskDate(timing, taskStart(task)), task, zone);
-  return !explicit || Boolean(intersection(segment, explicit));
+  return explicit ? intersection(segment, explicit) : taskStart(task) === null ? segment : null;
 }
 
 export function snapshotFunctionWindow(fn: OrganizationPlanFunction, group: OrganizationPlanGroupSnapshot | undefined, startDate: string, zone: string,
@@ -398,10 +434,14 @@ export function snapshotFunctionWindow(fn: OrganizationPlanFunction, group: Orga
     { fn: snapshotFunctionPackage(fn), group: group && snapshotTaskGroup(group) });
 }
 
-export function snapshotFunctionSuitability(snapshot: Pick<OrganizationPlanSnapshot, "taskProfiles">, fn: OrganizationPlanFunction,
+export function snapshotFunctionSuitabilityDetails(snapshot: Pick<OrganizationPlanSnapshot, "taskProfiles">, fn: OrganizationPlanFunction,
   group: OrganizationPlanGroupSnapshot | undefined, personId: string, window?: Interval, date?: string, zone?: string) {
   const parent = group && snapshotTaskGroup(group);
-  return functionSuitability(snapshotFunctionPackage(fn), parent, personId, snapshot.taskProfiles, undefined, window, date, zone);
+  return functionSuitabilityDetails(snapshotFunctionPackage(fn), parent, personId, snapshot.taskProfiles, undefined, window, date, zone);
+}
+
+export function snapshotFunctionSuitability(...args: Parameters<typeof snapshotFunctionSuitabilityDetails>) {
+  return snapshotFunctionSuitabilityDetails(...args).status;
 }
 
 export function functionWorkCoverage(work: ImpactWork | undefined, personId: string, window: Interval | null, occupied: Interval[] = []) {
@@ -437,6 +477,7 @@ type Entry = {
   minimum?: number;
   point?: boolean;
   requiredWindow?: boolean;
+  explicitTaskTime?: boolean;
   staffing?: { people: string[]; window: Interval | null }[];
   staffingRequirement?: boolean;
   appliedAbsenceResponse?: { outcome: "omit" | "restrict" | "alternative"; note?: string };
@@ -456,7 +497,10 @@ function peopleDuring(entry: Entry, interval: Interval) {
 }
 
 function taskSuitability(state: ImpactState, entry: Entry, personId: string) {
-  return entry.ref ? planTaskSuitability(state.taskProfiles, personId, entry.ref, entry.profileCategory, entry.sourceGroupId) : "included";
+  if (entry.excludedAssigneeIds?.includes(personId)) return "excluded";
+  if (!entry.ref) return "included";
+  const fit = planTaskSuitability(state.taskProfiles, personId, entry.ref, entry.profileCategory, entry.sourceGroupId);
+  return fit === "unknown" ? planTaskSuitability(state.taskProfiles, personId, entry.ref, "additional", entry.sourceGroupId) : fit;
 }
 
 function refKey(ref: OrganizationRuleRef): string { return contentKey(ref); }
@@ -569,7 +613,8 @@ function prepare(state: ImpactState, input: ImpactInput) {
       })(),
     }));
     if (actual) people = [];
-    const packageEntries = segments?.length ? segments : [{ key: "", people, window }];
+    const packageEntries = actual ? [{ key: "", people: [...new Set(segments?.flatMap((segment) => segment.people) ?? [])], window, staffing: segments }]
+      : segments?.length ? segments : [{ key: "", people, window }];
     const resolve = (ref: OrganizationContentRef) => state.chainContents?.get(contentKey(ref));
     const steps = pkg.content.flatMap((ref) => organizationChainStepContents(resolve(ref) ?? ref) ?? []);
     const optional = new Map(steps.filter((step) => step.required === false).map((step) => [contentKey(step), step]));
@@ -593,9 +638,10 @@ function prepare(state: ImpactState, input: ImpactInput) {
       !(task.replacesTaskId && open.some((original) => original.id === task.replacesTaskId)));
     const rosterOnly = group?.id === pkg.id && group.functions.length > 0 && group.packagePersonId === undefined;
     const omissionOnly = !tasks.length && (open.length > 0 || (skipped.size > 0 && resolvedTasks.every((task) => skipped.has(contentKey(task.ref)))));
-    if (!omissionOnly && (segments?.length || (!tasks.length && !rosterOnly) || tasks.some((task) => !task.timing && !isFlexible(task) && task.startMinuteOfDay === null))) {
+    if (!omissionOnly && (actual || segments?.length || (!tasks.length && !rosterOnly) || tasks.some((task) => !task.timing && !isFlexible(task) && task.startMinuteOfDay === null))) {
       for (const segment of packageEntries) entries.push({ key: `package:${pkg.id}${segment.key ? `:${segment.key}` : ""}`, title: context,
-        date, window: segment.window, people: segment.people, refs, packageId: pkg.id, groupId, replacements: replacements.filter((rule) => !rule.task) });
+        date, window: segment.window, people: segment.people, staffing: "staffing" in segment ? segments : undefined,
+        refs, packageId: pkg.id, groupId, replacements: replacements.filter((rule) => !rule.task) });
     }
     for (const task of tasks) {
       const key = contentKey(task.ref);
@@ -608,18 +654,19 @@ function prepare(state: ImpactState, input: ImpactInput) {
       const taskWindow = (segment: typeof taskSegments[number]) => segment.key && segments?.length
         ? explicitWindow ? segment.window ? intersection(explicitWindow, segment.window) : null : segment.window
         : explicitWindow ?? segment.window ?? window;
-      if (task.timing || isFlexible(task)) {
+      if (task.timing || isFlexible(task) || actual) {
         const flexible = isFlexible(task);
         const requiredWindow = !flexible || taskStart(task) !== null;
         entries.push({ key: `task:${pkg.id}:${task.fromPackage ? key : task.id}`, task: true, ref: task.ref, refs: [...refs, key],
           title: state.contentTitles?.get(key) ?? "Bibliotheksaufgabe", context: task.context ? `${context}: ${task.context}` : context,
-          date: day, window: requiredWindow ? explicitWindow : task.timing ? null : window,
+          date: day, window: requiredWindow ? explicitWindow ?? (taskStart(task) === null ? window : null) : task.timing ? null : window,
           profileCategory: task.fromPackage ? "regular" : "additional",
           appliedAbsenceResponse: task.appliedAbsenceResponse,
           excludedAssigneeIds: task.excludedAssigneeIds,
           staffing: !task.assignedPersonId && !task.replacementId && !task.needsReassignment && currentSegments?.length ? currentSegments : undefined,
           people: [...new Set(taskSegments.flatMap((segment) => segment.people))], groupId, sourceGroupId: group?.sourceGroupId, packageId: pkg.id, flexible, requiredWindow,
           minimum: task.timing && task.timing.mode !== "flexible" ? task.timing.minimum : undefined, point: task.timing?.mode === "point",
+          explicitTaskTime: Boolean(explicitWindow),
           replacements: replacements.filter((rule) => !rule.task || contentKey(rule.task) === key),
         });
         continue;
@@ -633,7 +680,7 @@ function prepare(state: ImpactState, input: ImpactInput) {
         appliedAbsenceResponse: task.appliedAbsenceResponse,
         excludedAssigneeIds: task.excludedAssigneeIds,
         groupId, sourceGroupId: group?.sourceGroupId, packageId: pkg.id, flexible: task.flexible ?? false,
-        people: segment.people, replacements: replacements.filter((rule) => !rule.task || contentKey(rule.task) === key),
+        people: segment.people, explicitTaskTime: Boolean(explicitWindow), replacements: replacements.filter((rule) => !rule.task || contentKey(rule.task) === key),
       });
     }
   }
@@ -648,26 +695,38 @@ function prepare(state: ImpactState, input: ImpactInput) {
     for (const fn of group.functions) {
       addPackage(fn, `${label} / ${fn.title}`, fn.assignedPersonId ? [fn.assignedPersonId] : [], refs,
         functionAssignmentWindow(group, input.timeZone, undefined, { fn, group, chains: state.chainContents }) ?? window, group.date, group, fn.assignments);
-      if (fn.staffingRequirement) {
+      if (fn.staffingRequirement && !state.actualAssignments) {
         const requiredWindow = windowFor(group.date, fn.staffingRequirement.startMinuteOfDay, fn.staffingRequirement.endMinuteOfDay, input.timeZone);
         const slotWindow = window && requiredWindow ? intersection(window, requiredWindow) : requiredWindow;
-        const staffing = state.actualAssignments ? state.actualAssignments.filter(({ functionId }) => functionId === fn.id).map((assignment) => ({
-          people: [assignment.personId], window: slotWindow ? intersection(slotWindow, assignment.window) : null,
-        })) : fn.assignments?.length ? fn.assignments.map((assignment) => {
+        const staffing = fn.assignments?.length ? fn.assignments.map((assignment) => {
           const assigned = windowFor(taskDate(group, assignment.startMinuteOfDay), assignment.startMinuteOfDay, assignment.endMinuteOfDay, input.timeZone);
           return { people: [assignment.personId], window: assigned && slotWindow ? intersection(assigned, slotWindow) : null };
         }) : fn.assignedPersonId ? [{ people: [fn.assignedPersonId], window: slotWindow }] : undefined;
         entries.push({ key: `staffing:${fn.id}`, title: `Sollbesetzung · ${label} / ${fn.title}`,
           context: "Gleichzeitig erforderliche Funktionsplätze", date: group.date, window: slotWindow,
-          people: state.actualAssignments ? [...new Set(staffing?.flatMap((part) => part.people) ?? [])]
-            : fn.assignedPersonId ? [fn.assignedPersonId] : (fn.assignments ?? []).map(({ personId }) => personId),
+          people: fn.assignedPersonId ? [fn.assignedPersonId] : (fn.assignments ?? []).map(({ personId }) => personId),
           staffing, staffingRequirement: true, minimum: fn.staffingRequirement.count,
           groupId: group.id, packageId: fn.id, refs, replacements: [] });
       }
     }
   }
-  for (const fn of state.plan.ungroupedFunctions) addPackage(fn, fn.title, fn.assignedPersonId ? [fn.assignedPersonId] : [], [], null,
-    input.startDate === input.endDate ? input.startDate : undefined, undefined, fn.assignments);
+  for (const fn of state.plan.ungroupedFunctions) {
+    const window = state.actualAssignments ? functionAssignmentWindow({ date: input.startDate, startMinuteOfDay: null, endMinuteOfDay: null },
+      input.timeZone, undefined, { fn, chains: state.chainContents }) : null;
+    addPackage(fn, fn.title, fn.assignedPersonId ? [fn.assignedPersonId] : [], [], window,
+      state.actualAssignments || input.startDate === input.endDate ? input.startDate : undefined, undefined, fn.assignments);
+  }
+  const functionStaffing = state.actualAssignments && compareFunctionStaffing(state, input, state.actualAssignments).slots;
+  for (const slot of functionStaffing ?? []) {
+    if (!slot.segments.length) continue;
+    const group = state.plan.groups.find(({ functions }) => functions.some(({ id }) => id === slot.id));
+    const staffing = state.actualAssignments!.filter(({ functionId }) => functionId === slot.id)
+      .map(({ personId, window }) => ({ people: [personId], window }));
+    entries.push({ key: `staffing:${slot.id}`, title: `Sollbesetzung · ${slot.title}`, date: slot.date,
+      context: "Gleichzeitig erforderliche Funktionsplätze", window: { start: slot.segments[0].start, end: slot.segments.at(-1)!.end },
+      people: [...new Set(staffing.flatMap(({ people }) => people))], staffing, staffingRequirement: true, minimum: slot.count,
+      packageId: slot.id, groupId: group?.id, refs: [], replacements: [] });
+  }
   const byRef = new Map<string, Entry[]>();
   const byPerson = new Map<string, Entry[]>();
   for (const entry of entries) for (const key of entry.refs) {
@@ -696,7 +755,7 @@ function prepare(state: ImpactState, input: ImpactInput) {
   }
   const prerequisites = (refs: string[]) => (state.rules ?? []).flatMap(({ definition }) =>
     definition.type === "prerequisite_check" && (!definition.scope || refs.includes(refKey(definition.scope))) ? [definition.instruction] : []);
-  return { entries, byRef, byPerson, availability, display, prerequisites, minimumWindows, contractViolations, potentialGaps };
+  return { entries, byRef, byPerson, availability, display, prerequisites, minimumWindows, contractViolations, potentialGaps, functionStaffing };
 }
 
 function fixedDuring(entries: Entry[], interval: Interval) {
@@ -803,8 +862,10 @@ function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interv
     const risks = people.map((id) => ({ id, time: availability(id, interval), overlap: conflict(id) || (!!entry.staffingRequirement && staffingConflict(id)),
       suitability: taskSuitability(state, entry, id) }));
     const capable = risks.filter(({ suitability }) => suitability !== "excluded");
-    const planned = capable.filter(({ suitability, overlap, time }) => suitability === "included" && !overlap && time === "planned").length;
-    const possible = capable.filter(({ id, time }) => time !== "not_planned" && (!entry.minimum || (!confirmedConflict(id) && !staffingConflict(id)))).length;
+    const slot = entry.staffingRequirement && prepared.functionStaffing?.find(({ id }) => id === entry.packageId);
+    const part = slot && slot.segments.find((segment) => covers(segment, interval));
+    const planned = part ? part.covered.length : capable.filter(({ suitability, overlap, time }) => suitability === "included" && !overlap && time === "planned").length;
+    const possible = part ? planned + part.unknown.length : capable.filter(({ id, time }) => time !== "not_planned" && (!entry.minimum || (!confirmedConflict(id) && !staffingConflict(id)))).length;
     const required = entry.minimum ?? 1;
     const confirmed = planned >= required && !restricted;
     const uncertain = restricted || !confirmed && (possible >= required || !entry.minimum && entry.task &&
@@ -814,7 +875,7 @@ function assess(state: ImpactState, prepared: ReturnType<typeof prepare>, interv
       ...(uncertain ? [
       ...(risks.some(({ suitability }) => suitability === "pending") ? ["pending_task_profile" as const] : []),
       ...(risks.some(({ suitability }) => suitability === "unknown") ? ["missing_task_profile" as const] : []),
-      ...(risks.some(({ time }) => time === "unknown") ? ["work_coverage_unknown" as const] : []),
+      ...(part && part.unknown.length || risks.some(({ time }) => time === "unknown") ? ["work_coverage_unknown" as const] : []),
       ] : []),
       ...(risks.some(({ overlap }) => overlap) ? ["overlapping_assignment" as const] : []),
       ...(restricted ? ["care_restricted" as const] : []),
@@ -921,10 +982,12 @@ export function analyzeOrganizationImpact(input: ImpactInput): { findings: Impac
       if (room.size === flexible.length) break;
       if (!range || !covers(range, interval)) continue;
       const date = dateTimeInTimeZone(new Date(interval.start).toISOString(), input.timeZone).date;
-      const busy = new Set(fixedDuring(prepared.entries, interval).flatMap((entry) => peopleDuring(entry, interval)));
+      const fixed = fixedDuring(prepared.entries, interval);
       for (const entry of flexible) {
         if (room.has(entry.key) || (entry.window ? !covers(entry.window, interval) : entry.requiredWindow || (entry.date ? entry.date !== date : date < period.startDate || date > period.endDate))) continue;
-        if (peopleDuring(entry, interval).some((id) => !busy.has(id) && prepared.availability(id, interval) === "planned" && taskSuitability(state, entry, id) === "included")) room.add(entry.key);
+        if (peopleDuring(entry, interval).some((id) => prepared.availability(id, interval) === "planned" && taskSuitability(state, entry, id) === "included" &&
+          !fixed.some((other) => (other.packageId !== entry.packageId || other.explicitTaskTime) && peopleDuring(other, interval).includes(id) &&
+            taskSuitability(state, other, id) !== "excluded"))) room.add(entry.key);
       }
     }
     return room;
@@ -941,7 +1004,7 @@ export function analyzeOrganizationImpact(input: ImpactInput): { findings: Impac
     ];
     return { title: entry.title, context: entry.context, groupId: entry.groupId, packageId: entry.packageId,
       people: prepared.display(entry.people), replacements: entry.replacements, prerequisites: prepared.prerequisites(entry.refs),
-      candidates: gap ? state.people.filter(({ id }) => !entry.people.includes(id) && !entry.excludedAssigneeIds?.includes(id)).map(({ id, name }) => ({
+      candidates: !hasRoom ? state.people.filter(({ id }) => !entry.people.includes(id) && taskSuitability(state, entry, id) !== "excluded").map(({ id, name }) => ({
         id, name, suitability: taskSuitability(state, entry, id),
         availability: prepared.availability(id, entry.window ?? undefined),
         otherAssignments: [...new Set((prepared.byPerson.get(id) ?? []).filter((other) => other.key !== entry.key &&
@@ -962,7 +1025,7 @@ export function analyzeOrganizationImpact(input: ImpactInput): { findings: Impac
     const prior = priorEntries.get(entry.key);
     const old = prior?.flexible && before && input.before ? flexibleAssessment(prior, input.before, before, oldRoom.has(entry.key)) : undefined;
     record(entry.key, next, next.status === "gap" ? !before ? "existing" : old?.status === "gap" ? "continuing" : old?.status === "unknown" ? "uncertain" : "new"
-      : next.status === "unknown" ? "uncertain" : old?.status === "gap" ? "closed" : "movable", entry.window ?? undefined, undefined, old?.people);
+      : next.status === "unknown" ? "uncertain" : "movable", entry.window ?? undefined, undefined, old?.people);
   }
   for (const entry of [...after.entries, ...(before?.entries.filter((item) => !currentEntries.has(item.key)) ?? [])]) {
     if (entry.flexible && currentEntries.has(entry.key)) continue;

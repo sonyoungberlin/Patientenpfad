@@ -1,6 +1,6 @@
 import { addDays, dateTimeInTimeZone, getDateKeyWeekday, getWeekDateKeys } from "./dates";
 import type { OrganizationPlanRegularStaffing, OrganizationPlanSnapshot } from "./organizationPlanSnapshot";
-import { snapshotFunctionSuitability } from "./impactAnalysis";
+import { snapshotFunctionSuitabilityDetails } from "./impactAnalysis";
 import type { PlanningDataResult, PlanningShift } from "./types";
 
 export type RegularStaffingAssignmentInput = {
@@ -17,17 +17,21 @@ export function staffingFunctionOptions(snapshot: OrganizationPlanSnapshot) {
     ...snapshot.ungroupedFunctions.map((fn) => ({ fn, group: undefined, label: fn.title }))];
 }
 
-export function staffingFunctionSuitability(snapshot: OrganizationPlanSnapshot, option: ReturnType<typeof staffingFunctionOptions>[number],
+export function staffingFunctionSuitabilityDetails(snapshot: OrganizationPlanSnapshot, option: ReturnType<typeof staffingFunctionOptions>[number],
   entry: RegularStaffingAssignmentInput, zone: string) {
   const start = Date.parse(entry.startAt);
   const end = Date.parse(entry.endAt);
-  if (!(start < end)) return "unknown";
+  if (!(start < end)) return { status: "unknown" as const, excluded: [], tasks: [] };
   const { date, time } = dateTimeInTimeZone(entry.startAt, zone);
   const minute = Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
   const taskDate = option.group?.startMinuteOfDay != null && option.group.endMinuteOfDay != null &&
     option.group.endMinuteOfDay < option.group.startMinuteOfDay && minute <= option.group.endMinuteOfDay
     ? addDays(date, -1) : date;
-  return snapshotFunctionSuitability(snapshot, option.fn, option.group, entry.personId, { start, end }, taskDate, zone);
+  return snapshotFunctionSuitabilityDetails(snapshot, option.fn, option.group, entry.personId, { start, end }, taskDate, zone);
+}
+
+export function staffingFunctionSuitability(...args: Parameters<typeof staffingFunctionSuitabilityDetails>) {
+  return staffingFunctionSuitabilityDetails(...args).status;
 }
 
 export function isUsableTimeMonkeyWeek(value: PlanningDataResult | null | undefined): value is PlanningDataResult & {

@@ -2,7 +2,9 @@
 
 import { useMemo, useState } from "react";
 import { addDays, dateTimeInTimeZone, formatPlanningDate, getWeekDateKeys, localDateTimeToInstant } from "@/lib/office/planning/dates";
-import { compareRegularStaffingWeek, isUsableTimeMonkeyWeek, staffingFunctionOptions, staffingFunctionSuitability, validateRegularStaffingAssignments, type RegularStaffingAssignmentInput } from "@/lib/office/planning/regularStaffing";
+import { compareRegularStaffingWeek, isUsableTimeMonkeyWeek, staffingFunctionOptions, staffingFunctionSuitabilityDetails, validateRegularStaffingAssignments, type RegularStaffingAssignmentInput } from "@/lib/office/planning/regularStaffing";
+import { snapshotPlanningTasks } from "@/lib/office/planning/impactAnalysis";
+import { contentKey } from "@/lib/practiceOrganization/validation";
 import type { OrganizationPlanRegularStaffing, OrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
 import type { PlanningDataResult, PlanningPerson, PlanningShift } from "@/lib/office/planning/types";
 
@@ -113,25 +115,29 @@ export default function OrganizationPlanStaffingPanel({ sourceWish, savedPlan, p
 
   function functionSelect(segment: SegmentDraft, shift: typeof shifts[number], emptyLabel: string) {
     const options = functionOptions.map((option) => {
-      const suitability = staffingFunctionSuitability(planSnapshot!, option, segment, shift.timeZone);
+      const { status: suitability, excluded, tasks } = staffingFunctionSuitabilityDetails(planSnapshot!, option, segment, shift.timeZone);
+      const excludedKeys = new Set(excluded.map(contentKey));
+      const restrictions = [...new Set(snapshotPlanningTasks(option.fn, option.group)
+        .filter(({ content }) => excludedKeys.has(contentKey(content))).map(({ content }) => content.title))];
       const conflict = assignedSegments.some((other) => other.id !== segment.id && other.personId === segment.personId &&
         (other.sourceShiftId === segment.sourceShiftId || other.functionId !== option.fn.id) &&
         other.startAt < segment.endAt && other.endAt > segment.startAt);
       const reason = suitability === "excluded" ? "Fachlich ausgeschlossen" : suitability === "pending" ? "Eignung zu prüfen"
-        : suitability === "unknown" ? "Eignung unbekannt" : shift.availabilityUnclear ? "Verfügbarkeit unbekannt"
+        : suitability === "unknown" ? tasks.length ? "Eignung unbekannt" : "Eignung unbekannt: keine aufgelöste Aufgabe im Abschnitt" : shift.availabilityUnclear ? "Verfügbarkeit unbekannt"
         : conflict ? "Zeitgleich anderweitig besetzt" : segment.startAt < shift.startAt || segment.endAt > shift.endAt || segment.startAt >= segment.endAt
           ? "Außerhalb des Schichtintervalls" : null;
-      return { id: option.fn.id, label: option.label, reason };
+      return { id: option.fn.id, label: option.label, reason, restrictions };
     });
     const selected = options.find(({ id }) => id === segment.functionId);
-    const uncertain = options.filter(({ reason }) => reason === "Eignung zu prüfen" || reason === "Eignung unbekannt" || reason === "Verfügbarkeit unbekannt");
+    const uncertain = options.filter(({ reason }) => reason?.startsWith("Eignung") || reason === "Verfügbarkeit unbekannt");
     return <>
       <label>Funktion<select value={segment.functionId} onChange={(event) => updateSegment(segment.id, { functionId: event.target.value })}>
         <option value="">{emptyLabel}</option>
         {segment.functionId && (!selected || selected.reason) && <option value={segment.functionId} disabled>{selected?.label ?? "Bisherige Funktion"} · {selected?.reason ?? "Nicht auflösbar"}</option>}
-        {options.filter(({ reason }) => !reason).map(({ id, label }) => <option value={id} key={id}>{label}</option>)}
+        {options.filter(({ reason }) => !reason).map(({ id, label, restrictions }) => <option value={id} key={id}>{label}{restrictions.length ? ` · nicht für ${restrictions.join(", ")}` : ""}</option>)}
       </select></label>
       {selected?.reason && <p className="organization-plan-warning">{selected.reason}</p>}
+      {!!selected?.restrictions.length && <p>Persönlich ausgeschlossen: {selected.restrictions.join(", ")}</p>}
       {uncertain.length > 0 && <details><summary>Eignung oder Verfügbarkeit nicht bestätigt ({uncertain.length})</summary><ul>
         {uncertain.map(({ id, label, reason }) => <li key={id}>{label}: {reason}</li>)}
       </ul></details>}

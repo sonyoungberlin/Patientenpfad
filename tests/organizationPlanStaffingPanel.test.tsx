@@ -15,12 +15,14 @@ const schedule = {
 } satisfies Parameters<typeof createRegularStaffingSnapshot>[0]["schedule"];
 
 const reception = { kind: "process" as const, id: "reception" };
+const vaccination = { kind: "process" as const, id: "vaccination" };
 const wishSnapshot: OrganizationPlanSnapshot = {
   snapshotVersion: 2, workloadBaseline: null, groups: [],
-  taskProfiles: [{ personId: "person-1", included: [reception], excluded: [{ kind: "process", id: "labor" }] }],
+  taskProfiles: [{ personId: "person-1", included: [reception], excluded: [vaccination, { kind: "process", id: "labor" }] }],
   ungroupedFunctions: [
     { id: "function-1", title: "Empfang", sortOrder: 0, assignedPerson: null, suggestedPerson: null, note: "",
-      content: [{ ...reception, title: "Empfang", description: null, version: null, notices: [] }] },
+      content: [{ ...reception, title: "Empfang", description: null, version: null, notices: [] },
+        { ...vaccination, title: "Impfung", description: null, version: null, notices: [] }] },
     { id: "function-2", title: "Labor", sortOrder: 1, assignedPerson: null, suggestedPerson: null, note: "",
       content: [{ kind: "process", id: "labor", title: "Labor", description: null, version: null, notices: [] }] },
     { id: "function-3", title: "Unklar", sortOrder: 2, assignedPerson: null, suggestedPerson: null, note: "", content: [] },
@@ -53,8 +55,10 @@ it("weist TimeMonkey-Zeiten manuell zu, teilt eine Schicht und speichert erst na
 
     const initialSelect = container.querySelector("select")!;
     expect([...initialSelect.options].map(({ value }) => value)).toEqual(["", "function-1"]);
+    expect(initialSelect.options[1].textContent).toContain("nicht für Impfung");
     expect(container.textContent).toContain("Unklar: Eignung unbekannt");
     await choose(initialSelect, "function-1");
+    expect(container.textContent).toContain("Persönlich ausgeschlossen: Impfung");
     await act(async () => button("Aufteilen").click());
     const selects = [...container.querySelectorAll("select")];
     expect(selects).toHaveLength(2);
@@ -72,6 +76,8 @@ it("weist TimeMonkey-Zeiten manuell zu, teilt eine Schicht und speichert erst na
     expect(body.assignments).toHaveLength(2);
     expect(body.assignments.map(({ functionId }: { functionId: string }) => functionId)).toEqual(["function-1", "function-1"]);
     expect(body.assignments[0].endAt).toBe(body.assignments[1].startAt);
+    expect(createRegularStaffingSnapshot({ wishPlanId: "wish-1", wishPlanVersion: 3, confirmedBy: "owner-1", schedule,
+      assignments: body.assignments, functionIds: new Set(["function-1"]), plan: wishSnapshot })?.assignments).toHaveLength(2);
     expect(saved).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root.unmount());

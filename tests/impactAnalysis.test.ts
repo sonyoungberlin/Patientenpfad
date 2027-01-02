@@ -36,6 +36,34 @@ const state = (groups: OrganizationPlanDraft["groups"], rules: ImpactState["rule
 });
 const analyze = (after: ImpactState, before?: ImpactState, date = day) => analyzeOrganizationImpact({ startDate: date, endDate: date, timeZone: "Europe/Berlin", after, before });
 
+it("zählt Teil-Eignung als Funktionsbesetzung und deckt ausgeschlossene Aufgaben nur durch tatsächliche Zuordnung", () => {
+  const vaccine = { kind: "process", id: "impfung" } as const;
+  const sample = { kind: "process", id: "probenannahme" } as const;
+  const patient = { kind: "process", id: "patientenstatus" } as const;
+  const tasks = [vaccine, sample, patient].map((ref) => ({ id: ref.id, ref, fromPackage: true as const, context: "", assignedPersonId: null,
+    startMinuteOfDay: null, endMinuteOfDay: null, timing: ref === vaccine ? { mode: "period" as const, start: 480, end: 600, minimum: 1 }
+      : { mode: "flexible" as const, start: 480, end: 600 } }));
+  const labor = { id: "lab", title: "Labor", note: "", sortOrder: 0, assignedPersonId: null, suggestedPersonId: null,
+    content: [otherRef, vaccine, sample, patient], tasks, staffingRequirement: { count: 1, startMinuteOfDay: 480, endMinuteOfDay: 600 } };
+  const base = state([{ ...group("Labor", []), functions: [labor] }], []);
+  const period = { startDate: day, endDate: day, timeZone: "Europe/Berlin" };
+  const assignment = (personId: string) => ({ personId, functionId: labor.id, window: { start: Date.parse(at("08:00")), end: Date.parse(at("10:00")) } });
+  const after = { ...base, actualAssignments: [assignment("alex")], taskProfiles: [
+    { personId: "alex", included: [otherRef, sample, patient], excluded: [vaccine] },
+    { personId: "bea", included: [otherRef, vaccine, sample, patient], excluded: [] },
+  ] };
+  expect(compareFunctionStaffing(after, period, after.actualAssignments).slots[0].segments).toEqual([expect.objectContaining({ covered: ["alex"] })]);
+  const findings = analyze(after, { ...after, actualAssignments: [] }).findings;
+  expect(findings).toEqual(expect.arrayContaining([
+    expect.objectContaining({ key: "staffing:lab", planned: 1, change: "closed" }),
+    expect.objectContaining({ key: `task:lab:process:${vaccine.id}`, status: "gap", planned: 0, people: ["alex"],
+      candidates: expect.arrayContaining([expect.objectContaining({ id: "bea", suitability: "included" })]) }),
+    ...[sample, patient].map(({ id }) => expect.objectContaining({ key: `task:lab:process:${id}`, change: "movable" })),
+  ]));
+  expect(analyze({ ...after, actualAssignments: [...after.actualAssignments, assignment("bea")] }, after).findings)
+    .toContainEqual(expect.objectContaining({ key: `task:lab:process:${vaccine.id}`, planned: 1, change: "closed" }));
+});
+
 it("übernimmt nur eindeutig gebundene Gruppenaufgaben mit ihrem Aufgabenfenster", () => {
   const blood = { id: "blood", content: [otherRef] };
   const parent = { id: "mfa", sourceGroupId: "mfa", content: [otherRef, taskRef], functions: [blood],
@@ -122,6 +150,10 @@ it("meldet einen offenen Zweig nur als mögliche Lücke und beachtet paketbezoge
   }]]);
   const after = { ...state([clinic], []), chainContents, taskProfiles: [{ personId: "alex", included: [chain], excluded: [],
     chainExclusions: [{ groupId: clinic.id, ref: video }] }] };
+  const scheduledFunction = { content: [chain], tasks: [{ ...clinic.tasks[0], chainScheduled: true as const }] };
+  const process = { kind: "process" as const, id: "process-v1" };
+  expect(functionSuitability(scheduledFunction, clinic, "alex", [{ personId: "alex", included: [process], excluded: [] }], chainContents)).toBe("included");
+  expect(functionSuitability(scheduledFunction, clinic, "alex", [{ personId: "alex", included: [chain], excluded: [process] }], chainContents)).toBe("excluded");
   expect(functionSuitability({ content: [] }, clinic, "alex", after.taskProfiles, chainContents)).toBe("unknown");
   expect(functionSuitability({ content: [], tasks: [{ ...clinic.tasks[0], fromPackage: undefined, chainScheduled: true }] }, clinic,
     "alex", after.taskProfiles, chainContents)).toBe("excluded");

@@ -347,7 +347,7 @@ it("führt USER vom geöffneten Plan über Personalausfall und Umbesetzung zum s
     expect(detailsByTitle(container, "Vollständige Aufgabenliste").open).toBe(false);
     await openDetails(impact);
     expect(impact.textContent).toContain("Telefonische Rückmeldung");
-    expect(impact.textContent).toContain("Eignung und mögliche Ersatzpersonen");
+    expect(impact.textContent).toContain("Mögliche Ersatzpersonen (nicht zugeteilt)");
     expect(impact.textContent).toContain("Vorbereitete Ersatzvorgaben");
     expect(impact.textContent).toContain("Sprechzimmer geschlossen 12:00–14:00");
     expect(container.textContent).toContain("Vorbereitete Ersatzlösung: Rückruf delegieren");
@@ -981,7 +981,7 @@ it("trennt Dienstplanabweichungen von einer ungespeicherten Teamänderung ohne S
     const redeployment = detailsByTitle(container, "Auswirkungen der strategischen Variante");
     await openDetails(redeployment);
     expect(redeployment.textContent).toContain("Neu entstandene Lücken (1)");
-    expect(redeployment.textContent).toContain("mindestens 1 erforderlich; 0 zeitlich belegt");
+    expect(redeployment.textContent).toContain("mindestens 1 erforderlich; 0 bestätigt besetzt");
     expect([...redeployment.querySelectorAll("details")].find((entry) =>
       entry.querySelector("summary")?.textContent?.startsWith("Neu entstandene Lücken"))?.open).toBe(true);
     expect(redeployment.textContent).not.toContain("Geschlossene Lücken");
@@ -1006,7 +1006,7 @@ it("trennt Dienstplanabweichungen von einer ungespeicherten Teamänderung ohne S
     const planningCallCount = fetchMock.mock.calls.filter(([path]) => path.startsWith("/api/office/planning?")).length;
     await act(async () => assigned.click());
     expect(returnedAnalysis.textContent).toContain("Neu entstandene Lücken");
-    expect(returnedAnalysis.textContent).toContain("mindestens 1 erforderlich; 0 zeitlich belegt");
+    expect(returnedAnalysis.textContent).toContain("mindestens 1 erforderlich; 0 bestätigt besetzt");
     expect(returnedAnalysis.textContent).toContain("Schlüssel prüfen");
     expect(fetchMock.mock.calls.filter(([path]) => path.startsWith("/api/office/planning?")).length).toBe(planningCallCount);
     expect(returnedExternal.textContent).toBe(externalBeforeEdit);

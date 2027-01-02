@@ -11,7 +11,7 @@ import { projectOrganizationChain } from "@/lib/practiceOrganization/chainProjec
 import OrganizationPlanTasks, { type PlanReplacementOption } from "./OrganizationPlanTasks";
 import OrganizationPlanImpact from "./OrganizationPlanImpact";
 import OrganizationPlanWorkloadComparison from "./OrganizationPlanWorkloadComparison";
-import { actualRegularAssignments, analyzeOrganizationImpact, compareFunctionStaffing, functionAssignmentWindow, functionSuitability, functionWorkCoverage, impactWorkFromBaseline, planningTaskOverlapsAssignment, projectPlanningTasks, timedFunctionAssignments, type ImpactInput, type ImpactState, type ImpactWorkInterval } from "@/lib/office/planning/impactAnalysis";
+import { actualRegularAssignments, analyzeOrganizationImpact, compareFunctionStaffing, functionAssignmentWindow, functionSuitability, functionSuitabilityDetails, functionWorkCoverage, impactWorkFromBaseline, planningTaskOverlapsAssignment, projectPlanningTasks, regularStaffingWork, timedFunctionAssignments, type ImpactInput, type ImpactState, type ImpactWorkInterval } from "@/lib/office/planning/impactAnalysis";
 import { assumePersonAbsent, variantWork, variantWorkFromSchedule } from "@/lib/office/planning/organizationPlanVariant";
 import { formatOrganizationTaskTime, organizationPlanOptionLabel, organizationTaskCoverageNote } from "@/lib/office/planning/organizationPlanTeamView";
 import OrganizationPlanVariantControls, { type VariantPerson } from "./OrganizationPlanVariantControls";
@@ -430,7 +430,8 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
           } : {}),
           time: formatOrganizationTaskTime(task, groupStart, groupEnd, assignments),
           groupName, areaNames: areaIds.map((id) => areas.get(id) ?? "Bereich nicht auflösbar"),
-          personIds: step && !task.assignedPersonId ? personIds.filter((id) => planTaskSuitability(planProfiles, id, task.ref, "regular", sourceGroupId) !== "excluded") : personIds,
+          personIds: personIds.filter((id) => !task.excludedAssigneeIds?.includes(id) &&
+            planTaskSuitability(planProfiles, id, task.ref, "regular", sourceGroupId) !== "excluded"),
           assignedPersonId: task.assignedPersonId,
           originalPersonIds: originalPeopleByTask.get(taskIdentity) ?? [],
           replacementId: task.replacementId,
@@ -1036,7 +1037,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
       currentWork, userAbsence.personId, userAbsence.startDate, userAbsence.endDate, period.timeZone,
     ), operationalSnapshot) };
     const staffing = draft.baseSnapshot?.regularStaffing;
-    const afterWork = catalog?.canDelete && !staffing ? savedWork : currentWork;
+    const afterWork = staffing ? regularStaffingWork(staffing) : catalog?.canDelete ? savedWork : currentWork;
     const after = editorImpact(afterWork, draft.snapshot);
     return { before, after: staffing ? { ...after, actualAssignments: actualRegularAssignments(staffing) } : after,
       startDate: draft.startDate, endDate: draft.endDate, beforePeriod: draft.basePeriod,
@@ -1062,7 +1063,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     : undefined;
   const actualComparison = useMemo(() => {
     if (!ownerStrategy || strategicStep !== "compare" || variant) return null;
-    const live = variantWorkFromSchedule(scheduleLoading ? null : schedule, period);
+    const live = draft.baseSnapshot?.regularStaffing ? impactInput.after.work : variantWorkFromSchedule(scheduleLoading ? null : schedule, period);
     const assignments = draft.baseSnapshot?.regularStaffing ? actualRegularAssignments(draft.baseSnapshot.regularStaffing)
       : draft.baseSnapshot?.operationalPlan ? timedFunctionAssignments(draft.snapshot, period.timeZone, period.startDate, chainContents) : [];
     return { ...compareFunctionStaffing({ ...impactInput.after, work: live }, period, assignments), hasWork: Boolean(live) };
@@ -1407,27 +1408,33 @@ function FunctionEditor({ fn, group, people, items, profiles, selection, replace
     const candidates = people.map((person) => {
       const occupied = assignments.filter((entry) => entry.functionId !== fn.id && entry.personId === person.id).map(({ window }) => window);
       const conflict = window && occupied.some((part) => part.start < window.end && part.end > window.start);
-      const suitability = functionSuitability(fn, group, person.id, profiles, chains, concrete ? window ?? undefined : undefined, timing.date, timeZone);
+      const { status: suitability, excluded, tasks } = functionSuitabilityDetails(fn, group, person.id, profiles, chains, concrete ? window ?? undefined : undefined, timing.date, timeZone);
+      const restrictions = [...new Set(excluded.map((ref) => {
+        const chain = chains?.get(contentKey({ kind: ref.kind, id: ref.id }));
+        return (chain && organizationChainStepContents(chain)?.find((step) => contentKey(step) === contentKey(ref))?.title) ??
+          items.find((item) => contentKey(item) === contentKey(ref))?.title ?? ref.id;
+      }))];
       const coverage = functionWorkCoverage(concrete ? work : undefined, person.id, window, occupied);
       const partial = concrete && !outside && coverage.status === "partial" ? coverage.segments.filter((part) =>
         functionSuitability(fn, group, person.id, profiles, chains, part, timing.date, timeZone) === "included") : [];
-      return { person, partial, conflict, reason: suitability === "excluded" ? "Fachlich ausgeschlossen" : suitability === "pending" ? "Eignung zu prüfen"
-        : suitability === "unknown" ? "Eignung unbekannt" : conflict ? "Zeitgleich anderweitig besetzt" : outside ? "Außerhalb des Funktionsfensters"
+      return { person, partial, conflict, restrictions, reason: suitability === "excluded" ? "Fachlich ausgeschlossen" : suitability === "pending" ? "Eignung zu prüfen"
+        : suitability === "unknown" ? tasks.length ? "Eignung unbekannt" : "Eignung unbekannt: keine aufgelöste Aufgabe im Abschnitt" : conflict ? "Zeitgleich anderweitig besetzt" : outside ? "Außerhalb des Funktionsfensters"
         : segment && !window ? "Zeitfenster fehlt"
         : !concrete || coverage.status === "full" ? null : coverage.status === "none" ? "Nicht eingeplant"
         : coverage.status === "partial" ? "Nur teilweise verfügbar" : "Verfügbarkeit unbekannt" };
     });
     const selected = candidates.find(({ person }) => person.id === value);
-    const uncertain = candidates.filter(({ reason }) => reason === "Eignung zu prüfen" || reason === "Eignung unbekannt" || reason === "Verfügbarkeit unbekannt");
+    const uncertain = candidates.filter(({ reason }) => reason?.startsWith("Eignung") || reason === "Verfügbarkeit unbekannt");
     const partial = candidates.filter((entry) => entry.partial.length);
     return <>
       <label>{label}<select value={value} onChange={(event) => onSelect(event.target.value)}>
         <option value="">Unbesetzt</option>
         {value && (!selected || selected.reason) && <option value={value} disabled>{selected?.person.name ?? "Bisherige Person"} · {selected?.reason ?? "Nicht auflösbar"}</option>}
-        {candidates.filter(({ reason }) => !reason).map(({ person }) => <option key={person.id} value={person.id}>{person.name}</option>)}
+        {candidates.filter(({ reason }) => !reason).map(({ person, restrictions }) => <option key={person.id} value={person.id}>{person.name}{restrictions.length ? ` · nicht für ${restrictions.join(", ")}` : ""}</option>)}
       </select></label>
       {outside && <p className="organization-plan-warning">Der Abschnitt liegt außerhalb des Funktionsfensters.</p>}
       {selected?.reason && <p className="organization-plan-warning">{selected.person.name}: {selected.reason}</p>}
+      {!!selected?.restrictions.length && <p>{selected.person.name}: persönlich ausgeschlossen für {selected.restrictions.join(", ")}</p>}
       {selected?.conflict && selected.reason !== "Zeitgleich anderweitig besetzt" && <p className="organization-plan-warning">{selected.person.name}: zeitgleich anderweitig besetzt</p>}
       {partial.length > 0 && <details><summary>Passende Teilabschnitte ({partial.length})</summary><ul>{partial.map(({ person, partial: parts }) =>
         <li key={person.id}>{person.name}<ul>{parts.map(({ start, end }) => {

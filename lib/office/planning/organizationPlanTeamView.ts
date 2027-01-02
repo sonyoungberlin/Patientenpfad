@@ -1,7 +1,7 @@
 import { contentKey, contentReference, type OrganizationContentRef } from "@/lib/practiceOrganization/validation";
 import { formatPlanningDate, PLANNING_TIME_ZONE } from "./dates";
 import { organizationPlanTaskKey, planTaskSuitability, type OrganizationPlanFunction, type OrganizationPlanGroupSnapshot, type OrganizationPlanPersonSnapshot, type OrganizationPlanSnapshot, type OrganizationPlanTask } from "./organizationPlanSnapshot";
-import { actualRegularAssignments, planningTaskOverlapsAssignment, planningTaskOverlapsWindow, snapshotPlanningTasks } from "./impactAnalysis";
+import { actualRegularAssignments, competingFunctionWindows, functionWorkCoverage, planningTaskAssignmentWindow, planningTaskOverlapsAssignment, regularStaffingWork, snapshotPlanningTasks } from "./impactAnalysis";
 
 export type OrganizationPlanTeamTask = {
   id: string;
@@ -131,6 +131,8 @@ export function buildOrganizationPlanTeamView({ plan, snapshot, sourceSnapshot, 
 function flattenTasks(snapshot: OrganizationPlanSnapshot, fallbackDate: string): (FlatTask & { assignedToIds?: OrganizationPlanPersonSnapshot[] })[] {
   const tasks: (FlatTask & { assignedToIds?: OrganizationPlanPersonSnapshot[] })[] = [];
   const actual = snapshot.regularStaffing && actualRegularAssignments(snapshot.regularStaffing);
+  const work = snapshot.regularStaffing && regularStaffingWork(snapshot.regularStaffing);
+  const zone = snapshot.regularStaffing?.source.period.timeZone ?? PLANNING_TIME_ZONE;
   const actualPeople = new Map(snapshot.regularStaffing?.people.map((person) => [person.id, person]));
   const append = (pkg: OrganizationPlanFunction | OrganizationPlanGroupSnapshot, packageName: string, date: string, areas: string[], inherited: OrganizationPlanPersonSnapshot[],
     parent?: OrganizationPlanGroupSnapshot) => {
@@ -143,20 +145,32 @@ function flattenTasks(snapshot: OrganizationPlanSnapshot, fallbackDate: string):
     const possibleIds = new Set(entries.filter((task) => task.content.required === false && !task.chainScheduled).map(({ id }) => id));
     for (const task of entries) {
       const input = { ...task, ref: task.content, assignedPersonId: task.assignedPerson?.id ?? null };
-      const candidates = actual && !("functions" in pkg) ? actual.flatMap((assignment) => {
+      const actualCandidates = actual && !("functions" in pkg) ? actual.flatMap((assignment) => {
         const person = actualPeople.get(assignment.personId);
-        return person && assignment.functionId === pkg.id && planningTaskOverlapsWindow(input, assignment.window, timing, PLANNING_TIME_ZONE) ? [person] : [];
-      }) : assignments?.length ? assignments.filter((assignment) => planningTaskOverlapsAssignment(input, assignment, timing, PLANNING_TIME_ZONE)).map(({ person }) => person) : inherited;
-      const people = task.assignedPerson ? [task.assignedPerson] : task.replacementId || task.needsReassignment ? []
-        : [...new Map(candidates.map((person) => [person.id, person])).values()].filter(({ id }) => !task.excludedAssigneeIds?.includes(id) && (!task.content.stepId ||
-          planTaskSuitability(snapshot.taskProfiles, id, task.content, "regular", sourceGroupId) !== "excluded"));
-      const ref = contentReference(task.content);
+        const window = planningTaskAssignmentWindow(input, assignment.window, timing, zone);
+        return person && assignment.functionId === pkg.id && window ? [{ person, window }] : [];
+      }) : undefined;
+      const candidates = actualCandidates ? actualCandidates.map(({ person }) => person)
+        : assignments?.length ? assignments.filter((assignment) => planningTaskOverlapsAssignment(input, assignment, timing, zone)).map(({ person }) => person) : inherited;
+      const assigned = task.assignedPerson ? [task.assignedPerson] : task.replacementId || task.needsReassignment ? []
+        : [...new Map(candidates.map((person) => [person.id, person])).values()];
+      const excluded = assigned.filter(({ id }) => planTaskSuitability(snapshot.taskProfiles, id, task.content, "regular", sourceGroupId) === "excluded");
+      const people = assigned.filter(({ id }) => !task.excludedAssigneeIds?.includes(id) && !excluded.some((person) => person.id === id));
+      const coverageUnconfirmed = actualCandidates && actual && people.filter(({ id }) => {
+        const relevant = actualCandidates.filter(({ person }) => person.id === id);
+        return !relevant.length || relevant.some(({ window }) => functionWorkCoverage(work, id, window,
+          competingFunctionWindows(actual, pkg.id, id)).status !== "full");
+      });
+      const coverageNote = [excluded.length && `Persönlich ausgeschlossen: ${excluded.map(({ name }) => name).join(", ")}`,
+        coverageUnconfirmed && coverageUnconfirmed.length && `Arbeitszeit oder konfliktfreie Abdeckung nicht bestätigt: ${coverageUnconfirmed.map(({ name }) => name).join(", ")}`,
+        !task.assignedPerson && organizationTaskCoverageNote(task, assignments?.map(({ person, ...entry }) => ({ ...entry, personId: person.id })))].filter(Boolean).join(" · ");
+      const ref = task.content;
       const identity = organizationPlanTaskKey(pkg.id, { ...task, ref });
       tasks.push({ id: identity, packageId: pkg.id, taskId: task.id, title: task.content.title, packageName, date, context: task.context, sourceGroupId,
         ...(task.content.processId ? { processHref: `/practice/catalog/${encodeURIComponent(task.content.processId)}` } : {}),
         ...(task.content.required === false && !task.chainScheduled || task.replacesTaskId && possibleIds.has(task.replacesTaskId) ? { possible: true as const } : {}),
         profileCategory: task.fromPackage ? "regular" : "additional",
-        coverageNote: task.assignedPerson ? undefined : organizationTaskCoverageNote(task, assignments?.map(({ person, ...entry }) => ({ ...entry, personId: person.id }))),
+        coverageNote: coverageNote || undefined,
         time: formatOrganizationTaskTime(task, groupStart, groupEnd, assignments), areas, assignedTo: people.map(({ name }) => name), assignedToIds: people, sourceAssignees: [],
         change: "unchanged", replacement: Boolean(task.replacementId),
         ...(task.appliedAbsenceResponse ? { appliedAbsenceResponse: { outcome: task.appliedAbsenceResponse.outcome, ...(task.appliedAbsenceResponse.note ? { note: task.appliedAbsenceResponse.note } : {}) } } : {}),

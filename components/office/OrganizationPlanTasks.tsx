@@ -50,8 +50,10 @@ export default function OrganizationPlanTasks({ id, sourceGroupId, content, entr
   const visible = projected ? resolved.filter((task) => projected.has(taskKey(task))) : resolved;
   const tasks = [...visible.filter((task) => task.fromPackage), ...visible.filter((task) => !task.fromPackage)];
   const applicableRules = replacements.filter(({ task }) => !task || tasks.some((entry) => !entry.replacementId && contentKey(entry.ref) === contentKey(task)));
-  const suitability = (task: OrganizationPlanTaskInput, personId: string) =>
-    planTaskSuitability(profiles, personId, task.ref, task.fromPackage ? "regular" : "additional", sourceGroupId);
+  const suitability = (task: OrganizationPlanTaskInput, personId: string) => {
+    const ref = steps.get(contentKey(task.ref)) ?? task.ref;
+    return planTaskSuitability(profiles, personId, ref, task.fromPackage ? "regular" : "additional", sourceGroupId);
+  };
   const statuses = (task: OrganizationPlanTaskInput) => {
     const effective = projected?.get(taskKey(task)) ?? task;
     const ids = task.assignedPersonId ? [task.assignedPersonId] : task.replacementId || task.needsReassignment ? []
