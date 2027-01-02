@@ -1,4 +1,4 @@
-import { contentKey, parseTaskTimingAssignments, resolveGroupContent, type OrganizationContentRef, type OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
+import { contentKey, parseTaskTimingAssignments, resolveGroupContent, resolveSlotContent, type OrganizationContentRef, type OrganizationTemplateStructure } from "@/lib/practiceOrganization/validation";
 import type { OrganizationPlanDraft, OrganizationPlanDraftFunctionInput, OrganizationPlanTaskInput } from "./organizationPlanSnapshot";
 
 type Person = { id: string };
@@ -76,7 +76,7 @@ export function materializeStandardOrganization({ startDate, endDate, templates,
           startMinuteOfDay: source.startMinuteOfDay, endMinuteOfDay: source.endMinuteOfDay,
           areaIds: source.areaIds.filter((id) => areaIds.has(id)), personIds: source.personIds.filter((id) => personIds.has(id)),
           note: "", content, tasks: materializeTaskTimings(source.taskTimings, source.content, content, createId),
-          functions: placement.functions.map((slot) => materializeFunction(slot, template, personIds, createId)),
+          functions: placement.functions.map((slot) => materializeFunction(slot, template, personIds, createId, content)),
         });
       }
       if (template.structure.ungroupedFunctions.length) {
@@ -103,8 +103,9 @@ function materializeFunction(
   template: StandardOrganizationTemplate,
   personIds: Set<string>,
   createId: () => string,
+  packageContent?: OrganizationContentRef[],
 ): OrganizationPlanDraftFunctionInput {
-  const content = slot.blockIds.map((id) => ({ kind: "block" as const, id }));
+  const content = resolveSlotContent(slot, packageContent);
   return {
     id: createId(), title: slot.title, sortOrder: slot.sortOrder,
     ...(slot.staffingRequirement ? { staffingRequirement: slot.staffingRequirement } : {}),

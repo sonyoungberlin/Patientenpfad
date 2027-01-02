@@ -44,12 +44,13 @@ function Standards({ standards }: { standards: NonNullable<OrganizationLibraryIt
   </ul> : <p>Keine veröffentlichten Praxisstandards.</p>;
 }
 
-export default function OrganizationContentPicker({ label, library, selected, excluded = [], disabled, onChange }: {
+export default function OrganizationContentPicker({ label, library, selected, excluded = [], disabled, onChange, packageOnly = false }: {
   label: string;
   library: OrganizationLibraryItem[];
   selected: OrganizationContentRef[];
   excluded?: OrganizationContentRef[];
   disabled: boolean;
+  packageOnly?: boolean;
   onChange: (refs: OrganizationContentRef[]) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -58,7 +59,8 @@ export default function OrganizationContentPicker({ label, library, selected, ex
   const byKey = new Map(library.map((item) => [contentVersionKey(item), item]));
   const occupied = new Set([...selected, ...excluded].map(contentKey));
   const search = query.trim().toLocaleLowerCase("de");
-  const available = library.filter((item) => (item.kind === "process" || item.kind === "chain" && !item.stepId) && item.selectable && !occupied.has(contentKey(item)));
+  const available = library.filter((item) => (packageOnly ? item.availableForPlan :
+    (item.kind === "process" || item.kind === "chain" && !item.stepId) && item.selectable) && !occupied.has(contentKey(item)));
   const categories = [...new Set(available.flatMap((item) => item.categories ?? []))].sort((left, right) => left.localeCompare(right, "de"));
   const effectiveCategory = category === "__none__" || categories.includes(category) ? category : "";
   const options = available.filter((item) => (!effectiveCategory || (effectiveCategory === "__none__" ? !item.categories?.length : item.categories?.includes(effectiveCategory))) &&

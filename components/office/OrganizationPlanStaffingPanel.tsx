@@ -133,8 +133,10 @@ export default function OrganizationPlanStaffingPanel({ sourceWish, savedPlan, p
     return <>
       <label>Funktion<select value={segment.functionId} onChange={(event) => updateSegment(segment.id, { functionId: event.target.value })}>
         <option value="">{emptyLabel}</option>
-        {segment.functionId && (!selected || selected.reason) && <option value={segment.functionId} disabled>{selected?.label ?? "Bisherige Funktion"} · {selected?.reason ?? "Nicht auflösbar"}</option>}
-        {options.filter(({ reason }) => !reason).map(({ id, label, restrictions }) => <option value={id} key={id}>{label}{restrictions.length ? ` · nicht für ${restrictions.join(", ")}` : ""}</option>)}
+        {segment.functionId && !selected && <option value={segment.functionId} disabled>Bisherige Funktion · Nicht auflösbar</option>}
+        {options.filter(({ id, reason }) => !reason || id === segment.functionId).map(({ id, label, reason, restrictions }) => <option value={id} key={id} disabled={!!reason}>
+          {label}{reason ? ` · ${reason}` : restrictions.length ? ` · nicht für ${restrictions.join(", ")}` : ""}
+        </option>)}
       </select></label>
       {selected?.reason && <p className="organization-plan-warning">{selected.reason}</p>}
       {!!selected?.restrictions.length && <p>Persönlich ausgeschlossen: {selected.restrictions.join(", ")}</p>}

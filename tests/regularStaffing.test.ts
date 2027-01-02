@@ -35,7 +35,8 @@ describe("Reguläre Personalbesetzung", () => {
       planGroup("Ärzte", [doctor], [slot("Ärztlicher Dienst", 540, 1050)]),
       planGroup("Mehrdeutig", [reception], [slot("Parallel 1", 480, 840), slot("Parallel 2", 540, 840)]),
     ], taskProfiles: [{ personId: "person-1", included: [reception, assistance, laboratory, doctor], excluded: [] }] };
-    const options = staffingFunctionOptions(plan);
+    const sorted = staffingFunctionOptions(plan);
+    const options = plan.groups.flatMap(({ functions }) => functions.map(({ id }) => sorted.find(({ fn }) => fn.id === id)!));
     expect(options.map(({ fn, group }) => snapshotPlanningTasks(fn, group).map(({ content }) => content.id))).toEqual([
       [reception.id], [reception.id], [laboratory.id], [assistance.id], [assistance.id], [doctor.id], [], [],
     ]);
@@ -55,6 +56,13 @@ describe("Reguläre Personalbesetzung", () => {
     expect(team.members.flatMap(({ tasks }) => tasks)).toEqual([expect.objectContaining({ title: reception.title, packageName: "Rezeption · Rezeption Früh" })]);
     expect(plan.groups[0].functions.every(({ content }) => content.length === 0)).toBe(true);
     expect(snapshotPlanningTasks(plan.groups[3], plan.groups[3])).toHaveLength(1);
+    const friday = { ...plan.groups[1], date: "2027-01-01", functions: [slot("Labor", 540, 780)] };
+    const monday = { ...plan.groups[1], functions: [slot("Labor", 720, 900), slot("Labor", 540, 720)] };
+    const repeated = staffingFunctionOptions({ ...plan, groups: [friday, monday] });
+    expect(repeated.map(({ label }) => label)).toEqual([
+      "Montag, 28.12.2026 · MFA/Labor · Labor", "Montag, 28.12.2026 · MFA/Labor · Labor", "Freitag, 01.01.2027 · MFA/Labor · Labor",
+    ]);
+    expect(repeated.map(({ fn }) => fn.staffingRequirement?.startMinuteOfDay)).toEqual([540, 720, 540]);
   });
 
   it("nimmt nur eine explizit als unvollständig markierte TimeMonkey-Woche an", () => {

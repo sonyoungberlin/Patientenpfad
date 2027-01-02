@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { addDays, dateTimeInTimeZone, formatPlanningDate, PLANNING_TIME_ZONE } from "@/lib/office/planning/dates";
 import type { PlanningDataResult } from "@/lib/office/planning/types";
-import { contentKey, contentReference, contentVersionKey, formatClockTime, parseReplacements, resolveGroupContent, type OrganizationContentRef, type OrganizationTemplateStructure, type OrganizationWorkTimeFrame } from "@/lib/practiceOrganization/validation";
+import { contentKey, contentReference, contentVersionKey, formatClockTime, parseReplacements, resolveGroupContent, resolveSlotContent, type OrganizationContentRef, type OrganizationTemplateStructure, type OrganizationWorkTimeFrame } from "@/lib/practiceOrganization/validation";
 import { organizationContentLabel } from "@/components/practice/OrganizationContentPicker";
 import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
 import { createOrganizationPlanAssignmentBaseline, ORGANIZATION_PLAN_SNAPSHOT_VERSION, organizationChainStepContents, organizationPlanTaskKey, packageTaskInputs, planTaskSuitability, validDateKey, type OrganizationPlanBaselineAction, type OrganizationPlanDraft, type OrganizationPlanDraftFunctionInput, type OrganizationPlanSnapshot, type OrganizationPlanStrategicVariant, type OrganizationPlanTask, type OrganizationPlanTaskInput, type OrganizationPlanTaskProfile, type OrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanSnapshot";
@@ -121,7 +121,7 @@ function templateDraft(template: Template, catalog: Catalog, date: string): Draf
       ...(slot.staffingRequirement ? { staffingRequirement: slot.staffingRequirement } : {}),
       assignedPersonId: slot.assignedPersonId && catalog.people.some((person) => person.id === slot.assignedPersonId) ? slot.assignedPersonId : null,
       suggestedPersonId: catalog.people.some((person) => person.id === slot.suggestedPersonId) ? slot.suggestedPersonId : null, note: "",
-      content: slot.blockIds.map((id) => ({ kind: "block" as const, id })),
+      content: resolveSlotContent(slot, shared),
       tasks: slotTimingTasks(slot),
       originTemplate: { templateId: template.id, slotId: slot.id },
     }));

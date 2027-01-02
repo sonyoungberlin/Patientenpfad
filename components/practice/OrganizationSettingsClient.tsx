@@ -3,7 +3,7 @@
 import { organizationChainStepContents } from "@/lib/office/planning/organizationPlanSnapshot";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { contentKey, parseReplacements, parseTaskTimingAssignments, type OrganizationContentRef, type OrganizationFunctionSlot, type OrganizationReplacement, type OrganizationRuleDefinition, type OrganizationRuleRef, type OrganizationTemplateStructure, type TaskTimingAssignment } from "@/lib/practiceOrganization/validation";
+import { contentKey, contentVersionKey, parseReplacements, parseTaskTimingAssignments, resolveGroupContent, type OrganizationContentRef, type OrganizationFunctionSlot, type OrganizationReplacement, type OrganizationRuleDefinition, type OrganizationRuleRef, type OrganizationTemplateStructure, type TaskTimingAssignment } from "@/lib/practiceOrganization/validation";
 import type { OrganizationLibraryItem } from "@/lib/practiceOrganization/library";
 import type { TaskProfile } from "@/lib/practiceOrganization/taskProfile";
 import OrganizationContentPicker, { organizationContentLabel } from "./OrganizationContentPicker";
@@ -654,6 +654,9 @@ function TemplateEditor({ template, groups, areas, library, people, busy, absenc
 
   function renderSlot(slot: OrganizationFunctionSlot, groupId: string | null) {
     const staffing = slot.staffingRequirement;
+    const placement = structure.groups.find((entry) => entry.groupId === groupId);
+    const group = groups.find(({ id }) => id === groupId);
+    const packageKeys = new Set(placement && group ? resolveGroupContent(group.content_refs, placement).map(contentVersionKey) : []);
     const slotPeople = activeAndRetained(people, [slot.assignedPersonId, slot.suggestedPersonId].filter((id): id is string => Boolean(id)));
     if (absenceOnly) return <fieldset key={slot.id}>
       <legend>{slot.title}</legend>
@@ -675,6 +678,9 @@ function TemplateEditor({ template, groups, areas, library, people, busy, absenc
           onChange={(event) => changeSlot(groupId, slot.id, { staffingRequirement: { ...staffing, endMinuteOfDay: timeToMinute(event.target.value) ?? -1 } })} /></label>
       </fieldset>}
       {slot.blockIds.length > 0 && <p role="status">Diese Funktion enthält bisherige Organisationsbausteine.</p>}
+      {placement && group && <OrganizationContentPicker label="Konkrete Aufgaben aus dem Paket" packageOnly
+        library={library.filter((item) => packageKeys.has(contentVersionKey(item)))} selected={slot.selectedContent ?? []} disabled={busy}
+        onChange={(selectedContent) => changeSlot(groupId, slot.id, { selectedContent })} />}
       <label>Optionale Personenvorgabe
         <select value={slot.suggestedPersonId ?? ""} onChange={(event) => changeSlot(groupId, slot.id, { suggestedPersonId: event.target.value || null })} disabled={busy}>
           <option value="">Keine Vorgabe</option>

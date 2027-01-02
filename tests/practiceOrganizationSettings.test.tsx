@@ -45,7 +45,7 @@ const settings = {
   } }],
   rules: [] as RuleFixture[],
   library: [
-    { id: "process-1", kind: "process", title: "Vorbereitung", version: 2, selectable: true, notices: [] },
+    { id: "process-1", kind: "process", title: "Vorbereitung", version: 2, selectable: true, availableForPlan: true, notices: [] },
     { id: "process-2", kind: "process", title: "Material prüfen", version: 1, selectable: true, notices: [] },
     { id: "old-process", kind: "process", title: "Vorbereitung alt", version: 1, selectable: false, notices: ["Ersetzt"] },
     { id: "block-1", kind: "block", title: "Material", selectable: true, notices: [] },
@@ -296,6 +296,31 @@ describe("Organisationsverwaltung im DOM", () => {
     const body = JSON.parse(fetchMock.mock.calls.find(([path, options]) => path === "/api/practice/organization" && options.method === "POST")[1].body);
     expect(body.structure).toMatchObject({ version: 3, standardWeekdays: [1], ungroupedFunctions: [{ assignedPersonId: "person-1", suggestedPersonId: null,
       staffingRequirement: { count: 2, startMinuteOfDay: 480, endMinuteOfDay: 720 } }] });
+  });
+
+  it("speichert konkrete Aufgaben aus dem Paket am gruppierten Funktionsplatz", async () => {
+    await openSection("Schichtplanung");
+    const form = container.querySelector<HTMLFormElement>(".practice-organization-template-editor")!;
+    const labelByText = (text: string) => Array.from(form.querySelectorAll("label")).find((label) => label.textContent?.trim() === text)!;
+    await act(async () => {
+      setInput(form.querySelector<HTMLInputElement>("input[name=title]")!, "Laborwoche");
+      labelByText("Laborteam").querySelector<HTMLInputElement>("input")!.click();
+      setInput(labelByText("Funktionsplatz").querySelector<HTMLInputElement>("input")!, "Labor");
+    });
+    const target = Array.from(form.querySelectorAll("select")).find((source) => Array.from(source.options).some((option) => option.value === "labor"))!;
+    await act(async () => select(target, "labor"));
+    const button = (parent: Element, text: string) => Array.from(parent.querySelectorAll("button")).find((item) => item.textContent === text)!;
+    await act(async () => button(form, "Funktionsplatz hinzufügen").click());
+    const picker = form.querySelector(".practice-organization-slot .practice-organization-content")!;
+    const source = picker.querySelector("select")!;
+    expect(Array.from(source.options, (option) => option.value)).toEqual(["", "process:process-1"]);
+    await act(async () => select(source, "process:process-1"));
+    await act(async () => button(picker, "Inhalt hinzufügen").click());
+    await act(async () => form.requestSubmit());
+    const [, options] = fetchMock.mock.calls.find(([path, options]) => path === "/api/practice/organization" && options.method === "POST")!;
+    expect(JSON.parse(options.body).structure.groups).toEqual([expect.objectContaining({ groupId: "labor", functions: [expect.objectContaining({
+      title: "Labor", selectedContent: [{ kind: "process", id: "process-1" }],
+    })] })]);
   });
 
   it("filtert verfügbare Quellen und sendet die geänderte Reihenfolge ohne entfernten Inhalt", async () => {

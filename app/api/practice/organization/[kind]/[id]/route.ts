@@ -18,6 +18,7 @@ import {
   parseTimeWindow,
   parseWorkTimeFrame,
   validateTemplateStructure,
+  validateTemplateTaskSelections,
   type OrganizationFunctionSlot,
   type OrganizationRuleDefinition,
   type OrganizationRuleRef,
@@ -558,11 +559,12 @@ async function hasTemplateReferences(practiceId: string, structure: Organization
       ...(slot.assignedPersonId ? [`assigned:${slot.id}:${slot.assignedPersonId}`] : []),
     ]) : []);
   const [groups, blocks, people] = await Promise.all([
-    groupIds.length ? prisma.practiceOrganizationGroup.findMany({ where: { practice_id: practiceId, id: { in: groupIds } }, select: { id: true, archived_at: true } }) : [],
+    groupIds.length ? prisma.practiceOrganizationGroup.findMany({ where: { practice_id: practiceId, id: { in: groupIds } }, select: { id: true, archived_at: true, content_refs: true } }) : [],
     blockIds.length ? prisma.practiceOrganizationBlock.findMany({ where: { practice_id: practiceId, id: { in: blockIds } }, select: { id: true, archived_at: true } }) : [],
     personIds.length ? prisma.practicePlanningPerson.findMany({ where: { practice_id: practiceId, id: { in: personIds } }, select: { id: true, archived_at: true } }) : [],
   ]);
   return groups.length === groupIds.length && groups.every((group) => !group.archived_at || retainedGroupIds.includes(group.id)) &&
+    validateTemplateTaskSelections(structure, groups) &&
     blocks.length === blockIds.length && blocks.every((block) => !block.archived_at ||
       blockReferences.filter((reference) => reference.id === block.id).every((reference) => retainedBlockKeys.has(reference.key))) &&
     people.length === personIds.length && people.every((person) => !person.archived_at ||

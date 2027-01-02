@@ -15,6 +15,7 @@ import {
   parseTimeWindow,
   parseWorkTimeFrame,
   validateTemplateStructure,
+  validateTemplateTaskSelections,
 } from "@/lib/practiceOrganization/validation";
 
 const PERSON_COLORS = ["#246b8e", "#28766d", "#a65351", "#66558a", "#8a641e", "#496f3a", "#a14f76", "#526779"];
@@ -273,11 +274,11 @@ async function hasTemplateReferences(practiceId: string, structure: NonNullable<
   const personIds = [...new Set([...structure.groups.flatMap((group) => group.functions), ...structure.ungroupedFunctions]
     .flatMap((slot) => [slot.suggestedPersonId, slot.assignedPersonId].filter((id): id is string => Boolean(id))))];
   const [groups, blocks, people] = await Promise.all([
-    groupIds.length ? prisma.practiceOrganizationGroup.findMany({ where: { practice_id: practiceId, id: { in: groupIds }, archived_at: null }, select: { id: true } }) : [],
+    groupIds.length ? prisma.practiceOrganizationGroup.findMany({ where: { practice_id: practiceId, id: { in: groupIds }, archived_at: null }, select: { id: true, content_refs: true } }) : [],
     blockIds.length ? prisma.practiceOrganizationBlock.findMany({ where: { practice_id: practiceId, id: { in: blockIds }, archived_at: null }, select: { id: true } }) : [],
     hasPeople(practiceId, personIds),
   ]);
-  return groups.length === groupIds.length && blocks.length === blockIds.length && people;
+  return groups.length === groupIds.length && blocks.length === blockIds.length && people && validateTemplateTaskSelections(structure, groups);
 }
 
 function parseDescription(value: unknown): string | null | undefined {

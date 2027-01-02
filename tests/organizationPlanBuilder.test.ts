@@ -209,10 +209,12 @@ describe("Organisationsplan-Snapshotbuilder", () => {
       content: Array.from({ length: Number(count) }, (_, taskIndex) => ({ kind: "process" as const, id: `process-${index}-${taskIndex}` })),
     }));
     const slotNames = [["Rezeption Früh", "Rezeption Spät"], ["Labor", "Assistenz Früh", "Assistenz Spät"], ["Ärztlicher Dienst"]];
+    const labTasks = groups[1].content.slice(0, 2);
     const template = { id: "weekly-template", title: "Musterplan", description: null, structure: { version: 3 as const,
       standardWeekdays: [1, 2, 3, 4, 5], ungroupedFunctions: [], groups: groups.map((group, index) => ({ groupId: group.id,
         sortOrder: index, sharedBlockIds: [], functions: slotNames[index].map((title, slotIndex) => ({
           id: `slot-${index}-${slotIndex}`, title, blockIds: [], sortOrder: slotIndex, suggestedPersonId: null,
+          ...(title === "Labor" ? { selectedContent: labTasks } : {}),
           staffingRequirement: { count: 1, startMinuteOfDay: 480, endMinuteOfDay: 720 },
         })),
       })),
@@ -226,7 +228,8 @@ describe("Organisationsplan-Snapshotbuilder", () => {
         title: "Arbeitsstandard", criteria: [], implementation: "Ausführlicher Standard. ".repeat(90),
       })),
     }))));
-    const materialize = (endDate: string) => materializeStandardOrganization({ startDate, endDate, groups, areas: [], people: [], templates: [template] })!;
+    const parsed = { ...template, structure: validateTemplateStructure(template.structure)! };
+    const materialize = (endDate: string) => materializeStandardOrganization({ startDate, endDate, groups, areas: [], people: [], templates: [parsed] })!;
     expect(await build(materialize(startDate), { startDate, endDate: startDate, sourceTemplateId: template.id })).not.toBeNull();
     const week = materialize(endDate);
     for (const sourceTemplateId of [template.id, undefined]) {
@@ -239,7 +242,11 @@ describe("Organisationsplan-Snapshotbuilder", () => {
         Array.from({ length: 5 }, () => groups.map(({ content }) => content.map(({ id }) => id))).flat(),
       );
       expect(saved?.groups.flatMap(({ functions }) => functions)).toHaveLength(30);
-      expect(saved?.groups.flatMap(({ functions }) => functions).every(({ assignedPerson, content }) => !assignedPerson && !content.length)).toBe(true);
+      const functions = saved!.groups.flatMap((group) => group.functions);
+      expect(functions.every(({ assignedPerson }) => !assignedPerson)).toBe(true);
+      expect(functions.filter(({ title }) => title === "Labor").map(({ content }) => content.map(({ id }) => id)))
+        .toEqual(Array.from({ length: 5 }, () => labTasks.map(({ id }) => id)));
+      expect(functions.filter(({ title }) => title !== "Labor").every(({ content }) => !content.length)).toBe(true);
     }
   });
 

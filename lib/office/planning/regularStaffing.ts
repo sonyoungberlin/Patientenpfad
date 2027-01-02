@@ -1,4 +1,4 @@
-import { addDays, dateTimeInTimeZone, getDateKeyWeekday, getWeekDateKeys } from "./dates";
+import { addDays, dateTimeInTimeZone, formatPlanningDate, getDateKeyWeekday, getWeekDateKeys } from "./dates";
 import type { OrganizationPlanRegularStaffing, OrganizationPlanSnapshot } from "./organizationPlanSnapshot";
 import { snapshotFunctionSuitabilityDetails } from "./impactAnalysis";
 import type { PlanningDataResult, PlanningShift } from "./types";
@@ -13,8 +13,14 @@ export type RegularStaffingAssignmentInput = {
 };
 
 export function staffingFunctionOptions(snapshot: OrganizationPlanSnapshot) {
-  return [...snapshot.groups.flatMap((group) => group.functions.map((fn) => ({ fn, group, label: `${group.name} · ${fn.title}` }))),
-    ...snapshot.ungroupedFunctions.map((fn) => ({ fn, group: undefined, label: fn.title }))];
+  const dated = snapshot.groups.flatMap((group) => {
+    const date = formatPlanningDate(group.date, { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric" });
+    return group.functions.map((fn) => ({ fn, group, label: `${date} · ${group.name} · ${fn.title}` }));
+  }).sort((left, right) => left.group.date.localeCompare(right.group.date) ||
+    (left.fn.staffingRequirement?.startMinuteOfDay ?? left.group.startMinuteOfDay ?? 1440) -
+    (right.fn.staffingRequirement?.startMinuteOfDay ?? right.group.startMinuteOfDay ?? 1440) ||
+    left.group.sortOrder - right.group.sortOrder || left.fn.sortOrder - right.fn.sortOrder);
+  return [...dated, ...snapshot.ungroupedFunctions.map((fn) => ({ fn, group: undefined, label: fn.title }))];
 }
 
 export function staffingFunctionSuitabilityDetails(snapshot: OrganizationPlanSnapshot, option: ReturnType<typeof staffingFunctionOptions>[number],

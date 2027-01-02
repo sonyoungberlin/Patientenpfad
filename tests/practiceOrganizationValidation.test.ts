@@ -6,7 +6,27 @@ import {
   parseWorkTimeFrame,
   resolveGroupContent,
   validateTemplateStructure,
+  validateTemplateTaskSelections,
 } from "@/lib/practiceOrganization/validation";
+
+it("akzeptiert nur konkrete Aufgaben aus der effektiven Paketfassung einer Vorlagenfunktion", () => {
+  const chain = { kind: "chain", id: "collection" };
+  const process = { kind: "case-profile", id: "sample-intake", standardEntryId: "standard-2" };
+  const groups = [{ id: "lab", content_refs: [chain, process] }];
+  const template = (selectedContent: unknown[], omittedContent: unknown[] = []) => validateTemplateStructure({
+    version: 3, standardWeekdays: [1, 2, 3, 4, 5], ungroupedFunctions: [], groups: [{
+      groupId: "lab", sortOrder: 0, sharedBlockIds: [], omittedContent,
+      functions: [{ id: "lab-slot", title: "Labor", sortOrder: 0, blockIds: [], selectedContent }],
+    }],
+  })!;
+  const valid = template([chain, process]);
+  expect(valid.groups[0].functions[0].selectedContent).toEqual([chain, process]);
+  expect(validateTemplateTaskSelections(valid, groups)).toBe(true);
+  expect(validateTemplateTaskSelections(template([{ ...process, standardEntryId: "standard-1" }]), groups)).toBe(false);
+  expect(validateTemplateTaskSelections(template([{ ...chain, id: "other-chain" }]), groups)).toBe(false);
+  expect(validateTemplateTaskSelections(template([chain], [chain]), groups)).toBe(false);
+  expect(validateTemplateTaskSelections(template([]), groups)).toBe(true);
+});
 
 describe("Organisationsgrundlagen-Validierung", () => {
   it("akzeptiert ausdrücklich vorbereitete Ausfallantworten ohne Ersatzaktion", () => {

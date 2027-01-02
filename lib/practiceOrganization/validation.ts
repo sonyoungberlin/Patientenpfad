@@ -196,6 +196,7 @@ export type OrganizationStaffingRequirement = {
 };
 
 export type OrganizationFunctionSlot = {
+  selectedContent?: OrganizationContentRef[];
   taskTimings?: TaskTimingAssignment[];
   staffingRequirement?: OrganizationStaffingRequirement;
   id: string;
@@ -283,7 +284,7 @@ export function validateTemplateStructure(value: unknown): OrganizationTemplateS
     groupIds.add(entry.groupId);
     const sortOrder = parseSortOrder(entry.sortOrder);
     const sharedBlockIds = parseIdList(entry.sharedBlockIds, 100);
-    const functions = validateFunctionSlots(entry.functions, functionIds);
+    const functions = validateFunctionSlots(entry.functions, functionIds, true);
     if (sortOrder === null || !sharedBlockIds || !functions) return null;
     const placement: OrganizationTemplateGroup = { groupId: entry.groupId, sortOrder, sharedBlockIds, functions };
     if (value.version >= 2) {
@@ -315,9 +316,28 @@ export function resolveGroupContent(defaults: OrganizationContentRef[], placemen
   return [...selected.values()];
 }
 
+export function resolveSlotContent(slot: OrganizationFunctionSlot, packageContent: OrganizationContentRef[] = []): OrganizationContentRef[] {
+  const available = new Set(packageContent.map(contentVersionKey));
+  const content = new Map<string, OrganizationContentRef>(slot.blockIds.map((id) => [`block:${id}`, { kind: "block", id }]));
+  for (const ref of slot.selectedContent ?? []) if (available.has(contentVersionKey(ref))) content.set(contentKey(ref), ref);
+  return [...content.values()];
+}
+
+export function validateTemplateTaskSelections(structure: OrganizationTemplateStructure, groups: { id: string; content_refs: unknown }[]): boolean {
+  return structure.groups.every((placement) => {
+    const selected = placement.functions.flatMap((slot) => slot.selectedContent ?? []);
+    if (!selected.length) return true;
+    const group = groups.find(({ id }) => id === placement.groupId);
+    if (!group) return false;
+    const available = new Set(resolveGroupContent(parseContentRefs(group.content_refs) ?? [], placement).map(contentVersionKey));
+    return selected.every((ref) => available.has(contentVersionKey(ref)));
+  });
+}
+
 function validateFunctionSlots(
   value: unknown,
   usedIds: Set<string>,
+  allowSelectedContent = false,
 ): OrganizationFunctionSlot[] | null {
   if (!Array.isArray(value) || value.length > 100) return null;
   const functions: OrganizationFunctionSlot[] = [];
@@ -327,6 +347,7 @@ function validateFunctionSlots(
     usedIds.add(entry.id);
     const title = parseLabel(entry.title);
     const blockIds = parseIdList(entry.blockIds, 100);
+    const selectedContent = entry.selectedContent === undefined ? [] : allowSelectedContent ? parseContentRefs(entry.selectedContent) : null;
     const sortOrder = parseSortOrder(entry.sortOrder);
     const suggestedPersonId = entry.suggestedPersonId === null || entry.suggestedPersonId === undefined || entry.suggestedPersonId === ""
       ? null
@@ -338,7 +359,7 @@ function validateFunctionSlots(
       : typeof entry.assignedPersonId === "string" && entry.assignedPersonId.length <= 191
         ? entry.assignedPersonId
         : undefined;
-    if (!title || !blockIds || sortOrder === null || suggestedPersonId === undefined || assignedPersonId === undefined) return null;
+    if (!title || !blockIds || !selectedContent || sortOrder === null || suggestedPersonId === undefined || assignedPersonId === undefined) return null;
     const replacements = entry.replacements === undefined ? undefined : parseReplacements(entry.replacements);
     if (replacements === null || replacements?.some(({ task }) => task && (task.kind !== "block" || !blockIds.includes(task.id)))) return null;
     const taskTimings = entry.taskTimings === undefined ? undefined : parseTaskTimingAssignments(entry.taskTimings, blockIds.map((id) => ({ kind: "block", id })));
@@ -350,7 +371,7 @@ function validateFunctionSlots(
         !validMinute(staffing.startMinuteOfDay) || !validMinute(staffing.endMinuteOfDay) || staffing.startMinuteOfDay === staffing.endMinuteOfDay) return null;
       staffingRequirement = { count: staffing.count, startMinuteOfDay: staffing.startMinuteOfDay, endMinuteOfDay: staffing.endMinuteOfDay };
     }
-    functions.push({ id: entry.id, title, blockIds, suggestedPersonId, ...(entry.assignedPersonId === undefined ? {} : { assignedPersonId }), sortOrder, ...(replacements ? { replacements } : {}), ...(taskTimings ? { taskTimings } : {}), ...(staffingRequirement ? { staffingRequirement } : {}) });
+    functions.push({ id: entry.id, title, blockIds, ...(selectedContent.length ? { selectedContent } : {}), suggestedPersonId, ...(entry.assignedPersonId === undefined ? {} : { assignedPersonId }), sortOrder, ...(replacements ? { replacements } : {}), ...(taskTimings ? { taskTimings } : {}), ...(staffingRequirement ? { staffingRequirement } : {}) });
   }
   return functions;
 }
