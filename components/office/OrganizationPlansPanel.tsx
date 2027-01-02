@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { addDays, formatPlanningDate, PLANNING_TIME_ZONE } from "@/lib/office/planning/dates";
+import { addDays, dateTimeInTimeZone, formatPlanningDate, PLANNING_TIME_ZONE } from "@/lib/office/planning/dates";
 import type { PlanningDataResult } from "@/lib/office/planning/types";
 import { contentKey, contentReference, contentVersionKey, formatClockTime, parseReplacements, resolveGroupContent, type OrganizationContentRef, type OrganizationTemplateStructure, type OrganizationWorkTimeFrame } from "@/lib/practiceOrganization/validation";
 import { organizationContentLabel } from "@/components/practice/OrganizationContentPicker";
@@ -11,7 +11,7 @@ import { projectOrganizationChain } from "@/lib/practiceOrganization/chainProjec
 import OrganizationPlanTasks, { type PlanReplacementOption } from "./OrganizationPlanTasks";
 import OrganizationPlanImpact from "./OrganizationPlanImpact";
 import OrganizationPlanWorkloadComparison from "./OrganizationPlanWorkloadComparison";
-import { analyzeOrganizationImpact, impactWorkFromBaseline, type ImpactInput, type ImpactState, type ImpactWorkInterval } from "@/lib/office/planning/impactAnalysis";
+import { analyzeOrganizationImpact, functionAssignmentWindow, functionSuitability, functionWorkCoverage, impactWorkFromBaseline, timedFunctionAssignments, type ImpactInput, type ImpactState, type ImpactWorkInterval } from "@/lib/office/planning/impactAnalysis";
 import { assumePersonAbsent, variantWork, variantWorkFromSchedule } from "@/lib/office/planning/organizationPlanVariant";
 import { formatOrganizationTaskTime, organizationPlanOptionLabel, organizationTaskCoverageNote } from "@/lib/office/planning/organizationPlanTeamView";
 import OrganizationPlanVariantControls, { type VariantPerson } from "./OrganizationPlanVariantControls";
@@ -33,6 +33,13 @@ type Group = {
 type LibraryItem = OrganizationLibraryItem;
 type Template = { id: string; title: string; description: string | null; structure: OrganizationTemplateStructure; selectable: boolean; notices: string[] };
 type FunctionDraft = OrganizationPlanDraftFunctionInput;
+
+function withoutUnassignedSegments(plan: OrganizationPlanDraft): OrganizationPlanDraft {
+  const clean = (fn: FunctionDraft) => fn.assignments?.some(({ personId }) => !personId)
+    ? { ...fn, assignments: fn.assignments.filter(({ personId }) => personId) } : fn;
+  return { ...plan, ungroupedFunctions: plan.ungroupedFunctions.map(clean),
+    groups: plan.groups.map((group) => ({ ...group, functions: group.functions.map(clean) })) };
+}
 type GroupDraft = OrganizationPlanDraft["groups"][number];
 type DraftPlan = { title: string; startDate: string; endDate: string; note: string; sourceTemplateId: string | null; workloadBaselineAction: OrganizationPlanBaselineAction; savedWorkloadBaseline: OrganizationPlanWorkloadBaseline | null; snapshot: OrganizationPlanDraft; baseSnapshot?: OrganizationPlanSnapshot; basePeriod?: OrganizationPlanWorkloadBaseline["period"] };
 type PlanRecord = { id: string; title: string; start_date: string; end_date: string; time_zone: string; note: string | null; source_template_id: string | null; source_template_title: string | null; snapshot: OrganizationPlanSnapshot; version: number; updated_at: string };
@@ -794,7 +801,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
           endDate: regularDraft.endDate,
           note: regularDraft.note,
           sourceTemplateId: regularDraft.sourceTemplateId,
-          snapshot: regularDraft.snapshot,
+          snapshot: withoutUnassignedSegments(regularDraft.snapshot),
           workloadBaselineAction: saveAsWish ? "clear" : regularDraft.workloadBaselineAction,
           version: version ?? undefined,
         }),
@@ -833,7 +840,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
           startDate: draft.startDate,
           endDate: draft.endDate,
           note: draft.note,
-          snapshot: operationalSnapshot,
+          snapshot: withoutUnassignedSegments(operationalSnapshot),
         }),
       });
       const result = await response.json();
@@ -870,7 +877,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
           endDate: variant.draft.endDate,
           note: variant.draft.note,
           sourceTemplateId: variant.draft.sourceTemplateId,
-          snapshot: variant.draft.snapshot,
+          snapshot: withoutUnassignedSegments(variant.draft.snapshot),
           workloadBaselineAction: "clear",
           strategicVariant,
         }),
@@ -959,7 +966,7 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
 
   function editorImpact(work: ImpactState["work"], plan: OrganizationPlanDraft = draft.snapshot): ImpactState {
     return {
-      plan, people: planPeople, work, taskProfiles: planProfiles, rules: planRules,
+      plan: withoutUnassignedSegments(plan), people: planPeople, work, taskProfiles: planProfiles, rules: planRules,
       contentTitles: new Map(planLibrary.flatMap((item) => [[contentKey(item), item.title] as const,
         ...(organizationChainStepContents(item) ?? []).map((step) => [contentKey(step), step.title] as const)])),
       chainContents,
@@ -1040,6 +1047,11 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
     ? { id: selectedId, version, title: draft.title, start_date: draft.basePeriod.startDate,
       end_date: draft.basePeriod.endDate, snapshot: draft.baseSnapshot }
     : undefined;
+  const functionSelection: FunctionSelectionContext = {
+    date: draft.startDate, timeZone, concrete: !ownerStrategy || Boolean(variant),
+    work: ownerStrategy ? impactInput.after.work : scheduleLoading ? undefined : variantWorkFromSchedule(schedule, period), chains: chainContents,
+    assignments: timedFunctionAssignments(draft.snapshot, timeZone, draft.startDate, chainContents),
+  };
   const shareHref = selectedId && draft.baseSnapshot?.operationalPlan ? `/office/organization-plans/${encodeURIComponent(selectedId)}/team` : null;
 
   if (loading) return <section className="planning-placeholder" role="status">Organisationspläne werden geladen …</section>;
@@ -1274,14 +1286,14 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
                 <OrganizationPlanTasks id={group.id} sourceGroupId={group.sourceGroupId} content={group.content} entries={group.tasks} inheritedIds={group.packagePersonId === undefined ? group.personIds : group.packagePersonId ? [group.packagePersonId] : []} people={planPeople} profiles={planProfiles} library={planLibrary}
                   replacements={packageReplacements(group, group.sourceGroupId)} onChange={(tasks) => updateGroup(group.id, (current) => ({ ...current, tasks }))} />
                 <div className="organization-plan-functions-heading"><strong>Funktionen</strong><button type="button" onClick={() => updateGroup(group.id, (current) => ({ ...current, functions: [...current.functions, emptyFunction(current.functions.length)] }))}>Funktion hinzufügen</button></div>
-                {group.functions.map((fn) => <FunctionEditor key={fn.id} fn={fn} group={group} people={planPeople} items={planLibrary} profiles={planProfiles} replacements={packageReplacements(fn, group.sourceGroupId)} onChange={(next) => updateFunction(group.id, fn.id, () => next)} onRemove={() => updateGroup(group.id, (current) => ({ ...current, functions: current.functions.filter((item) => item.id !== fn.id) }))} />)}
+                {group.functions.map((fn) => <FunctionEditor key={fn.id} fn={fn} group={group} people={planPeople} items={planLibrary} profiles={planProfiles} selection={functionSelection} replacements={packageReplacements(fn, group.sourceGroupId)} onChange={(next) => updateFunction(group.id, fn.id, () => next)} onRemove={() => updateGroup(group.id, (current) => ({ ...current, functions: current.functions.filter((item) => item.id !== fn.id) }))} />)}
                 <button type="button" className="button-subtle" onClick={() => updateDraft((current) => ({ ...current, snapshot: { ...current.snapshot, groups: current.snapshot.groups.filter((item) => item.id !== group.id) } }))}>Gruppe entfernen</button>
               </>}
             </fieldset>
           ))}
 
           <section className="organization-plan-ungrouped"><div className="organization-plan-functions-heading"><h3>Weitere Funktionen</h3><button type="button" onClick={() => updateDraft((current) => ({ ...current, snapshot: { ...current.snapshot, ungroupedFunctions: [...current.snapshot.ungroupedFunctions, emptyFunction(current.snapshot.ungroupedFunctions.length)] } }))}>Funktion hinzufügen</button></div>
-            {draft.snapshot.ungroupedFunctions.map((fn) => <FunctionEditor key={fn.id} fn={fn} people={planPeople} items={planLibrary} profiles={planProfiles} replacements={packageReplacements(fn, null)} onChange={(next) => updateFunction(null, fn.id, () => next)} onRemove={() => updateDraft((current) => ({ ...current, snapshot: { ...current.snapshot, ungroupedFunctions: current.snapshot.ungroupedFunctions.filter((item) => item.id !== fn.id) } }))} />)}
+            {draft.snapshot.ungroupedFunctions.map((fn) => <FunctionEditor key={fn.id} fn={fn} people={planPeople} items={planLibrary} profiles={planProfiles} selection={functionSelection} replacements={packageReplacements(fn, null)} onChange={(next) => updateFunction(null, fn.id, () => next)} onRemove={() => updateDraft((current) => ({ ...current, snapshot: { ...current.snapshot, ungroupedFunctions: current.snapshot.ungroupedFunctions.filter((item) => item.id !== fn.id) } }))} />)}
           </section>
           </div>
 
@@ -1325,27 +1337,78 @@ export default function OrganizationPlansPanel({ initialStartDate = today(), ini
   </>;
 }
 
-function FunctionEditor({ fn, group, people, items, profiles, replacements, onChange, onRemove }: { fn: FunctionDraft; group?: GroupDraft; people: Person[]; items: LibraryItem[]; profiles: OrganizationPlanTaskProfile[] | undefined; replacements: PlanReplacementOption[]; onChange: (fn: FunctionDraft) => void; onRemove: () => void }) {
+type FunctionSelectionContext = { date: string; timeZone: string; concrete: boolean; work: ImpactState["work"];
+  chains: ImpactState["chainContents"]; assignments: ReturnType<typeof timedFunctionAssignments> };
+
+function FunctionEditor({ fn, group, people, items, profiles, selection, replacements, onChange, onRemove }: { fn: FunctionDraft; group?: GroupDraft; people: Person[]; items: LibraryItem[]; profiles: OrganizationPlanTaskProfile[] | undefined; selection: FunctionSelectionContext; replacements: PlanReplacementOption[]; onChange: (fn: FunctionDraft) => void; onRemove: () => void }) {
+  const { concrete, timeZone, chains, work, assignments } = selection;
+  const timing = group ?? { date: selection.date, startMinuteOfDay: null, endMinuteOfDay: null };
+  const roleWindow = functionAssignmentWindow(timing, timeZone, undefined, { fn, group, chains });
+  const time = (point: number) => dateTimeInTimeZone(new Date(point).toISOString(), timeZone).time;
+  function addSection(startMinuteOfDay: number, endMinuteOfDay: number) {
+    onChange({ ...fn, assignedPersonId: null, assignments: [...fn.assignments ?? [], {
+      id: newId(), personId: "", startMinuteOfDay, endMinuteOfDay,
+    }] });
+  }
+  function personSelect(label: string, value: string, onSelect: (id: string) => void, segment?: NonNullable<FunctionDraft["assignments"]>[number]) {
+    const window = segment ? functionAssignmentWindow(timing, timeZone, segment) : roleWindow;
+    const outside = concrete && segment && roleWindow && window && (window.start < roleWindow.start || window.end > roleWindow.end);
+    const candidates = people.map((person) => {
+      const occupied = assignments.filter((entry) => entry.functionId !== fn.id && entry.personId === person.id).map(({ window }) => window);
+      const conflict = window && occupied.some((part) => part.start < window.end && part.end > window.start);
+      const suitability = functionSuitability(fn, group, person.id, profiles, chains, concrete ? window ?? undefined : undefined, timing.date, timeZone);
+      const coverage = functionWorkCoverage(concrete ? work : undefined, person.id, window, occupied);
+      const partial = concrete && !outside && coverage.status === "partial" ? coverage.segments.filter((part) =>
+        functionSuitability(fn, group, person.id, profiles, chains, part, timing.date, timeZone) === "included") : [];
+      return { person, partial, conflict, reason: suitability === "excluded" ? "Fachlich ausgeschlossen" : suitability === "pending" ? "Eignung zu prüfen"
+        : suitability === "unknown" ? "Eignung unbekannt" : conflict ? "Zeitgleich anderweitig besetzt" : outside ? "Außerhalb des Funktionsfensters"
+        : !concrete || coverage.status === "full" ? null : coverage.status === "none" ? "Nicht eingeplant"
+        : coverage.status === "partial" ? "Nur teilweise verfügbar" : "Verfügbarkeit unbekannt" };
+    });
+    const selected = candidates.find(({ person }) => person.id === value);
+    const uncertain = candidates.filter(({ reason }) => reason === "Eignung zu prüfen" || reason === "Eignung unbekannt" || reason === "Verfügbarkeit unbekannt");
+    const partial = candidates.filter((entry) => entry.partial.length);
+    return <>
+      <label>{label}<select value={value} onChange={(event) => onSelect(event.target.value)}>
+        <option value="">Unbesetzt</option>
+        {value && (!selected || selected.reason) && <option value={value} disabled>{selected?.person.name ?? "Bisherige Person"} · {selected?.reason ?? "Nicht auflösbar"}</option>}
+        {candidates.filter(({ reason }) => !reason).map(({ person }) => <option key={person.id} value={person.id}>{person.name}</option>)}
+      </select></label>
+      {outside && <p className="organization-plan-warning">Der Abschnitt liegt außerhalb des Funktionsfensters.</p>}
+      {selected?.reason && <p className="organization-plan-warning">{selected.person.name}: {selected.reason}</p>}
+      {selected?.conflict && selected.reason !== "Zeitgleich anderweitig besetzt" && <p className="organization-plan-warning">{selected.person.name}: zeitgleich anderweitig besetzt</p>}
+      {partial.length > 0 && <details><summary>Passende Teilabschnitte ({partial.length})</summary><ul>{partial.map(({ person, partial: parts }) =>
+        <li key={person.id}>{person.name}<ul>{parts.map(({ start, end }) => {
+          const from = minuteOfDay(time(Math.ceil(start / 60_000) * 60_000));
+          const until = minuteOfDay(time(Math.floor(end / 60_000) * 60_000));
+          const dates = from === null || until === null ? null : functionAssignmentWindow(timing, timeZone, { startMinuteOfDay: from, endMinuteOfDay: until });
+          return <li key={start}>{time(start)}–{time(end)} {dates && from !== null && until !== null && dates.start >= start && dates.end <= end &&
+            <button type="button" onClick={() => segment ? onChange({ ...fn, assignments: fn.assignments?.map((entry) => entry.id === segment.id
+              ? { ...entry, personId: "", startMinuteOfDay: from, endMinuteOfDay: until } : entry) }) : addSection(from, until)}>
+              {segment ? "Uhrzeit übernehmen" : "Abschnitt anlegen"}
+            </button>}</li>;
+        })}</ul></li>)}</ul></details>}
+      {uncertain.length > 0 && <details><summary>Eignung oder Verfügbarkeit nicht bestätigt ({uncertain.length})</summary><ul>{uncertain.map(({ person, reason }) =>
+        <li key={person.id}>{person.name}: {reason}</li>)}</ul></details>}
+    </>;
+  }
   return <div className="organization-plan-function" id={`organization-plan-function-${fn.id}`} tabIndex={-1}>
     <label>Funktion<input maxLength={100} value={fn.title} onChange={(event) => onChange({ ...fn, title: event.target.value })} /></label>
-    {!fn.assignments?.length && <label>Manuelle Zuteilung<select value={fn.assignedPersonId ?? ""} onChange={(event) => onChange({ ...fn, assignedPersonId: event.target.value || null })}><option value="">Unbesetzt</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>}
-    {group && <fieldset className="organization-plan-checks"><legend>Personelle Zuständigkeit im Zeitverlauf</legend>
+    {!fn.assignments?.length && personSelect("Manuelle Zuteilung", fn.assignedPersonId ?? "", (id) => onChange({ ...fn, assignedPersonId: id || null }))}
+    {(group || concrete || Boolean(fn.assignments?.length)) && <fieldset className="organization-plan-checks"><legend>Personelle Zuständigkeit im Zeitverlauf</legend>
       {fn.assignments?.map((assignment, index) => <div className="organization-plan-fields" key={assignment.id}>
-        <label>Person <select value={assignment.personId} onChange={(event) => onChange({ ...fn, assignments: fn.assignments?.map((entry, position) => position === index ? { ...entry, personId: event.target.value } : entry) })}>
-          {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
+        {personSelect("Person", assignment.personId, (id) => onChange({ ...fn, assignments: fn.assignments?.map((entry, position) => position === index ? { ...entry, personId: id } : entry) }), assignment)}
         <label>Von <input type="time" value={formatClockTime(assignment.startMinuteOfDay)} onChange={(event) => onChange({ ...fn, assignments: fn.assignments?.map((entry, position) => position === index ? { ...entry, startMinuteOfDay: minuteOfDay(event.target.value) ?? 0 } : entry) })} /></label>
         <label>Bis <input type="time" value={formatClockTime(assignment.endMinuteOfDay)} onChange={(event) => onChange({ ...fn, assignments: fn.assignments?.map((entry, position) => position === index ? { ...entry, endMinuteOfDay: minuteOfDay(event.target.value) ?? 0 } : entry) })} /></label>
         <button type="button" aria-label={`Zeitabschnitt ${index + 1} entfernen`} onClick={() => onChange({ ...fn, assignments: fn.assignments?.filter((_, position) => position !== index) })}>Entfernen</button>
       </div>)}
-      <button type="button" disabled={!people.length} onClick={() => onChange({ ...fn, assignedPersonId: null, assignments: [...fn.assignments ?? [], {
-        id: newId(), personId: people[0]?.id ?? "", startMinuteOfDay: group.startMinuteOfDay ?? 480, endMinuteOfDay: group.endMinuteOfDay ?? 720,
-      }] })}>{fn.assignments?.length ? "Zeitabschnitt hinzufügen" : "Zeitabschnitte statt Einzelzuweisung verwenden"}</button>
+      <button type="button" disabled={!people.length} onClick={() => addSection(timing.startMinuteOfDay ?? 480, timing.endMinuteOfDay ?? 720)}>{fn.assignments?.length ? "Zeitabschnitt hinzufügen" : "Zeitabschnitte statt Einzelzuweisung verwenden"}</button>
       {fn.assignments?.length ? <p>Die Abschnitte ersetzen die einzelne Funktionszuweisung. Aufgaben werden ihnen zugeordnet, sofern keine manuelle Einzelzuweisung abweicht.</p> : null}
     </fieldset>}
-    <label>Vorgeschlagene Person<select value={fn.suggestedPersonId ?? ""} onChange={(event) => onChange({ ...fn, suggestedPersonId: event.target.value || null })}><option value="">Keine Vorgabe</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
+    <label>Unverbindlich vorgeschlagene Person<select value={fn.suggestedPersonId ?? ""} onChange={(event) => onChange({ ...fn, suggestedPersonId: event.target.value || null })}><option value="">Keine Vorgabe</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
     <label>Funktionsnotiz<input maxLength={1000} value={fn.note} onChange={(event) => onChange({ ...fn, note: event.target.value })} /></label>
     <ContentPicker items={items} selected={fn.content} tasks={fn.tasks} onChange={(content) => onChange({ ...fn, content })} label="Inhalte" />
-    <OrganizationPlanTasks id={fn.id} content={fn.content} entries={fn.tasks} inheritedIds={fn.assignments?.length ? [...new Set(fn.assignments.map(({ personId }) => personId))] : fn.assignedPersonId ? [fn.assignedPersonId] : []} people={people}
+    <OrganizationPlanTasks id={fn.id} sourceGroupId={group?.sourceGroupId} content={fn.content} entries={fn.tasks} inheritedIds={fn.assignments?.length ? [...new Set(fn.assignments.map(({ personId }) => personId).filter(Boolean))] : fn.assignedPersonId ? [fn.assignedPersonId] : []} people={people}
       profiles={profiles} library={items} replacements={replacements} onChange={(tasks) => onChange({ ...fn, tasks })} />
     <button type="button" className="button-subtle" onClick={onRemove}>Entfernen</button>
   </div>;

@@ -5,7 +5,7 @@ import { getCurrentPracticeRole } from "@/lib/authz";
 import { addDays, getWeekDateKeys, PLANNING_TIME_ZONE } from "@/lib/office/planning/dates";
 import { getPlanningDataForRange } from "@/lib/office/planning/data";
 import { requireOrganizationPlanAccess } from "@/lib/office/planning/organizationPlanAccess";
-import { isOperationalPlanChange, parseBaselineAction, parseNote, parseRange, parseTitle, readTemplate } from "@/lib/office/planning/organizationPlanApi";
+import { isOperationalPlanChange, parseBaselineAction, parseNote, parseRange, parseTitle, readOperationalAssignmentWork, readTemplate } from "@/lib/office/planning/organizationPlanApi";
 import { captureOrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanBaseline";
 import { buildOrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanBuilder";
 import { readPlanTaskProfiles } from "@/lib/office/planning/organizationPlanProfiles";
@@ -177,6 +177,7 @@ export async function POST(request: NextRequest) {
         schedule: currentSchedule,
         assignments,
         functionIds,
+        plan: source.snapshot,
       });
       if (!regularStaffing) return invalidInput();
       const sourceStart = source.start_date.toISOString().slice(0, 10);
@@ -242,6 +243,8 @@ export async function POST(request: NextRequest) {
         practiceId,
         startDate: source.start_date.toISOString().slice(0, 10),
         endDate: source.end_date.toISOString().slice(0, 10),
+        timeZone: source.time_zone,
+        loadAssignmentWork: () => readOperationalAssignmentWork(practiceId, body.startDate as string, body.endDate as string, source.time_zone),
         draft,
         workloadBaseline: source.snapshot.workloadBaseline,
         previous: source.snapshot,

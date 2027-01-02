@@ -14,9 +14,17 @@ const schedule = {
     timeZone: "Europe/Berlin", label: null, startDate: "2026-12-28", startTime: "08:00", endDate: "2026-12-28", endTime: "12:00" }],
 } satisfies Parameters<typeof createRegularStaffingSnapshot>[0]["schedule"];
 
+const reception = { kind: "process" as const, id: "reception" };
 const wishSnapshot: OrganizationPlanSnapshot = {
   snapshotVersion: 2, workloadBaseline: null, groups: [],
-  ungroupedFunctions: [{ id: "function-1", title: "Empfang", sortOrder: 0, assignedPerson: null, suggestedPerson: null, note: "", content: [] }],
+  taskProfiles: [{ personId: "person-1", included: [reception], excluded: [{ kind: "process", id: "labor" }] }],
+  ungroupedFunctions: [
+    { id: "function-1", title: "Empfang", sortOrder: 0, assignedPerson: null, suggestedPerson: null, note: "",
+      content: [{ ...reception, title: "Empfang", description: null, version: null, notices: [] }] },
+    { id: "function-2", title: "Labor", sortOrder: 1, assignedPerson: null, suggestedPerson: null, note: "",
+      content: [{ kind: "process", id: "labor", title: "Labor", description: null, version: null, notices: [] }] },
+    { id: "function-3", title: "Unklar", sortOrder: 2, assignedPerson: null, suggestedPerson: null, note: "", content: [] },
+  ],
 };
 
 it("weist TimeMonkey-Zeiten manuell zu, teilt eine Schicht und speichert erst nach Bestätigung", async () => {
@@ -44,6 +52,8 @@ it("weist TimeMonkey-Zeiten manuell zu, teilt eine Schicht und speichert erst na
     expect(container.querySelector("select")?.value).toBe("");
 
     const initialSelect = container.querySelector("select")!;
+    expect([...initialSelect.options].map(({ value }) => value)).toEqual(["", "function-1"]);
+    expect(container.textContent).toContain("Unklar: Eignung unbekannt");
     await choose(initialSelect, "function-1");
     await act(async () => button("Aufteilen").click());
     const selects = [...container.querySelectorAll("select")];

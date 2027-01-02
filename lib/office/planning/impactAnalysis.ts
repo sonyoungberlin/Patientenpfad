@@ -1,7 +1,7 @@
 import { addDays, dateTimeInTimeZone, localDateTimeToInstant } from "./dates";
 import type { OrganizationPlanTaskInput } from "./organizationPlanSnapshot";
 import { contentKey, type OrganizationContentRef, type OrganizationRuleRef, type OrganizationWorkTimeFrame } from "@/lib/practiceOrganization/validation";
-import { organizationChainStepContents, packageTaskInputs, planTaskSuitability, validDateKey, type OrganizationPlanDraft, type OrganizationPlanPersonSnapshot, type OrganizationPlanReplacement, type OrganizationPlanSnapshot, type OrganizationPlanWorkloadBaseline } from "./organizationPlanSnapshot";
+import { organizationChainStepContents, packageTaskInputs, planTaskSuitability, validDateKey, type OrganizationPlanDraft, type OrganizationPlanFunction, type OrganizationPlanGroupSnapshot, type OrganizationPlanPersonSnapshot, type OrganizationPlanReplacement, type OrganizationPlanSnapshot, type OrganizationPlanWorkloadBaseline } from "./organizationPlanSnapshot";
 
 type Interval = { start: number; end: number };
 type ImpactReplacement = Omit<OrganizationPlanReplacement, "content"> & { content?: OrganizationPlanReplacement["content"] };
@@ -54,7 +54,7 @@ function windowFor(date: string, start: number | null, end: number | null, zone:
   return from < until ? { start: from, end: until } : null;
 }
 
-function taskDate(group: OrganizationPlanDraft["groups"][number], taskStart: number | null): string {
+function taskDate(group: FunctionTiming, taskStart: number | null): string {
   return group.startMinuteOfDay !== null && group.endMinuteOfDay !== null && group.endMinuteOfDay < group.startMinuteOfDay &&
     taskStart !== null && taskStart <= group.endMinuteOfDay ? addDays(group.date, 1) : group.date;
 }
@@ -216,6 +216,103 @@ export function impactWorkFromBaseline(baseline: OrganizationPlanWorkloadBaselin
 }
 
 type Availability = "planned" | "not_planned" | "unknown";
+type FunctionGroup = OrganizationPlanDraft["groups"][number];
+type FunctionDraft = FunctionGroup["functions"][number];
+type FunctionPackage = Pick<FunctionDraft, "content" | "tasks">;
+type FunctionTiming = Pick<FunctionGroup, "date" | "startMinuteOfDay" | "endMinuteOfDay">;
+type FunctionRequirements = { fn: FunctionPackage; group?: FunctionPackage; chains?: ImpactState["chainContents"] };
+
+function functionTasks({ fn, group, chains }: FunctionRequirements) {
+  const resolve = (ref: OrganizationContentRef) => chains?.get(contentKey(ref));
+  const own = packageTaskInputs(fn.content, fn.tasks, resolve);
+  const pkg = own.length || !group ? fn : group;
+  const optional = new Set(pkg.content.flatMap((ref) => organizationChainStepContents(resolve(ref) ?? ref) ?? [])
+    .filter(({ required }) => required === false).map(contentKey));
+  const tasks = pkg === fn ? own : packageTaskInputs(pkg.content, pkg.tasks, resolve);
+  const replaced = new Set(tasks.flatMap(({ replacesTaskId }) => replacesTaskId ? [replacesTaskId] : []));
+  const open = tasks.filter((task) => optional.has(contentKey(task.ref)) && !task.chainScheduled);
+  return tasks.filter((task) => !open.includes(task) && !(task.replacesTaskId && open.some(({ id }) => id === task.replacesTaskId)) &&
+    !(task.id && replaced.has(task.id)) && task.appliedAbsenceResponse?.outcome !== "omit" && task.appliedAbsenceResponse?.outcome !== "alternative");
+}
+
+export function functionSuitability(fn: FunctionPackage, group: (FunctionPackage & { sourceGroupId: string | null } & Partial<FunctionTiming>) | undefined,
+  personId: string, profiles: ImpactState["taskProfiles"], chains: ImpactState["chainContents"], window?: Interval, date?: string, zone?: string) {
+  const statuses = functionTasks({ fn, group, chains }).filter((task) => {
+    if (!window || !date || !zone) return true;
+    const taskWindow = explicitTaskWindow(group?.startMinuteOfDay != null && group.endMinuteOfDay != null
+      ? taskDate({ date, startMinuteOfDay: group.startMinuteOfDay, endMinuteOfDay: group.endMinuteOfDay }, taskStart(task)) : date, task, zone);
+    return !taskWindow || Boolean(intersection(taskWindow, window));
+  }).map((task) => {
+    if (task.excludedAssigneeIds?.includes(personId)) return "excluded";
+    const regular = planTaskSuitability(profiles, personId, task.ref, "regular", group?.sourceGroupId);
+    return regular === "unknown" ? planTaskSuitability(profiles, personId, task.ref, "additional", group?.sourceGroupId) : regular;
+  });
+  if (statuses.includes("excluded")) return "excluded";
+  if (statuses.includes("pending")) return "pending";
+  return statuses.length && statuses.every((status) => status === "included") ? "included" : "unknown";
+}
+
+export function functionAssignmentWindow(group: FunctionTiming, zone: string, segment?: Pick<NonNullable<FunctionDraft["assignments"]>[number], "startMinuteOfDay" | "endMinuteOfDay">,
+  requirements?: FunctionRequirements) {
+  if (segment) return windowFor(taskDate(group, segment.startMinuteOfDay), segment.startMinuteOfDay, segment.endMinuteOfDay, zone);
+  if (group.startMinuteOfDay !== null || group.endMinuteOfDay !== null) return windowFor(group.date, group.startMinuteOfDay, group.endMinuteOfDay, zone);
+  const windows = requirements && functionTasks(requirements).map((task) => explicitTaskWindow(group.date, task, zone));
+  if (!windows?.length || !windows.every((window): window is Interval => window !== null)) return null;
+  return { start: Math.min(...windows.map(({ start }) => start)), end: Math.ceil(Math.max(...windows.map(({ end }) => end)) / 60_000) * 60_000 };
+}
+
+export function timedFunctionAssignments(plan: OrganizationPlanDraft, zone: string, startDate: string, chains?: ImpactState["chainContents"]) {
+  return [...plan.groups, { date: startDate, startMinuteOfDay: null, endMinuteOfDay: null, functions: plan.ungroupedFunctions }].flatMap((group) => group.functions.flatMap((fn) => {
+    const parts = fn.assignments?.length ? fn.assignments : fn.assignedPersonId ? [{ id: "", personId: fn.assignedPersonId }] : [];
+    return parts.flatMap((part) => {
+      const window = functionAssignmentWindow(group, zone, "startMinuteOfDay" in part ? part : undefined, { fn, group: "content" in group ? group : undefined, chains });
+      return part.personId && window ? [{ functionId: fn.id, personId: part.personId, segmentId: part.id, window }] : [];
+    });
+  }));
+}
+
+export function functionAssignmentConflicts(plan: OrganizationPlanDraft, zone: string, startDate: string, chains?: ImpactState["chainContents"]) {
+  const entries = timedFunctionAssignments(plan, zone, startDate, chains);
+  return entries.flatMap((left, index) => entries.slice(index + 1).flatMap((right) =>
+    left.functionId !== right.functionId && left.personId === right.personId && intersection(left.window, right.window) ? [{ left, right }] : []));
+}
+
+function snapshotFunctionPackage(pkg: OrganizationPlanFunction | OrganizationPlanGroupSnapshot): FunctionPackage {
+  return { content: pkg.content, tasks: pkg.tasks?.map(({ content, assignedPerson, ...task }) => ({ ...task, ref: content, assignedPersonId: assignedPerson?.id ?? null })) };
+}
+
+export function snapshotFunctionWindow(fn: OrganizationPlanFunction, group: OrganizationPlanGroupSnapshot | undefined, startDate: string, zone: string,
+  segment?: NonNullable<OrganizationPlanFunction["assignments"]>[number]) {
+  return functionAssignmentWindow(group ?? { date: startDate, startMinuteOfDay: null, endMinuteOfDay: null }, zone, segment,
+    { fn: snapshotFunctionPackage(fn), group: group && snapshotFunctionPackage(group) });
+}
+
+export function snapshotFunctionSuitability(snapshot: Pick<OrganizationPlanSnapshot, "taskProfiles">, fn: OrganizationPlanFunction,
+  group: OrganizationPlanGroupSnapshot | undefined, personId: string, window?: Interval, date?: string, zone?: string) {
+  const parent = group && { ...snapshotFunctionPackage(group), sourceGroupId: group.sourceGroupId,
+    startMinuteOfDay: group.startMinuteOfDay, endMinuteOfDay: group.endMinuteOfDay };
+  return functionSuitability(snapshotFunctionPackage(fn), parent, personId, snapshot.taskProfiles, undefined, window, date, zone);
+}
+
+export function functionWorkCoverage(work: ImpactWork | undefined, personId: string, window: Interval | null, occupied: Interval[] = []) {
+  if (!window) return { status: "unknown" as const, segments: [] };
+  const ranges = (work?.intervals ?? []).filter((entry) => entry.personId === personId)
+    .flatMap(({ startAt, endAt }) => intersection({ start: instant(startAt), end: instant(endAt) }, window) ?? []);
+  const segments: Interval[] = [];
+  const edges = [...new Set([...ranges, ...occupied].flatMap(({ start, end }) => [start, end]))].sort((a, b) => a - b);
+  for (let index = 1; index < edges.length; index++) {
+    const part = { start: edges[index - 1], end: edges[index] };
+    if (!ranges.some((range) => covers(range, part)) || occupied.some((range) => covers(range, part))) continue;
+    const previous = segments.at(-1);
+    if (previous?.end === part.start) previous.end = part.end;
+    else segments.push(part);
+  }
+  const known = [...work?.personCoverage ?? [], ...work?.assumedNotPlanned ?? []].some((entry) => entry.personId === personId && covers({ start: instant(entry.startAt), end: instant(entry.endAt) }, window)) ||
+    work?.completeFor && (!work.completeFor.personIds || work.completeFor.personIds.includes(personId)) &&
+    covers({ start: instant(work.completeFor.startAt), end: instant(work.completeFor.endAt) }, window);
+  return { segments, status: segments.some((part) => covers(part, window)) ? "full" as const : segments.length ? "partial" as const :
+    known ? "none" as const : "unknown" as const };
+}
 type Candidate = { id: string; name: string; suitability: ReturnType<typeof planTaskSuitability>; availability: Availability; otherAssignments: string[] };
 type Status = "gap" | "unknown" | "ok";
 export type ImpactCause = "missing_task_profile" | "pending_task_profile" | "work_coverage_unknown" | "overlapping_assignment" |

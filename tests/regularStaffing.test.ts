@@ -48,6 +48,20 @@ describe("Reguläre Personalbesetzung", () => {
     expect(timeMonkeyWeekSignature(week)).not.toBe(timeMonkeyWeekSignature({ ...week, shifts: [] }));
   });
 
+  it("erkennt Doppelbelegung derselben Person über unterschiedliche Schichten und weist unklare Zeiten ab", () => {
+    const first = { id: "assignment-1", sourceShiftId: "shift-1", functionId: "function-1", personId: "person-1",
+      startAt: "2026-12-28T07:00:00.000Z", endAt: "2026-12-28T09:00:00.000Z" };
+    const second = { ...first, id: "assignment-2", sourceShiftId: "shift-2", functionId: "function-2",
+      startAt: "2026-12-28T08:00:00.000Z", endAt: "2026-12-28T10:00:00.000Z" };
+    const secondShift = { ...week.shifts[0], id: "shift-2" };
+    const input = { wishPlanId: "wish-1", wishPlanVersion: 1, confirmedBy: "owner-1",
+      schedule: { ...week, shifts: [...week.shifts, secondShift] }, functionIds: new Set([first.functionId, second.functionId]) };
+    expect(createRegularStaffingSnapshot({ ...input, assignments: [first, second] })).toBeNull();
+    expect(createRegularStaffingSnapshot({ ...input, assignments: [first, { ...second, startAt: first.endAt }] })?.assignments).toHaveLength(2);
+    expect(createRegularStaffingSnapshot({ ...input, schedule: { ...week, shifts: [...week.shifts, { ...secondShift, availabilityUnclear: true }] },
+      assignments: [second] })).toBeNull();
+  });
+
   it("meldet bei unveröffentlichter Abdeckung keine fehlenden Zeiten als Abwesenheit", () => {
     const baseline = createRegularStaffingSnapshot({ wishPlanId: "wish-1", wishPlanVersion: 1, confirmedBy: "owner-1", schedule: week,
       assignments: [], functionIds: new Set() })!;

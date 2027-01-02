@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { addDays, dateTimeInTimeZone, formatPlanningDate, getWeekDateKeys, localDateTimeToInstant } from "@/lib/office/planning/dates";
-import { compareRegularStaffingWeek, isUsableTimeMonkeyWeek, type RegularStaffingAssignmentInput } from "@/lib/office/planning/regularStaffing";
+import { compareRegularStaffingWeek, isUsableTimeMonkeyWeek, staffingFunctionOptions, staffingFunctionSuitability, validateRegularStaffingAssignments, type RegularStaffingAssignmentInput } from "@/lib/office/planning/regularStaffing";
 import type { OrganizationPlanRegularStaffing, OrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
 import type { PlanningDataResult, PlanningPerson, PlanningShift } from "@/lib/office/planning/types";
 
@@ -89,9 +89,7 @@ export default function OrganizationPlanStaffingPanel({ sourceWish, savedPlan, p
   const [message, setMessage] = useState("");
 
   const planSnapshot = sourceWish?.snapshot ?? savedPlan?.snapshot;
-  const functionOptions = useMemo(() => (planSnapshot?.groups.flatMap((group) => group.functions.map((fn) => ({
-    id: fn.id, label: `${group.name} · ${fn.title}`,
-  }))) ?? []).concat(planSnapshot?.ungroupedFunctions.map((fn) => ({ id: fn.id, label: fn.title })) ?? []), [planSnapshot]);
+  const functionOptions = useMemo(() => planSnapshot ? staffingFunctionOptions(planSnapshot) : [], [planSnapshot]);
   const referenceShifts = saved?.shifts ?? [];
   const importedShifts = schedule?.shifts ?? [];
   const shifts = saved ? referenceShifts : importedShifts.map(({ id, personId, startAt, endAt, timeZone, availabilityUnclear }) => ({
@@ -106,6 +104,37 @@ export default function OrganizationPlanStaffingPanel({ sourceWish, savedPlan, p
   }
   const hasUsableSchedule = isUsableTimeMonkeyWeek(schedule);
   const comparison = saved ? compareRegularStaffingWeek(saved, comparisonSchedule) : null;
+  const assignedSegments = segments.filter(({ functionId }) => functionId);
+  const period = saved?.source.period ?? schedule?.period;
+  const validAssignments = period && validateRegularStaffingAssignments({ period, shifts, assignments: assignedSegments,
+    functionIds: new Set(functionOptions.map(({ fn }) => fn.id)), plan: planSnapshot });
+
+  function functionSelect(segment: SegmentDraft, shift: typeof shifts[number], emptyLabel: string) {
+    const options = functionOptions.map((option) => {
+      const suitability = staffingFunctionSuitability(planSnapshot!, option, segment, shift.timeZone);
+      const conflict = assignedSegments.some((other) => other.id !== segment.id && other.personId === segment.personId &&
+        (other.sourceShiftId === segment.sourceShiftId || other.functionId !== option.fn.id) &&
+        other.startAt < segment.endAt && other.endAt > segment.startAt);
+      const reason = suitability === "excluded" ? "Fachlich ausgeschlossen" : suitability === "pending" ? "Eignung zu prüfen"
+        : suitability === "unknown" ? "Eignung unbekannt" : shift.availabilityUnclear ? "Verfügbarkeit unbekannt"
+        : conflict ? "Zeitgleich anderweitig besetzt" : segment.startAt < shift.startAt || segment.endAt > shift.endAt || segment.startAt >= segment.endAt
+          ? "Außerhalb des Schichtintervalls" : null;
+      return { id: option.fn.id, label: option.label, reason };
+    });
+    const selected = options.find(({ id }) => id === segment.functionId);
+    const uncertain = options.filter(({ reason }) => reason === "Eignung zu prüfen" || reason === "Eignung unbekannt" || reason === "Verfügbarkeit unbekannt");
+    return <>
+      <label>Funktion<select value={segment.functionId} onChange={(event) => updateSegment(segment.id, { functionId: event.target.value })}>
+        <option value="">{emptyLabel}</option>
+        {segment.functionId && (!selected || selected.reason) && <option value={segment.functionId} disabled>{selected?.label ?? "Bisherige Funktion"} · {selected?.reason ?? "Nicht auflösbar"}</option>}
+        {options.filter(({ reason }) => !reason).map(({ id, label }) => <option value={id} key={id}>{label}</option>)}
+      </select></label>
+      {selected?.reason && <p className="organization-plan-warning">{selected.reason}</p>}
+      {uncertain.length > 0 && <details><summary>Eignung oder Verfügbarkeit nicht bestätigt ({uncertain.length})</summary><ul>
+        {uncertain.map(({ id, label, reason }) => <li key={id}>{label}: {reason}</li>)}
+      </ul></details>}
+    </>;
+  }
 
   async function fetchWeek(startDate: string, compare = false) {
     const dates = getWeekDateKeys(startDate);
@@ -170,12 +199,12 @@ export default function OrganizationPlanStaffingPanel({ sourceWish, savedPlan, p
   }
 
   async function save() {
-    if (saving || !editing || !segments.some(({ functionId }) => functionId)) return;
+    if (saving || !editing || !assignedSegments.length || !validAssignments) return;
     if (!saved && (!sourceWish || !schedule || !confirmed || stale || !hasUsableSchedule)) return;
     setSaving(true);
     setError("");
     setMessage("");
-    const assignments = segments.filter(({ functionId }) => functionId);
+    const assignments = assignedSegments;
     try {
       const response = saved && savedPlan
         ? await fetch(`/api/office/organization-plans/${encodeURIComponent(savedPlan.id)}`, {
@@ -282,9 +311,7 @@ export default function OrganizationPlanStaffingPanel({ sourceWish, savedPlan, p
                   <strong>{timeLabel(shift.startAt, shift.timeZone)}–{timeLabel(shift.endAt, shift.timeZone).replace(/^\w+ /, "")}{shift.availabilityUnclear ? " · Verfügbarkeit unklar" : ""}</strong>
                   {pieces.length ? pieces.map((segment) => <div className="organization-plan-staffing-segment" key={segment.id}>
                     {editing ? <>
-                      <label>Funktion<select value={segment.functionId} onChange={(event) => updateSegment(segment.id, { functionId: event.target.value })}>
-                        <option value="">Nicht zugeordnet</option>{functionOptions.map((fn) => <option value={fn.id} key={fn.id}>{fn.label}</option>)}
-                      </select></label>
+                      {functionSelect(segment, shift, "Nicht zugeordnet")}
                       <label>Von<input type="datetime-local" step={60} value={formatLocalInput(segment.startAt, shift.timeZone)} onChange={(event) => {
                         const value = parseLocalInput(event.target.value, shift.timeZone);
                         if (value) updateSegment(segment.id, { startAt: value });
@@ -296,7 +323,7 @@ export default function OrganizationPlanStaffingPanel({ sourceWish, savedPlan, p
                       <button type="button" onClick={() => splitSegment(segment)} disabled={Date.parse(segment.endAt) - Date.parse(segment.startAt) < 120_000}>Aufteilen</button>
                     </> : <>
                       <span>{timeLabel(segment.startAt, shift.timeZone)}–{timeLabel(segment.endAt, shift.timeZone).replace(/^\w+ /, "")}</span>
-                      <strong>{functionOptions.find(({ id }) => id === segment.functionId)?.label ?? "Nicht zugeordnet"}</strong>
+                      <strong>{functionOptions.find(({ fn }) => fn.id === segment.functionId)?.label ?? "Nicht zugeordnet"}</strong>
                     </>}
                   </div>) : <p>Nicht einer Funktion zugeordnet.</p>}
                   {editing && pieces.length > 1 && <button type="button" className="button-subtle" onClick={() => resetShift(shift)}>Aufteilung zurücksetzen</button>}
@@ -307,7 +334,7 @@ export default function OrganizationPlanStaffingPanel({ sourceWish, savedPlan, p
         </div>
         {editing && <>
           <div className="organization-plan-actions">
-            <button type="button" onClick={() => void save()} disabled={saving || !segments.some(({ functionId }) => functionId)}>{saving ? "Speichern …" : "Besetzung speichern"}</button>
+            <button type="button" onClick={() => void save()} disabled={saving || !assignedSegments.length || !validAssignments}>{saving ? "Speichern …" : "Besetzung speichern"}</button>
             <button type="button" className="button-subtle" onClick={() => { setSegments(saved.assignments.map(({ startAt, endAt, ...assignment }) => ({ ...assignment, startAt, endAt }))); setEditing(false); }}>Abbrechen</button>
           </div>
         </>}
@@ -332,9 +359,7 @@ export default function OrganizationPlanStaffingPanel({ sourceWish, savedPlan, p
                 return <div className="organization-plan-staffing-shift" key={shift.id}>
                   <strong>{timeLabel(shift.startAt, shift.timeZone)}–{timeLabel(shift.endAt, shift.timeZone).replace(/^\w+ /, "")}{shift.availabilityUnclear ? " · Verfügbarkeit unklar" : ""}</strong>
                   {pieces.map((segment) => <div className="organization-plan-staffing-segment" key={segment.id}>
-                    <label>Funktion<select value={segment.functionId} onChange={(event) => updateSegment(segment.id, { functionId: event.target.value })}>
-                      <option value="">Manuell auswählen</option>{functionOptions.map((fn) => <option value={fn.id} key={fn.id}>{fn.label}</option>)}
-                    </select></label>
+                    {functionSelect(segment, shift, "Manuell auswählen")}
                     {pieces.length > 1 && <>
                       <label>Von<input type="datetime-local" step={60} value={formatLocalInput(segment.startAt, shift.timeZone)} onChange={(event) => {
                         const value = parseLocalInput(event.target.value, shift.timeZone);
@@ -358,7 +383,7 @@ export default function OrganizationPlanStaffingPanel({ sourceWish, savedPlan, p
             Ich bestätige diese angezeigte Woche als Referenz für die reguläre Personalbesetzung.
           </label>}
           <div className="organization-plan-actions">
-            <button type="button" onClick={() => void save()} disabled={saving || !confirmed || stale || !hasUsableSchedule || !segments.some(({ functionId }) => functionId)}>
+            <button type="button" onClick={() => void save()} disabled={saving || !confirmed || stale || !hasUsableSchedule || !assignedSegments.length || !validAssignments}>
               {saving ? "Speichern …" : "Reguläre Besetzung separat speichern"}
             </button>
             {stale && <button type="button" className="button-subtle" onClick={() => void fetchWeek(weekStart)}>Abruf erneut laden und prüfen</button>}

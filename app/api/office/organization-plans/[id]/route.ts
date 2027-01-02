@@ -5,7 +5,7 @@ import { getCurrentPracticeRole } from "@/lib/authz";
 import { requireOrganizationPlanAccess } from "@/lib/office/planning/organizationPlanAccess";
 import { buildOrganizationPlanSnapshot } from "@/lib/office/planning/organizationPlanBuilder";
 import { isOrganizationPlanSnapshot, parseOrganizationPlanDraft } from "@/lib/office/planning/organizationPlanSnapshot";
-import { isOperationalPlanChange, parseBaselineAction, parseNote, parseRange, parseTitle, readTemplate } from "@/lib/office/planning/organizationPlanApi";
+import { isOperationalPlanChange, parseBaselineAction, parseNote, parseRange, parseTitle, readOperationalAssignmentWork, readTemplate } from "@/lib/office/planning/organizationPlanApi";
 import { captureOrganizationPlanWorkloadBaseline } from "@/lib/office/planning/organizationPlanBaseline";
 import { regularStaffingAssignmentInput, validateRegularStaffingAssignments } from "@/lib/office/planning/regularStaffing";
 import { findOrganizationPlanDependencies } from "@/lib/office/planning/organizationPlanDependencies";
@@ -84,6 +84,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
         shifts: current.snapshot.regularStaffing.shifts,
         assignments: assignmentInput,
         functionIds,
+        plan: current.snapshot,
       });
       if (!assignments) return invalidInput();
       const snapshot = { ...current.snapshot, regularStaffing: { ...current.snapshot.regularStaffing, assignments } };
@@ -133,6 +134,8 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       practiceId,
       startDate: body.startDate as string,
       endDate: body.endDate as string,
+      timeZone: current.time_zone,
+      ...(current.snapshot.operationalPlan ? { loadAssignmentWork: () => readOperationalAssignmentWork(practiceId, body.startDate as string, body.endDate as string, current.time_zone) } : {}),
       draft,
       workloadBaseline,
       previous: current.snapshot,

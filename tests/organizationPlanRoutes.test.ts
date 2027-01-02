@@ -268,20 +268,27 @@ describe("Organisationsplan-Routen", () => {
       shifts: [{ id: "shift-1", sourceId: "source-1", personId: "person-1", startAt: "2026-12-28T07:00:00.000Z", endAt: "2026-12-28T11:00:00.000Z",
         timeZone: "Europe/Berlin", label: null, startDate: "2026-12-28", startTime: "08:00", endDate: "2026-12-28", endTime: "12:00" }],
     };
+    const reception = { kind: "process" as const, id: "reception" };
     const wish = {
       id: "wish-1", practice_id: "practice-1", title: "Wunschorganisation", version: 3,
       start_date: new Date("2026-12-28T00:00:00.000Z"), end_date: new Date("2027-01-03T00:00:00.000Z"),
       time_zone: "Europe/Berlin", note: null, source_template_id: null, source_template_title: null,
       snapshot: { snapshotVersion: 2, workloadBaseline: null, groups: [], ungroupedFunctions: [{ id: "function-1", title: "Empfang", sortOrder: 0,
-        assignedPerson: null, suggestedPerson: null, note: "", content: [] }] },
+        assignedPerson: null, suggestedPerson: null, note: "", content: [{ ...reception, title: "Empfang", description: null, version: null, notices: [] }] }] },
     };
     mockPlanFindFirst.mockResolvedValue(wish);
     mockGetPlanningData.mockResolvedValue(schedule);
-    const response = await createPlan(request("https://patientenpfad.teamwork.contact/api/office/organization-plans", "POST", {
+    const body = {
       regularStaffingFromId: "wish-1", weekStart: "2026-12-28", confirmed: true, expectedSchedule: schedule,
       assignments: [{ id: "segment-1", sourceShiftId: "shift-1", functionId: "function-1", personId: "person-1",
         startAt: "2026-12-28T07:00:00.000Z", endAt: "2026-12-28T11:00:00.000Z" }],
-    }));
+    };
+    const submit = () => createPlan(request("https://patientenpfad.teamwork.contact/api/office/organization-plans", "POST", body));
+    expect((await submit()).status).toBe(422);
+    expect(mockPlanCreate).not.toHaveBeenCalled();
+    mockPlanFindFirst.mockResolvedValue({ ...wish, snapshot: { ...wish.snapshot,
+      taskProfiles: [{ personId: "person-1", included: [reception], excluded: [] }] } });
+    const response = await submit();
 
     expect(response.status).toBe(201);
     const created = mockPlanCreate.mock.calls[0][0].data;

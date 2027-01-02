@@ -1109,16 +1109,29 @@ it("zeigt manuelle Funktionsabschnitte in der Personenübersicht ohne Aufgabenpa
   const people = [
     { id: "diogo", name: "Diogo", initials: "D", color: "#225588" },
     { id: "narin", name: "Narin", initials: "N", color: "#885522" },
+    { id: "unknown", name: "Ungeklärt", initials: "U", color: "#557722" },
+    { id: "excluded", name: "Ausgeschlossen", initials: "A", color: "#775522" },
   ];
   const reception = { kind: "block" as const, id: "reception" };
   const sourceGroup = { id: "front-desk", name: "Empfang", start_minute_of_day: 480, end_minute_of_day: 960,
     sort_order: 0, archived_at: null, replacement_rules: [], content_refs: [], areaIds: [], personIds: people.map(({ id }) => id) };
   const catalog = { ok: true, people, areas: [], groups: [sourceGroup], templates: [],
     library: [{ ...reception, title: "Rezeption", description: null, selectable: true, availableForPlan: true, notices: [] }],
-    taskProfiles: [], organizationRules: [], canDelete: true, timeZone: "Europe/Berlin" };
+    taskProfiles: [
+      ...["diogo", "narin"].map((personId) => ({ personId, included: [reception], excluded: [] })),
+      { personId: "excluded", included: [], excluded: [reception] },
+    ], organizationRules: [], canDelete: true, timeZone: "Europe/Berlin" };
+  const timeZone = "Europe/Berlin";
+  const schedule = { status: "incomplete", provider: "TIMEMONKEY", sourceId: "tm", coverageUnproven: true,
+    period: { startDate: day, endDate: day, timeZone }, people,
+    shifts: [["diogo", "08:00", "12:00"], ["narin", "12:00", "16:00"]].map(([personId, startTime, endTime]) => ({
+      id: personId, personId, timeZone, startDate: day, endDate: day, startTime, endTime, sourceId: "tm", label: null,
+      startAt: localDateTimeToInstant(day, startTime), endAt: localDateTimeToInstant(day, endTime),
+    })),
+  };
   const fetchMock = jest.fn(async (path: string, _options?: RequestInit) => ({ ok: true, json: async () => path.includes("catalog=1") ? catalog
     : path.startsWith("/api/office/organization-plans") ? { ok: true, plans: [] }
-      : { ok: true, data: { status: "demo", provider: null, people: [], shifts: [] } } }));
+      : { ok: true, data: schedule } }));
   globalThis.fetch = fetchMock as unknown as typeof fetch;
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
@@ -1138,6 +1151,9 @@ it("zeigt manuelle Funktionsabschnitte in der Personenübersicht ohne Aufgabenpa
       .find((fieldset) => fieldset.querySelector("legend")?.textContent === "Personelle Zuständigkeit im Zeitverlauf")!;
     const assignments = () => [...assignmentSection.querySelectorAll(".organization-plan-fields")];
     const selects = () => assignments().map((row) => row.querySelector("select")!);
+    expect(selects().map(({ value }) => value)).toEqual(["", ""]);
+    expect([...selects()[0].options].map(({ value }) => value)).toEqual(["", "diogo", "narin"]);
+    expect(assignmentSection.textContent).toContain("Ungeklärt: Eignung unbekannt");
     await choose(selects()[0], "diogo");
     await choose(selects()[1], "narin");
     const timeInput = (row: Element, labelText: string) => [...row.querySelectorAll("label")]
@@ -1152,6 +1168,21 @@ it("zeigt manuelle Funktionsabschnitte in der Personenübersicht ohne Aufgabenpa
     expect(detailsByTitle(index, "Diogo (1)").textContent).toContain("Rezeption");
     expect(detailsByTitle(index, "Narin (1)").textContent).toContain("Rezeption");
     expect(fetchMock.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
+    expect(fetchMock.mock.calls.some(([path]) => path.startsWith("/api/office/planning?"))).toBe(false);
+    await clickButton(functionEditor, "Zeitabschnitt 1 entfernen");
+    await clickButton(functionEditor, "Zeitabschnitt 1 entfernen");
+    await clickButton(container, "4 · Strategische Varianten");
+    await clickButton(container, "Variante beginnen");
+    const concreteEditor = container.querySelector<HTMLElement>('[id^="organization-plan-function-"]')!;
+    expect([...concreteEditor.querySelector("select")!.options].map(({ value }) => value)).toEqual([""]);
+    const partial = detailsByTitle(concreteEditor, "Passende Teilabschnitte (2)");
+    expect(partial.textContent).toContain("08:00–12:00");
+    expect(partial.textContent).toContain("12:00–16:00");
+    await openDetails(partial);
+    await clickButton(partial, "Abschnitt anlegen");
+    const section = concreteEditor.querySelector<HTMLSelectElement>(".organization-plan-fields select")!;
+    expect(section.value).toBe("");
+    expect([...section.options].map(({ value }) => value)).toEqual(["", "diogo"]);
   } finally {
     await act(async () => root.unmount());
     container.remove();

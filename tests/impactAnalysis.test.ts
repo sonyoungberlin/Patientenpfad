@@ -1,4 +1,4 @@
-import { analyzeOrganizationImpact, impactIntervals, impactWorkFromBaseline, type ImpactState } from "@/lib/office/planning/impactAnalysis";
+import { analyzeOrganizationImpact, functionAssignmentConflicts, functionSuitability, functionWorkCoverage, impactIntervals, impactWorkFromBaseline, type ImpactState } from "@/lib/office/planning/impactAnalysis";
 import type { OrganizationPlanDraft, OrganizationPlanRuleSnapshot } from "@/lib/office/planning/organizationPlanSnapshot";
 import { assumePersonAbsent, variantWork, variantWorkFromSchedule } from "@/lib/office/planning/organizationPlanVariant";
 
@@ -36,6 +36,43 @@ const state = (groups: OrganizationPlanDraft["groups"], rules: ImpactState["rule
 });
 const analyze = (after: ImpactState, before?: ImpactState, date = day) => analyzeOrganizationImpact({ startDate: date, endDate: date, timeZone: "Europe/Berlin", after, before });
 
+it("bewertet Funktionsaufgaben vor Gruppeninhalten und respektiert Ergänzungen und Ausschlüsse", () => {
+  const clinic = { ...group("Empfang", []), content: [taskRef] };
+  const profiles = [
+    { personId: "alex", included: [taskRef], additional: [otherRef], excluded: [] },
+    { personId: "bea", included: [], pending: [taskRef], excluded: [] },
+    { personId: "chris", included: [taskRef], excluded: [otherRef] },
+  ];
+  const emptyFunction = { content: [] };
+  expect(functionSuitability(emptyFunction, clinic, "alex", profiles, undefined)).toBe("included");
+  expect(functionSuitability(emptyFunction, clinic, "bea", profiles, undefined)).toBe("pending");
+  expect(functionSuitability(emptyFunction, clinic, "deniz", profiles, undefined)).toBe("unknown");
+  const own = { content: [otherRef] };
+  expect(functionSuitability(own, clinic, "alex", profiles, undefined)).toBe("included");
+  expect(functionSuitability(own, clinic, "chris", profiles, undefined)).toBe("excluded");
+  expect(functionSuitability(own, clinic, "alex", [{ personId: "alex", included: [otherRef], excluded: [taskRef] }], undefined)).toBe("included");
+  expect(functionSuitability({ ...own, tasks: [{ id: "own", ref: otherRef, context: "", assignedPersonId: null,
+    startMinuteOfDay: null, endMinuteOfDay: null, excludedAssigneeIds: ["alex"] }] }, clinic, "alex", profiles, undefined)).toBe("excluded");
+});
+
+it("zeigt nur belegte Teilabschnitte und schneidet konkurrierende Funktionszeiten aus", () => {
+  const timeZone = "Europe/Berlin";
+  const staffing = (id: string, startMinuteOfDay: number, endMinuteOfDay: number) => ({ id, title: id, sortOrder: 0,
+    assignedPersonId: null, suggestedPersonId: null, note: "", content: [],
+    assignments: [{ id, personId: "alex", startMinuteOfDay, endMinuteOfDay }] });
+  const plan = { ...empty.plan, groups: [{ ...group("Empfang", []), functions: [staffing("A", 480, 570), staffing("B", 540, 600)] }] };
+  const conflicts = functionAssignmentConflicts(plan, timeZone, day);
+  expect(conflicts).toHaveLength(1);
+  const window = { start: Date.parse(at("08:00")), end: Date.parse(at("10:00")) };
+  const working = { intervals: [{ personId: "alex", startAt: at("08:00"), endAt: at("09:15") }] };
+  expect(functionWorkCoverage(working, "alex", window, [conflicts[0].right.window])).toEqual({ status: "partial",
+    segments: [{ start: window.start, end: Date.parse(at("09:00")) }] });
+  expect(functionWorkCoverage(working, "alex", { ...window, end: Date.parse(at("09:00")) }).status).toBe("full");
+  expect(functionWorkCoverage(working, "unmapped", window).status).toBe("unknown");
+  expect(functionWorkCoverage({ ...working, completeFor: { startAt: at("08:00"), endAt: at("10:00") } }, "unmapped", window).status).toBe("none");
+  expect(functionAssignmentConflicts({ ...plan, groups: [{ ...plan.groups[0], functions: [staffing("A", 480, 540), staffing("B", 540, 600)] }] }, timeZone, day)).toEqual([]);
+});
+
 it("meldet einen offenen Zweig nur als mögliche Lücke und beachtet paketbezogene Profilausnahmen", () => {
   const chain = { kind: "chain" as const, id: "chain-v2" };
   const video = { ...chain, stepId: "video" };
@@ -49,6 +86,9 @@ it("meldet einen offenen Zweig nur als mögliche Lücke und beachtet paketbezoge
   }]]);
   const after = { ...state([clinic], []), chainContents, taskProfiles: [{ personId: "alex", included: [chain], excluded: [],
     chainExclusions: [{ groupId: clinic.id, ref: video }] }] };
+  expect(functionSuitability({ content: [] }, clinic, "alex", after.taskProfiles, chainContents)).toBe("unknown");
+  expect(functionSuitability({ content: [], tasks: [{ ...clinic.tasks[0], fromPackage: undefined, chainScheduled: true }] }, clinic,
+    "alex", after.taskProfiles, chainContents)).toBe("excluded");
   const result = analyze(after);
   expect(result.potentialGaps).toEqual([expect.objectContaining({ title: "Videosprechstunde", context: "Sprechstunde" })]);
   expect(result.findings).toEqual([]);

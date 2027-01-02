@@ -1,5 +1,6 @@
 import { addDays, dateTimeInTimeZone, getDateKeyWeekday, getWeekDateKeys } from "./dates";
-import type { OrganizationPlanRegularStaffing } from "./organizationPlanSnapshot";
+import type { OrganizationPlanRegularStaffing, OrganizationPlanSnapshot } from "./organizationPlanSnapshot";
+import { snapshotFunctionSuitability } from "./impactAnalysis";
 import type { PlanningDataResult, PlanningShift } from "./types";
 
 export type RegularStaffingAssignmentInput = {
@@ -10,6 +11,24 @@ export type RegularStaffingAssignmentInput = {
   startAt: string;
   endAt: string;
 };
+
+export function staffingFunctionOptions(snapshot: OrganizationPlanSnapshot) {
+  return [...snapshot.groups.flatMap((group) => group.functions.map((fn) => ({ fn, group, label: `${group.name} · ${fn.title}` }))),
+    ...snapshot.ungroupedFunctions.map((fn) => ({ fn, group: undefined, label: fn.title }))];
+}
+
+export function staffingFunctionSuitability(snapshot: OrganizationPlanSnapshot, option: ReturnType<typeof staffingFunctionOptions>[number],
+  entry: RegularStaffingAssignmentInput, zone: string) {
+  const start = Date.parse(entry.startAt);
+  const end = Date.parse(entry.endAt);
+  if (!(start < end)) return "unknown";
+  const { date, time } = dateTimeInTimeZone(entry.startAt, zone);
+  const minute = Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+  const taskDate = option.group?.startMinuteOfDay != null && option.group.endMinuteOfDay != null &&
+    option.group.endMinuteOfDay < option.group.startMinuteOfDay && minute <= option.group.endMinuteOfDay
+    ? addDays(date, -1) : date;
+  return snapshotFunctionSuitability(snapshot, option.fn, option.group, entry.personId, { start, end }, taskDate, zone);
+}
 
 export function isUsableTimeMonkeyWeek(value: PlanningDataResult | null | undefined): value is PlanningDataResult & {
   provider: "TIMEMONKEY";
@@ -47,6 +66,7 @@ export function createRegularStaffingSnapshot(input: {
   schedule: PlanningDataResult & { provider: "TIMEMONKEY"; sourceId: string; period: NonNullable<PlanningDataResult["period"]>; retrievedAt: string; coverageUnproven: true };
   assignments: RegularStaffingAssignmentInput[];
   functionIds: ReadonlySet<string>;
+  plan?: OrganizationPlanSnapshot;
 }): OrganizationPlanRegularStaffing | null {
   if (!isUsableTimeMonkeyWeek(input.schedule)) return null;
   const assignments = validateRegularStaffingAssignments({
@@ -54,6 +74,7 @@ export function createRegularStaffingSnapshot(input: {
     shifts: input.schedule.shifts,
     assignments: input.assignments,
     functionIds: input.functionIds,
+    plan: input.plan,
   });
   if (!assignments) return null;
   return {
@@ -83,11 +104,14 @@ export function validateRegularStaffingAssignments(input: {
   shifts: PlanningShift[] | OrganizationPlanRegularStaffing["shifts"];
   assignments: RegularStaffingAssignmentInput[];
   functionIds: ReadonlySet<string>;
+  plan?: OrganizationPlanSnapshot;
 }): OrganizationPlanRegularStaffing["assignments"] | null {
   const start = Date.parse(`${input.period.startDate}T00:00:00Z`);
   const shifts = new Map(input.shifts.map((shift) => [shift.id, shift]));
   const ids = new Set<string>();
-  const occupied = new Map<string, Array<{ start: number; end: number }>>();
+  const occupied = new Map<string, { entry: RegularStaffingAssignmentInput; retained: boolean }[]>();
+  const prior = new Map(input.plan?.regularStaffing?.assignments.map((entry) => [entry.id, entry]));
+  const options = new Map(input.plan && staffingFunctionOptions(input.plan).map((option) => [option.fn.id, option]));
   const assignments: OrganizationPlanRegularStaffing["assignments"] = [];
   for (const entry of input.assignments) {
     const shift = shifts.get(entry.sourceShiftId);
@@ -97,10 +121,16 @@ export function validateRegularStaffingAssignments(input: {
     const startMinuteOfWeek = minuteOfWeek(entry.startAt, input.period.startDate, start, input.period.timeZone);
     const endMinuteOfWeek = minuteOfWeek(entry.endAt, input.period.startDate, start, input.period.timeZone);
     if (startMinuteOfWeek === null || endMinuteOfWeek === null || startMinuteOfWeek < 0 || endMinuteOfWeek > 10_080 || startMinuteOfWeek >= endMinuteOfWeek) return null;
-    const ranges = occupied.get(shift.id) ?? [];
-    if (ranges.some((range) => startMinuteOfWeek < range.end && endMinuteOfWeek > range.start)) return null;
-    ranges.push({ start: startMinuteOfWeek, end: endMinuteOfWeek });
-    occupied.set(shift.id, ranges);
+    const original = prior.get(entry.id);
+    const retained = original?.personId === entry.personId && original.sourceShiftId === entry.sourceShiftId &&
+      original.functionId === entry.functionId && original.startAt === entry.startAt && original.endAt === entry.endAt;
+    const option = options.get(entry.functionId);
+    if (!retained && (shift.availabilityUnclear || input.plan && (!option || staffingFunctionSuitability(input.plan, option, entry, input.period.timeZone) !== "included"))) return null;
+    const ranges = occupied.get(entry.personId) ?? [];
+    if (ranges.some(({ entry: other, retained: otherRetained }) => entry.startAt < other.endAt && entry.endAt > other.startAt &&
+      (entry.sourceShiftId === other.sourceShiftId || entry.functionId !== other.functionId && !(retained && otherRetained)))) return null;
+    ranges.push({ entry, retained });
+    occupied.set(entry.personId, ranges);
     ids.add(entry.id);
     assignments.push({ ...entry, startMinuteOfWeek, endMinuteOfWeek });
   }

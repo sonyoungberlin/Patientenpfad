@@ -47,6 +47,40 @@ beforeEach(() => {
 });
 
 describe("Organisationsplan-Snapshotbuilder", () => {
+  it("prüft Gruppen-Fallback fachlich, operative Teilzeiten zeitlich und lässt die Wunschplanung kalenderfrei", async () => {
+    const group = draft.groups[0];
+    const assigned = { ...group.functions[0], assignedPersonId: alex.id };
+    const plan = { ...draft, groups: [{ ...group, functions: [assigned] }] };
+    db.practicePlanningPerson.findMany.mockResolvedValue([{ ...alex, task_profile: { ...emptyTaskProfile(), excluded: [ref] } }]);
+    expect(await build(plan)).toBeNull();
+
+    db.practicePlanningPerson.findMany.mockResolvedValue([{ ...alex, task_profile: { ...emptyTaskProfile(), added: [ref] } }]);
+    const wish = await build(plan);
+    expect(wish?.groups[0].functions[0].assignedPerson?.id).toBe(alex.id);
+    const loadAssignmentWork = jest.fn(async () => ({ intervals: [{ personId: alex.id,
+      startAt: "2026-12-28T07:00:00Z", endAt: "2026-12-28T09:00:00Z" }] }));
+    expect(await build(plan, { loadAssignmentWork })).toBeNull();
+    expect(loadAssignmentWork).toHaveBeenCalledTimes(1);
+
+    const section = { id: "section", personId: alex.id, startMinuteOfDay: 480, endMinuteOfDay: 600 };
+    const split = { ...draft, groups: [{ ...group, functions: [{ ...assigned, assignedPersonId: null, assignments: [section] }] }] };
+    const saved = await build(split, { loadAssignmentWork });
+    expect(saved?.groups[0].functions[0].assignments?.[0].person.id).toBe(alex.id);
+    loadAssignmentWork.mockClear();
+    expect(await build(split, { previous: saved, loadAssignmentWork })).toEqual(saved);
+    expect(loadAssignmentWork).not.toHaveBeenCalled();
+
+    const outside = { ...split, groups: [{ ...split.groups[0], startMinuteOfDay: 540 }] };
+    expect(await build(outside, { loadAssignmentWork })).toBeNull();
+    expect(loadAssignmentWork).not.toHaveBeenCalled();
+
+    const double = { ...split, groups: [{ ...split.groups[0], functions: [split.groups[0].functions[0], { ...assigned, id: "overlapping" }] }] };
+    expect(await build(double, { previous: saved })).toBeNull();
+    const historical = { ...saved!, groups: [{ ...saved!.groups[0], functions: [saved!.groups[0].functions[0],
+      { ...saved!.groups[0].functions[0], id: "overlapping", assignedPerson: alex, assignments: undefined }] }] };
+    expect(await build(double, { previous: historical })).not.toBeNull();
+  });
+
   it("friert eine von fünf Paketpositionen als Kette ein, ohne historische Fassungen neu aufzulösen", async () => {
     const chain = { kind: "chain" as const, id: "chain-v2" };
     const definition = { startStepId: "start", steps: [{ id: "start", catalogEntryId: "pin-v5" }, { id: "video", catalogEntryId: "video-v1" }], transitions: [

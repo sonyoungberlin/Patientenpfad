@@ -6,6 +6,8 @@ import { projectOrganizationChain } from "@/lib/practiceOrganization/chainProjec
 import { readPlanTaskProfiles } from "./organizationPlanProfiles";
 import { organizationPlanRuleReferenceKeys } from "./organizationPlanRuleSelection";
 import { readOrganizationPlanRuleSnapshots } from "./organizationPlanRuleResolution";
+import { functionAssignmentConflicts, functionWorkCoverage, snapshotFunctionSuitability, snapshotFunctionWindow, type ImpactWork } from "./impactAnalysis";
+import { PLANNING_TIME_ZONE } from "./dates";
 import {
   isOrganizationPlanSnapshot,
   projectPackageContent,
@@ -15,6 +17,7 @@ import {
   type OrganizationPlanDraft,
   type OrganizationPlanDraftFunctionInput,
   type OrganizationPlanFunction,
+  type OrganizationPlanGroupSnapshot,
   type OrganizationPlanPersonSnapshot,
   type OrganizationPlanStrategicVariant,
   type OrganizationPlanSnapshot,
@@ -30,12 +33,14 @@ export async function buildOrganizationPlanSnapshot(input: {
   practiceId: string;
   startDate: string;
   endDate: string;
+  timeZone?: string;
   draft: OrganizationPlanDraft;
   workloadBaseline: OrganizationPlanWorkloadBaseline | null;
   previous?: unknown;
   sourceTemplateId?: string | null;
   strategicVariant?: OrganizationPlanStrategicVariant;
   operationalPlan?: OrganizationPlanSnapshot["operationalPlan"];
+  loadAssignmentWork?: () => Promise<ImpactWork | undefined>;
 }): Promise<OrganizationPlanSnapshot | null> {
   if (!validDateKey(input.startDate) || !validDateKey(input.endDate) || input.endDate < input.startDate) return null;
   const dayCount = (Date.parse(`${input.endDate}T00:00:00Z`) - Date.parse(`${input.startDate}T00:00:00Z`)) / 86_400_000;
@@ -388,6 +393,46 @@ export async function buildOrganizationPlanSnapshot(input: {
   if (snapshotGroups.some((group) => !hasValidChainAssignments(group, group.sourceGroupId) ||
     group.functions.some((fn) => !hasValidChainAssignments(fn, group.sourceGroupId))) ||
     ungroupedFunctions.some((fn) => fn && !hasValidChainAssignments(fn))) return null;
+  const zone = input.timeZone ?? PLANNING_TIME_ZONE;
+  const concrete = Boolean(input.strategicVariant || input.loadAssignmentWork);
+  let currentWork: Promise<ImpactWork | undefined> | undefined;
+  const priorFunctions = new Map<string, { fn: OrganizationPlanFunction; group?: OrganizationPlanGroupSnapshot }>([
+    ...(previous?.groups.flatMap((group) => group.functions.map((fn) => [fn.id, { fn, group }] as const)) ?? []),
+    ...(previous?.ungroupedFunctions.map((fn) => [fn.id, { fn, group: undefined }] as const) ?? []),
+  ]);
+  function assignmentRetained(fnId: string, personId: string, group: OrganizationPlanGroupSnapshot | undefined,
+    segment?: { id: string; startMinuteOfDay: number; endMinuteOfDay: number }) {
+    const prior = priorFunctions.get(fnId);
+    if (!prior || prior.group?.id !== group?.id || prior.group?.date !== group?.date ||
+      prior.group?.startMinuteOfDay !== group?.startMinuteOfDay || prior.group?.endMinuteOfDay !== group?.endMinuteOfDay) return false;
+    return segment ? prior.fn.assignments?.some((entry) => entry.id === segment.id && entry.person.id === personId &&
+      entry.startMinuteOfDay === segment.startMinuteOfDay && entry.endMinuteOfDay === segment.endMinuteOfDay) === true
+      : prior.fn.assignedPerson?.id === personId;
+  }
+  const functions = [...snapshotGroups.flatMap((group) => group.functions.map((fn) => ({ fn, group }))),
+    ...ungroupedFunctions.flatMap((fn) => fn ? [{ fn, group: undefined }] : [])];
+  for (const { fn, group } of functions) {
+    const valid = async (personId: string, segment?: NonNullable<OrganizationPlanFunction["assignments"]>[number]) => {
+      if (assignmentRetained(fn.id, personId, group, segment)) return true;
+      const window = concrete ? snapshotFunctionWindow(fn, group, input.startDate, zone, segment) : null;
+      const suitability = snapshotFunctionSuitability({ taskProfiles }, fn, group, personId, window ?? undefined, group?.date ?? input.startDate, zone);
+      if (!concrete) return suitability !== "excluded";
+      if (suitability !== "included" || !window) return false;
+      const roleWindow = segment && snapshotFunctionWindow(fn, group, input.startDate, zone);
+      if (roleWindow && (window.start < roleWindow.start || window.end > roleWindow.end)) return false;
+      const work = input.strategicVariant ? { intervals: input.strategicVariant.intervals } : await (currentWork ??= input.loadAssignmentWork?.());
+      return functionWorkCoverage(work, personId, window).status === "full";
+    };
+    if (fn.assignedPerson && !await valid(fn.assignedPerson.id)) return null;
+    for (const segment of fn.assignments ?? []) if (!await valid(segment.person.id, segment)) return null;
+  }
+  const chains = new Map([...snapshotGroups, ...functions.map(({ fn }) => fn)].flatMap(({ content }) =>
+    content.filter(({ chainDefinition }) => chainDefinition).map((ref) => [contentKey(ref), ref] as const)));
+  if (functionAssignmentConflicts(input.draft, zone, input.startDate, chains).some(({ left, right }) => [left, right].some((entry) => {
+    const current = functions.find(({ fn }) => fn.id === entry.functionId);
+    return !current || !assignmentRetained(entry.functionId, entry.personId, current.group,
+      current.fn.assignments?.find(({ id }) => id === entry.segmentId));
+  }))) return null;
   const frozenOrganizationRules = previous ? previous.organizationRules : organizationRules;
   const snapshot = {
     snapshotVersion: ORGANIZATION_PLAN_SNAPSHOT_VERSION,

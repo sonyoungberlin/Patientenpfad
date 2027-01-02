@@ -1,6 +1,12 @@
 import { prisma } from "@/lib/prisma";
 import { contentReference } from "@/lib/practiceOrganization/validation";
 import { validDateKey, type OrganizationPlanBaselineAction, type OrganizationPlanDraft, type OrganizationPlanDraftFunctionInput, type OrganizationPlanFunction, type OrganizationPlanGroupSnapshot, type OrganizationPlanSnapshot, type OrganizationPlanTaskInput } from "./organizationPlanSnapshot";
+import { getPlanningDataForRange } from "./data";
+import { variantWorkFromSchedule } from "./organizationPlanVariant";
+
+export async function readOperationalAssignmentWork(practiceId: string, startDate: string, endDate: string, timeZone: string) {
+  return variantWorkFromSchedule(await getPlanningDataForRange(practiceId, startDate, endDate), { startDate, endDate, timeZone });
+}
 
 type PlanPackage = OrganizationPlanFunction | OrganizationPlanGroupSnapshot;
 type DraftPackage = OrganizationPlanDraftFunctionInput | OrganizationPlanDraft["groups"][number];
